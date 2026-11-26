@@ -1,0 +1,839 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import type { AttachedFile, Category, Company, FormDef } from './types'
+import { companies as seedCompanies, seedForm, syncQueue as seedQueue, categories as TAXONOMY_CATEGORIES, statuses as TAXONOMY_STATUSES } from './seed'
+import { useToast } from '../components/ui/primitives'
+import { normalizeCompany, registerCategoryId, unregisterCategoryId } from './normalize'
+import { markCategoryCustomized, unmarkCategoryCustomized } from './categoryLabels'
+import {
+  SEED_FIELD_DEFS,
+  moveField,
+  type CustomFieldDef,
+  type FieldDraft,
+  makeField,
+  withOption,
+  withoutOption,
+} from './customFields'
+import {
+  DEFAULT_ACTOR,
+  SEEDED_ROLES,
+  canAny,
+  permissionsFor,
+  type Actor,
+  type PermissionCode,
+  type RoleDef,
+} from './permissions'
+import {
+  approveAccount,
+  countPendingAccounts,
+  rejectAccount,
+  subscribeAccounts,
+} from './auth'
+import { currentLang, translate } from './i18n'
+
+const tx = (key: string, fallback: string, vars?: Record<string, string | number>) =>
+  translate(currentLang(), key, vars, fallback)
+
+/* --------------------------- Persisted preferences ------------------------- */
+export type Theme = 'dark' | 'light'
+
+/** Add / edit company panel layout — columns, field size, spacing, label position,
+ *  field ordering and the visibility of required markers and helper text. */
+export interface FormLayout {
+  columns: 1 | 2 | 3
+  fieldSize: 'sm' | 'md' | 'lg'
+  spacing: 'compact' | 'comfortable' | 'relaxed'
+  labelPosition: 'top' | 'inline'
+  /** Field display order in the panel: definition order, required-first, or A–Z. */
+  fieldOrder: 'builder' | 'required' | 'alphabetical'
+  /** Show the asterisk next to mandatory fields. */
+  showRequired: boolean
+  /** Show the helper hint under each field when one is defined. */
+  showHints: boolean
+}
+
+/** App-wide customization — every element reads these through CSS custom properties. */
+export interface AppearanceSettings {
+  accent: 'teal' | 'ocean' | 'violet' | 'amber' | 'rose' | 'emerald'
+  radius: 'sharp' | 'default' | 'round'
+  uiscale: 'sm' | 'md' | 'lg'
+  motion: 'full' | 'reduced'
+  elevation: 'flat' | 'default' | 'deep'
+  contrast: boolean
+  touch: boolean
+  followSystem: boolean
+}
+
+interface Prefs {
+  theme: Theme
+  sidebarCollapsed: boolean
+  density: 'comfortable' | 'compact'
+  formLayout: FormLayout
+  appearance: AppearanceSettings
+}
+
+export const DEFAULT_FORM_LAYOUT: FormLayout = {
+  columns: 1, fieldSize: 'md', spacing: 'comfortable', labelPosition: 'top',
+  fieldOrder: 'builder', showRequired: true, showHints: true,
+}
+export const DEFAULT_APPEARANCE: AppearanceSettings = {
+  accent: 'teal', radius: 'default', uiscale: 'md', motion: 'full', elevation: 'default',
+  contrast: false, touch: false, followSystem: false,
+}
+
+const PREFS_KEY = 'geocorp.prefs.v1'
+const ACTOR_KEY = 'geocorp.actor.v1'
+
+/** The signed-in identity survives reloads, like a real session. */
+function readActor(): Actor {
+  try {
+    const raw = localStorage.getItem(ACTOR_KEY)
+    if (!raw) return DEFAULT_ACTOR
+    const parsed = JSON.parse(raw) as Partial<Actor>
+    return { ...DEFAULT_ACTOR, ...parsed }
+  } catch {
+    return DEFAULT_ACTOR
+  }
+}
+const DATA_KEY = 'geocorp.records.v1'
+const defaultPrefs: Prefs = {
+  theme: 'dark',
+  sidebarCollapsed: false,
+  density: 'comfortable',
+  formLayout: DEFAULT_FORM_LAYOUT,
+  appearance: DEFAULT_APPEARANCE,
+}
+
+function readPrefs(): Prefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY)
+    if (!raw) return defaultPrefs
+    const parsed = JSON.parse(raw) as Partial<Prefs>
+    /* Deep-merge the nested preference blocks so older stored prefs pick up new keys. */
+    return {
+      ...defaultPrefs,
+      ...parsed,
+      formLayout: { ...DEFAULT_FORM_LAYOUT, ...(parsed.formLayout ?? {}) },
+      appearance: { ...DEFAULT_APPEARANCE, ...(parsed.appearance ?? {}) },
+    }
+  } catch {
+    return defaultPrefs
+  }
+}
+
+/**
+ * Records live in localStorage so the registry survives a reload — the same
+ * guarantee the specification gives for the desktop build's IndexedDB store.
+ * Any failure (private mode, quota) degrades to in-memory state.
+ */
+const FIELD_KEY = 'geocorp.fields.v1'
+
+/**
+ * Field definitions are part of the user's data, not of the build: a field the
+ * user adds in the Add Company panel must be there after a reload, and must
+ * follow the same storage rules as the records themselves.
+ */
+function readFields(): CustomFieldDef[] {
+  try {
+    const raw = localStorage.getItem(FIELD_KEY)
+    if (!raw) return SEED_FIELD_DEFS
+    const parsed = JSON.parse(raw) as CustomFieldDef[]
+    if (!Array.isArray(parsed) || !parsed.length) return SEED_FIELD_DEFS
+    return parsed.filter((d) => d && typeof d.id === 'string' && typeof d.key === 'string')
+  } catch {
+    return SEED_FIELD_DEFS
+  }
+}
+
+/* Category is store-managed (rename / add / remove from the form's field or the
+   Categories screen) and persisted like the records. Status stays a closed
+   taxonomy: a patch carrying an unknown id (hand-edited storage, a stale
+   import) is dropped rather than written — the badge depends on it. */
+const STATUS_IDS = new Set(TAXONOMY_STATUSES.map((s) => s.id))
+
+const CAT_KEY = 'geocorp.categories.v1'
+
+/**
+ * The user's category list. Stored as the full list (not a diff) so a category
+ * created, renamed or reordered anywhere survives a reload; absent or corrupt
+ * storage falls back to the bundled taxonomy. Stored ids are registered with
+ * the normalize registry so records referencing them survive load.
+ */
+function readCategories(): Category[] {
+  try {
+    const raw = localStorage.getItem(CAT_KEY)
+    if (!raw) return TAXONOMY_CATEGORIES
+    const parsed = JSON.parse(raw) as Category[]
+    if (!Array.isArray(parsed) || !parsed.length) return TAXONOMY_CATEGORIES
+    const clean = parsed.filter(
+      (c) => c && typeof c.id === 'string' && typeof c.name === 'string'
+        && typeof c.color === 'string' && typeof c.icon === 'string',
+    )
+    if (!clean.length) return TAXONOMY_CATEGORIES
+    for (const c of clean) {
+      registerCategoryId(c.id)
+      const seed = TAXONOMY_CATEGORIES.find((s) => s.id === c.id)
+      if (!seed || seed.name !== c.name || (seed.description ?? '') !== (c.description ?? '')) {
+        markCategoryCustomized(c.id)
+      }
+    }
+    return clean
+  } catch {
+    return TAXONOMY_CATEGORIES
+  }
+}
+
+function readData(): { companies: Company[]; form: FormDef } | null {
+  try {
+    const raw = localStorage.getItem(DATA_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { companies?: Company[]; form?: FormDef }
+    if (!parsed.companies?.length || !parsed.form) return null
+    /* Older builds (and hand-edited storage) may hold rows the current model
+       cannot render — normalise before anything reads them. */
+    return {
+      companies: parsed.companies.map((c, i) => normalizeCompany(c, c?.id ?? `c-stored-${i}`)),
+      form: parsed.form,
+    }
+  } catch {
+    return null
+  }
+}
+
+/* -------------------------------- Store API ------------------------------- */
+interface Store {
+  /* preferences */
+  theme: Theme
+  setTheme: (t: Theme) => void
+  toggleTheme: () => void
+  sidebarCollapsed: boolean
+  setSidebarCollapsed: (v: boolean) => void
+  density: Prefs['density']
+  setDensity: (d: Prefs['density']) => void
+  formLayout: FormLayout
+  setFormLayout: (patch: Partial<FormLayout>) => void
+  appearance: AppearanceSettings
+  setAppearance: (patch: Partial<AppearanceSettings>) => void
+
+  /* connectivity */
+  online: boolean
+  setOnline: (v: boolean) => void
+  syncing: boolean
+  lastSyncAt: string | null
+
+  /* data */
+  companies: Company[]
+  updateCompany: (id: string, patch: Partial<Company>) => void
+  addPhoto: (id: string, photo: AttachedFile) => void
+  removePhoto: (id: string, photoId: string) => void
+  createCompany: (input: Partial<Company>, opts?: { silent?: boolean }) => Company
+  /** Revert the registry to a captured snapshot (used to roll back a failed import). */
+  restoreCompanies: (snapshot: Company[]) => void
+  archiveCompany: (id: string) => void
+  restoreCompany: (id: string) => void
+  duplicateCompany: (id: string) => void
+  categories: Category[]
+  addCategory: (draft: { name: string; description?: string; color: string; icon: Category['icon'] }) => Category
+  updateCategory: (id: string, patch: Partial<Pick<Category, 'name' | 'description' | 'color' | 'icon'>>) => void
+  /** Returns false (and changes nothing) while any record references the category. */
+  removeCategory: (id: string) => boolean
+  pendingCount: number
+  conflictCount: number
+
+  /* forms */
+  form: FormDef
+  setForm: (f: FormDef) => void
+
+  /* company fields — one ordered definition list drives every screen */
+  fieldDefs: CustomFieldDef[]
+  addField: (draft: FieldDraft) => CustomFieldDef
+  updateField: (id: string, patch: Partial<CustomFieldDef>) => void
+  removeField: (id: string) => void
+  reorderField: (id: string, delta: number) => void
+  addOption: (fieldId: string, option: string) => void
+  removeOption: (fieldId: string, option: string) => void
+  setFieldHidden: (id: string, hidden: boolean) => void
+
+  /* access control */
+  actor: Actor
+  /** Apply a signed-in identity (name/email/role) from the auth session. */
+  applyActor: (actor: Actor) => void
+  setActorRole: (roleId: string) => Promise<void>
+  roles: RoleDef[]
+  setRolePermissions: (roleId: string, permissions: PermissionCode[]) => void
+  can: (code: PermissionCode) => boolean
+  canAny: (codes: PermissionCode[]) => boolean
+  permissions: Set<PermissionCode>
+
+  syncNow: () => void
+
+  /* notifications */
+  notifications: NotificationItem[]
+  markAllRead: () => void
+  pushNotification: (n: { title: string; body: string; action?: NotificationAction; audience?: 'admin' }) => void
+  /** Pending self-registration accounts awaiting administrator review. */
+  pendingUsers: number
+  /** Approve or reject a pending registration; keeps bell notifications in step. */
+  reviewAccount: (accountId: string, decision: 'approve' | 'reject') => { ok: boolean; name?: string }
+}
+
+export type NotificationAction =
+  | { kind: 'account-approval'; accountId: string; name: string; email: string; roleId: string }
+  | { kind: 'company-added'; companyId: string; name: string }
+
+export interface NotificationItem {
+  id: string
+  title: string
+  body: string
+  at: string
+  read: boolean
+  /** Present while an action is pending (e.g. account approval); cleared once resolved. */
+  action?: NotificationAction
+  /** 'admin' = addressed to administrators (hidden from other roles). Absent = everyone. */
+  audience?: 'admin'
+}
+
+const NOTIFICATIONS_KEY = 'geocorp.notifications.v1'
+
+const StoreCtx = createContext<Store | null>(null)
+
+export const useStore = () => {
+  const ctx = useContext(StoreCtx)
+  if (!ctx) throw new Error('useStore must be used inside <StoreProvider>')
+  return ctx
+}
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const toast = useToast()
+  const [prefs, setPrefs] = useState<Prefs>(readPrefs)
+  const [online, setOnlineState] = useState(() => navigator.onLine)
+  const [syncing, setSyncing] = useState(false)
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>('2026-11-22T08:04:00Z')
+  /* Categories register themselves with the normalize registry inside readCategories,
+     and MUST run before the records are normalised below. */
+  const [categoryList, setCategoryList] = useState<Category[]>(readCategories)
+  const persisted = useRef(readData()).current
+  const [companies, setCompanies] = useState<Company[]>(
+    () => (persisted?.companies ?? seedCompanies).map((c, i) => normalizeCompany(c, c?.id ?? `c-seed-${i}`)),
+  )
+  const [form, setForm] = useState<FormDef>(persisted?.form ?? seedForm)
+  const [fieldDefs, setFieldDefs] = useState<CustomFieldDef[]>(readFields)
+  const companiesRef = useRef<Company[]>(companies)
+  useEffect(() => { companiesRef.current = companies }, [companies])
+  const [actor, setActor] = useState<Actor>(readActor)
+  const actorRef = useRef(actor)
+  useEffect(() => { actorRef.current = actor }, [actor])
+  const [roles, setRoles] = useState<RoleDef[]>(SEEDED_ROLES)
+  const [notifications, setNotifications] = useState<NotificationItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(NOTIFICATIONS_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as NotificationItem[]
+        if (Array.isArray(parsed)) return parsed
+      }
+    } catch {
+      /* private mode — fall through to seeds */
+    }
+    return [
+      { id: 'n1', title: 'Conflict requires review', body: 'MediCore Labs has 2 conflicting field edits.', at: '2026-11-22T09:10:00Z', read: false },
+      { id: 'n2', title: 'Import completed', body: '128 records imported into Companies with 3 skipped.', at: '2026-11-22T07:40:00Z', read: false },
+      { id: 'n3', title: 'Backup verified', body: 'Overnight backup of Acme Holding passed checksum verification.', at: '2026-11-21T02:00:00Z', read: false },
+      { id: 'n4', title: 'Storage warning', body: 'Offline map storage is at 78% of the device quota.', at: '2026-11-20T19:15:00Z', read: true },
+    ]
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(notifications))
+    } catch {
+      /* storage unavailable — notifications stay in memory */
+    }
+  }, [notifications])
+
+  const [pendingUsers, setPendingUsers] = useState(() => {
+    try {
+      return countPendingAccounts()
+    } catch {
+      return 0
+    }
+  })
+  useEffect(() => subscribeAccounts(() => setPendingUsers(countPendingAccounts())), [])
+
+  /* Follow the OS color scheme when requested (live listener). */
+  const [systemTheme, setSystemTheme] = useState<Theme>(() =>
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
+  )
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: light)')
+    const onChange = (e: MediaQueryListEvent) => setSystemTheme(e.matches ? 'light' : 'dark')
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  const resolvedTheme: Theme = prefs.appearance.followSystem ? systemTheme : prefs.theme
+
+  /* Theme + customization data attributes on <html>; portalled overlays inherit them too */
+  useEffect(() => {
+    const el = document.documentElement
+    const a = prefs.appearance
+    el.dataset.theme = resolvedTheme
+    el.dataset.accent = a.accent
+    el.dataset.radius = a.radius
+    el.dataset.uiscale = a.uiscale
+    el.dataset.motion = a.motion
+    el.dataset.elevation = a.elevation
+    if (a.contrast) el.dataset.contrast = 'high'
+    else delete el.dataset.contrast
+    el.dataset.touch = a.touch ? 'on' : 'off'
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+    } catch {
+      /* storage may be unavailable — preferences stay in memory */
+    }
+  }, [prefs, resolvedTheme])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DATA_KEY, JSON.stringify({ companies, form }))
+    } catch {
+      /* quota exceeded — the session continues in memory */
+    }
+  }, [companies, form])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FIELD_KEY, JSON.stringify(fieldDefs))
+    } catch {
+      /* quota exceeded — definitions stay in memory for this session */
+    }
+  }, [fieldDefs])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CAT_KEY, JSON.stringify(categoryList))
+    } catch {
+      /* quota exceeded — categories stay in memory */
+    }
+  }, [categoryList])
+
+  useEffect(() => {
+    const on = () => setOnlineState(true)
+    const off = () => setOnlineState(false)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', off)
+    return () => {
+      window.removeEventListener('online', on)
+      window.removeEventListener('offline', off)
+    }
+  }, [])
+
+  const setTheme = useCallback((theme: Theme) => setPrefs((p) => ({ ...p, theme })), [])
+  const toggleTheme = useCallback(
+    () => setPrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' })),
+    [],
+  )
+  const setSidebarCollapsed = useCallback(
+    (sidebarCollapsed: boolean) => setPrefs((p) => ({ ...p, sidebarCollapsed })),
+    [],
+  )
+  const setDensity = useCallback(
+    (density: Prefs['density']) => setPrefs((p) => ({ ...p, density })),
+    [],
+  )
+  const setFormLayout = useCallback(
+    (patch: Partial<FormLayout>) => setPrefs((p) => ({ ...p, formLayout: { ...p.formLayout, ...patch } })),
+    [],
+  )
+  const setAppearance = useCallback(
+    (patch: Partial<AppearanceSettings>) => setPrefs((p) => ({ ...p, appearance: { ...p.appearance, ...patch } })),
+    [],
+  )
+
+  const setOnline = useCallback(
+    (v: boolean) => {
+      setOnlineState(v)
+      toast(v ? 'Back online — changes will synchronize' : 'Offline — changes are saved locally', v ? 'success' : 'warning')
+    },
+    [toast],
+  )
+
+  const knownCategoryIds = useMemo(() => new Set(categoryList.map((c) => c.id)), [categoryList])
+
+  const addCategory = useCallback((draft: { name: string; description?: string; color: string; icon: Category['icon'] }): Category => {
+    const name = draft.name.trim()
+    const cat: Category = {
+      id: `cat-${Date.now().toString(36)}`,
+      name,
+      description: draft.description?.trim() ?? '',
+      color: draft.color,
+      icon: draft.icon,
+      count: 0,
+    }
+    registerCategoryId(cat.id)
+    markCategoryCustomized(cat.id)
+    setCategoryList((l) => [...l, cat])
+    return cat
+  }, [])
+
+  const updateCategory = useCallback((id: string, patch: Partial<Pick<Category, 'name' | 'description' | 'color' | 'icon'>>) => {
+    if (patch.name !== undefined || patch.description !== undefined) markCategoryCustomized(id)
+    setCategoryList((l) => l.map((c) => (c.id === id ? { ...c, ...patch, id: c.id } : c)))
+  }, [])
+
+  const removeCategory = useCallback((id: string): boolean => {
+    if (companiesRef.current.some((c) => c.categoryId === id)) return false
+    setCategoryList((l) => l.filter((c) => c.id !== id))
+    unregisterCategoryId(id)
+    unmarkCategoryCustomized(id)
+    return true
+  }, [])
+
+  const updateCompany = useCallback((id: string, patch: Partial<Company>) => {
+    setCompanies((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c
+        const next = { ...c, ...patch }
+        if (patch.categoryId !== undefined && !knownCategoryIds.has(patch.categoryId)) next.categoryId = c.categoryId
+        if (patch.statusId !== undefined && !STATUS_IDS.has(patch.statusId)) next.statusId = c.statusId
+        return { ...next, updatedAt: new Date().toISOString(), syncState: navigator.onLine ? 'synced' : 'pending' }
+      }),
+    )
+  }, [knownCategoryIds])
+
+  const pushNotification = useCallback((draft: { title: string; body: string; action?: NotificationAction; audience?: 'admin' }) => {
+    setNotifications((prev) => [
+      { id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, at: new Date().toISOString(), read: false, ...draft },
+      ...prev,
+    ])
+  }, [])
+
+  const createCompany = useCallback((input: Partial<Company>, opts?: { silent?: boolean }) => {
+    const actorSnapshot = actorRef.current
+    const id = `c-${Math.floor(Math.random() * 9000) + 1000}`
+    const company: Company = normalizeCompany({
+      id,
+      name: input.name || 'Untitled company',
+      categoryId: input.categoryId || 'technology',
+      statusId: input.statusId || 'active',
+      country: input.country || '',
+      region: input.region || '',
+      city: input.city || '',
+      address: input.address || '',
+      lat: input.lat ?? null,
+      lng: input.lng ?? null,
+      phone: input.phone || '',
+      email: input.email || '',
+      website: input.website || '',
+      employees: input.employees ?? 0,
+      revenue: input.revenue ?? 0,
+      description: input.description || '',
+      tags: input.tags || [],
+      contacts: input.contacts || [],
+      formVersion: 3,
+      syncState: navigator.onLine ? 'synced' : 'pending',
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      createdBy: actorSnapshot.name,
+      healthScore: 60,
+      photos: input.photos ?? [],
+      documents: input.documents ?? [],
+      recordVersion: 1,
+      customFields: input.customFields ?? {},
+      summary: input.summary || '',
+      governorate: input.governorate || '',
+      port: input.port || '',
+      ipAddress: input.ipAddress || '',
+      username: input.username || '',
+      password: input.password || '',
+      importance: input.importance || '',
+      type: input.type || '',
+      note: input.note || '',
+      number: input.number || '',
+      serialNumber: input.serialNumber || '',
+      registerCode: input.registerCode || '',
+      logo: input.logo ?? null,
+    }, id)
+    setCompanies((prev) => [company, ...prev])
+    /* Alert administrators that a record was added — includes who and when.
+       Bulk imports pass { silent: true } so a 30-row import doesn't post 30 alerts. */
+    if (!opts?.silent) try {
+      const lang = currentLang()
+      const locale = lang === 'ar' ? 'ar' : 'en-GB'
+      const stamp = new Date().toLocaleString(locale, { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      const shortName = (input.name || 'Untitled company').trim()
+      pushNotification({
+        title: translate(lang, 'notif.companyAddedTitle', { name: shortName }, `Company added — ${shortName}`),
+        body: translate(lang, 'notif.companyAddedBody', { actor: actorSnapshot.name, name: shortName, date: stamp }, `${actorSnapshot.name} added ${shortName} on ${stamp}.`),
+        action: { kind: 'company-added', companyId: id, name: shortName },
+        audience: 'admin',
+      })
+    } catch {
+      /* i18n unavailable — skip the notification rather than break creation */
+    }
+    return company
+  }, [pushNotification])
+
+  const restoreCompanies = useCallback((snapshot: Company[]) => {
+    setCompanies(() => snapshot)
+  }, [])
+
+  const addPhoto = useCallback((id: string, attached: AttachedFile) => {
+    setCompanies((prev) =>
+      prev.map((c) =>
+        c.id === id
+          ? { ...c, photos: [...c.photos, attached], updatedAt: new Date().toISOString() }
+          : c,
+      ),
+    )
+  }, [])
+
+  const removePhoto = useCallback((id: string, photoId: string) => {
+    setCompanies((prev) =>
+      prev.map((c) =>
+        c.id === id
+          ? { ...c, photos: c.photos.filter((p) => p.id !== photoId), updatedAt: new Date().toISOString() }
+          : c,
+      ),
+    )
+  }, [])
+
+  const archiveCompany = useCallback((id: string) => {
+    setCompanies((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, archived: true, updatedAt: new Date().toISOString() } : c)),
+    )
+  }, [])
+
+  const restoreCompany = useCallback((id: string) => {
+    setCompanies((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, archived: false, updatedAt: new Date().toISOString() } : c)),
+    )
+  }, [])
+
+  const duplicateCompany = useCallback((id: string) => {
+    setCompanies((prev) => {
+      const src = prev.find((c) => c.id === id)
+      if (!src) return prev
+      const copy: Company = {
+        ...src,
+        id: `c-${Math.floor(Math.random() * 9000) + 1000}`,
+        name: `${src.name} (copy)`,
+        createdBy: actorRef.current.name,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        syncState: navigator.onLine ? 'synced' : 'pending',
+      }
+      return [copy, ...prev]
+    })
+  }, [])
+
+  const markAllRead = useCallback(() => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+  }, [])
+
+  /**
+   * Administrator decision from the bell notification (or the Users screen).
+   * Flips the account status, resolves every notification pointing at the
+   * account and pushes a short result notification so the trail stays auditable.
+   */
+  const reviewAccount = useCallback((accountId: string, decision: 'approve' | 'reject') => {
+    const reviewed = decision === 'approve' ? approveAccount(accountId) : rejectAccount(accountId)
+    if (!reviewed) return { ok: false }
+    setNotifications((prev) => [
+      {
+        id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        at: new Date().toISOString(),
+        read: false,
+        title: decision === 'approve'
+          ? tx('notif.accountApprovedTitle', 'Account approved')
+          : tx('notif.accountRejectedTitle', 'Registration rejected'),
+        body: decision === 'approve'
+          ? tx('notif.accountApprovedBody', '{name} can now sign in.', { name: reviewed.name })
+          : tx('notif.accountRejectedBody', '{name} was not granted access.', { name: reviewed.name }),
+      },
+      ...prev.map((n) => (n.action?.kind === 'account-approval' && n.action.accountId === accountId ? { ...n, read: true, action: undefined } : n)),
+    ])
+    return { ok: true, name: reviewed.name }
+  }, [])
+
+  /* Simulated sync: flips pending records to synced and stamps the clock */
+  /* ---------------------------- Field definitions --------------------------- */
+  const addField = useCallback((draft: FieldDraft) => {
+    let created: CustomFieldDef | null = null
+    setFieldDefs((prev) => {
+      created = makeField(draft, prev)
+      return [...prev, created]
+    })
+    /* `created` is assigned synchronously inside the updater above */
+    return created as unknown as CustomFieldDef
+  }, [])
+
+  const updateField = useCallback((id: string, patch: Partial<CustomFieldDef>) => {
+    setFieldDefs((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch, id: d.id, builtin: d.builtin } : d)))
+  }, [])
+
+  /**
+   * Removing a field drops its definition, so it stops appearing on company
+   * forms — but values already saved on records are kept, so nothing a user
+   * entered is lost. Any field can be removed; re-adding a field under the
+   * same name restores its saved values.
+   */
+  const removeField = useCallback((id: string) => {
+    setFieldDefs((prev) => {
+      const def = prev.find((d) => d.id === id)
+      if (!def) return prev
+      return prev.filter((d) => d.id !== id)
+    })
+  }, [])
+
+  const reorderField = useCallback((id: string, delta: number) => {
+    setFieldDefs((prev) => moveField(prev, id, delta))
+  }, [])
+
+  const addOption = useCallback((fieldId: string, option: string) => {
+    setFieldDefs((prev) => prev.map((d) => (d.id === fieldId ? withOption(d, option) : d)))
+  }, [])
+
+  const removeOption = useCallback((fieldId: string, option: string) => {
+    setFieldDefs((prev) => prev.map((d) => (d.id === fieldId ? withoutOption(d, option) : d)))
+  }, [])
+
+  const setFieldHidden = useCallback((id: string, hidden: boolean) => {
+    setFieldDefs((prev) => prev.map((d) => (d.id === id ? { ...d, hidden } : d)))
+  }, [])
+
+  const syncNow = useCallback(() => {
+    if (!online) {
+      toast('Cannot synchronize while offline', 'warning')
+      return
+    }
+    setSyncing(true)
+    window.setTimeout(() => {
+      setCompanies((prev) =>
+        prev.map((c) => (c.syncState === 'pending' || c.syncState === 'syncing' ? { ...c, syncState: 'synced' } : c)),
+      )
+      setSyncing(false)
+      setLastSyncAt(new Date().toISOString())
+      toast('All changes synchronized')
+    }, 1200)
+  }, [online, toast])
+
+  const pendingCount = useMemo(
+    () =>
+      seedQueue.filter((q) => q.state === 'pending' || q.state === 'syncing').length +
+      companies.filter((c) => c.syncState === 'pending').length,
+    [companies],
+  )
+  const conflictCount = useMemo(() => companies.filter((c) => c.syncState === 'conflict').length + 1, [companies])
+
+  /* ----------------------------- access control ---------------------------- */
+  const permissions = useMemo(() => permissionsFor(actor, roles), [actor, roles])
+
+  const setRolePermissions = useCallback((roleId: string, next: PermissionCode[]) => {
+    setRoles((prev) => prev.map((r) => (r.id === roleId ? { ...r, permissions: next } : r)))
+  }, [])
+
+  const applyActor = useCallback((next: Actor) => {
+    setActor(next)
+    try { localStorage.setItem(ACTOR_KEY, JSON.stringify(next)) } catch { /* private mode */ }
+  }, [])
+
+  /**
+   * Switching identity is how the demo proves enforcement: pick a role in the
+   * header, and every screen, button and action re-evaluates against G-2.
+   */
+  const setActorRole = useCallback(async (roleId: string) => {
+    const role = roles.find((r) => r.id === roleId)
+    setActor((prev) => {
+      const nextActor = { ...prev, roleId }
+      try { localStorage.setItem(ACTOR_KEY, JSON.stringify(nextActor)) } catch { /* private mode */ }
+      return nextActor
+    })
+    toast(`Now signed in as ${role?.name ?? 'Administrator'}`, 'info')
+    const next = permissionsFor({ ...actor, roleId }, roles)
+    /* Keep records reachable: land on a screen the new role can actually open. */
+    if (!next.has('companies.view') && window.location.pathname !== '/' && window.location.pathname !== '/help') {
+      window.location.assign('/')
+      return
+    }
+    if (!next.has('settings.users.manage') && window.location.pathname === '/users') {
+      window.location.assign('/settings')
+    }
+  }, [actor, roles, toast])
+
+  const value = useMemo<Store>(
+    () => ({
+      theme: resolvedTheme,
+      setTheme,
+      toggleTheme,
+      sidebarCollapsed: prefs.sidebarCollapsed,
+      setSidebarCollapsed,
+      density: prefs.density,
+      setDensity,
+      formLayout: prefs.formLayout,
+      setFormLayout,
+      appearance: prefs.appearance,
+      setAppearance,
+      online,
+      setOnline,
+      syncing,
+      lastSyncAt,
+      companies,
+      updateCompany,
+      addPhoto,
+      removePhoto,
+      createCompany,
+      restoreCompanies,
+      archiveCompany,
+      restoreCompany,
+      duplicateCompany,
+      categories: categoryList.map((cat) => ({
+        ...cat,
+        count: companies.filter((c) => c.categoryId === cat.id && !c.archived).length,
+      })),
+      addCategory,
+      updateCategory,
+      removeCategory,
+      pendingCount,
+      conflictCount,
+      form,
+      setForm,
+      fieldDefs,
+      addField,
+      updateField,
+      removeField,
+      reorderField,
+      addOption,
+      removeOption,
+      setFieldHidden,
+      notifications,
+      markAllRead,
+      pushNotification,
+      pendingUsers,
+      reviewAccount,
+      syncNow,
+      actor,
+      applyActor,
+      setActorRole,
+      roles,
+      setRolePermissions,
+      permissions,
+      can: (code: PermissionCode) => permissions.has(code),
+      canAny: (codes: PermissionCode[]) => canAny(actor, codes, roles),
+    }),
+    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, companies, updateCompany, addPhoto, removePhoto, createCompany, restoreCompanies,
+      archiveCompany, restoreCompany, duplicateCompany, pendingCount, conflictCount, form, fieldDefs,
+      addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden,
+      setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, notifications, markAllRead, pushNotification, pendingUsers, reviewAccount, syncNow,
+      actor, applyActor, setActorRole, roles, setRolePermissions, permissions],
+  )
+
+  return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>
+}
+
+export const useSync = () => useContext(StoreCtx) as Store
