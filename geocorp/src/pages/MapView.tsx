@@ -9,6 +9,8 @@ import { TileMap } from '../components/map/TileMap'
 import { setActiveRasterId } from '../lib/rasterLayers'
 import { useRasterLayers } from '../components/map/useRasterLayers'
 import { BasemapToggle } from '../components/map/BasemapToggle'
+import { VectorOverlayManager } from '../components/map/VectorOverlayManager'
+import { useVectorOverlays } from '../components/map/useVectorOverlays'
 import { DetailsPanel } from '../components/map/DetailsPanel'
 import { CompanyForm } from '../components/CompanyForm'
 import { markerColor } from '../components/map/geo'
@@ -55,6 +57,8 @@ export function MapView() {
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Company | null>(null)
   const [gcpOpen, setGcpOpen] = useState(false)
+  const [overlaysOpen, setOverlaysOpen] = useState(false)
+  const { overlays, update: updateOverlay, move: moveOverlay } = useVectorOverlays()
   const [gcps, setGcps] = useState<ControlPoint[]>(() => loadControlPoints())
   const [gcpCrs, setGcpCrs] = useState<string>(() => loadControlPointCrs())
   const [captureMode, setCaptureMode] = useState(false)
@@ -270,6 +274,9 @@ export function MapView() {
                   </>
                 )}
               </Menu>
+              <button className="map-toggle" data-on={overlays.some((layer) => layer.visible)} onClick={() => setOverlaysOpen(true)}>
+                <Icon name="layers" size={13} /> {t('overlays.title', 'Vector overlays')}
+              </button>
               <button
                 className="map-toggle"
                 data-on={gcpOpen}
@@ -344,10 +351,11 @@ export function MapView() {
         <div className="map-stage" data-details={detailsOpen && Boolean(selected)}>
           {/* The map is contained on its own: if a record breaks rendering, the
               toolbar, list and details panel stay usable around it. */}
-          <ErrorBoundary scope="The map" onReset={() => setSelectedId(null)}>
+          <ErrorBoundary scope="boundary.map" onReset={() => setSelectedId(null)}>
           {activeLayer ? (
             <TileMap
               layer={activeLayer}
+              overlays={overlays}
               companies={filtered}
               categories={categories}
               statuses={statuses}
@@ -409,7 +417,7 @@ export function MapView() {
 
           {/* ------------------------- Details panel ------------------------- */}
           {detailsOpen && selected && (
-            <ErrorBoundary scope="The details panel" onReset={() => setDetailsOpen(false)}>
+            <ErrorBoundary scope="boundary.details" onReset={() => setDetailsOpen(false)}>
             <DetailsPanel
               company={selected}
               category={categories.find((c) => c.id === selected.categoryId)}
@@ -443,6 +451,15 @@ export function MapView() {
         </Card>
       )}
 
+      <VectorOverlayManager
+        open={overlaysOpen}
+        onClose={() => setOverlaysOpen(false)}
+        onImport={() => { setOverlaysOpen(false); navigate('/map-data') }}
+        rasterActive={Boolean(activeLayer)}
+        overlays={overlays}
+        update={updateOverlay}
+        move={moveOverlay}
+      />
       <CompanyForm
         open={formOpen}
         company={editing}

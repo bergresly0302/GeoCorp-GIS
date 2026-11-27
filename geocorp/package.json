@@ -8,7 +8,14 @@
     "dev": "vite",
     "build": "tsc -b --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:i18n": "node scripts/check-i18n.mjs",
+    "test:offline-sample": "node scripts/test-offline-sample.mjs",
+    "test:paired-download": "node scripts/test-paired-download.mjs",
+    "test:vector-overlays": "node scripts/test-vector-overlays.mjs",
+    "test:service-worker": "node scripts/test-service-worker.mjs",
+    "test:form-design": "node scripts/test-company-form-design.mjs",
+    "test:interface-design": "node scripts/test-interface-design.mjs"
   },
   "dependencies": {
     "@types/sql.js": "^1.16.1",
@@ -30,6 +37,7 @@
     "@types/react-dom": "^18.3.1",
     "@types/topojson-client": "^3.1.5",
     "@vitejs/plugin-react": "^4.3.4",
+    "fake-indexeddb": "^6.2.8",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   }

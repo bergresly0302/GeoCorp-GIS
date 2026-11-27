@@ -157,12 +157,12 @@ export function Categories() {
                   data-active={draft.color === p}
                   style={{ background: p }}
                   onClick={() => setDraft({ ...draft, color: p })}
-                  aria-label={`Select colour ${p}`}
+                  aria-label={t('cat.selectColor', { color: p })}
                 />
               ))}
             </div>
           </Field>
-          <Field label="Icon">
+          <Field label={t('cat.icon')}>
             <div className="icon-choice-row">
               {iconChoices.map((i) => (
                 <button
@@ -170,7 +170,7 @@ export function Categories() {
                   className="icon-choice"
                   data-active={draft.icon === i}
                   onClick={() => setDraft({ ...draft, icon: i })}
-                  aria-label={`Use ${i} icon`}
+                  aria-label={t('cat.selectIcon', { icon: i })}
                 >
                   <Icon name={i} size={16} />
                 </button>

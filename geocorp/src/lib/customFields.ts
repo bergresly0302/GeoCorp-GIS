@@ -88,8 +88,70 @@ export interface CustomFieldDef {
   /** Built-ins can be renamed/reordered/hidden but never deleted. */
   builtin?: boolean
   hidden?: boolean
+  /** Optional Add Company presentation overrides; empty/absent uses the localized default. */
+  formLabel?: string
+  formPlaceholder?: string
+  formHelp?: string
+  formWidth?: 'auto' | 'standard' | 'full'
+  /** Height of long-text controls in the company form (2–8 rows). */
+  formRows?: number
+  /** User-created Add Company section; absent means ungrouped. */
+  formSectionId?: string
   /** Never included in an export (secrets). */
   private?: boolean
+}
+
+/** Section titles are explicitly editable in both interface languages. */
+export interface CompanyFormSection {
+  id: string
+  titleEn: string
+  titleAr: string
+}
+
+/** Fields with missing/deleted section IDs remain visible in the ungrouped area. */
+export function groupCompanyFormFields(fields: CustomFieldDef[], sections: CompanyFormSection[]) {
+  const ids = new Set(sections.map((s) => s.id))
+  return [
+    { section: null, fields: fields.filter((d) => !d.formSectionId || !ids.has(d.formSectionId)) },
+    ...sections.map((section) => ({ section, fields: fields.filter((d) => d.formSectionId === section.id) })),
+  ]
+}
+
+export function companySectionTitle(section: CompanyFormSection, lang: string): string {
+  return lang === 'ar' ? section.titleAr.trim() || section.titleEn.trim() : section.titleEn.trim() || section.titleAr.trim()
+}
+
+/** Presentation rules shared by the real form and its designer preview. */
+export function formFieldWide(def: CustomFieldDef): boolean {
+  return def.formWidth === 'full' || (def.formWidth !== 'standard' &&
+    (def.type === 'long_text' || def.type === 'multiselect' || def.type === 'tags' || def.key === 'lng'))
+}
+
+/** Move a field to the position of another while preserving all other definitions. */
+export function moveFormField(fields: CustomFieldDef[], id: string, targetId: string): CustomFieldDef[] {
+  const from = fields.findIndex((d) => d.id === id)
+  const to = fields.findIndex((d) => d.id === targetId)
+  if (from < 0 || to < 0 || from === to) return fields
+  const next = [...fields]
+  const [field] = next.splice(from, 1)
+  next.splice(to, 0, field)
+  return next
+}
+
+/** Apply only presentation properties; never replace schema, choices or field membership. */
+export function mergeFieldDesign(current: CustomFieldDef[], draft: CustomFieldDef[]): CustomFieldDef[] {
+  const byId = new Map(current.map((field) => [field.id, field]))
+  const ordered = draft.flatMap((item) => {
+    const existing = byId.get(item.id)
+    if (!existing) return []
+    byId.delete(item.id)
+    return [{ ...existing, hidden: existing.key === 'name' ? false : item.hidden,
+      required: existing.key === 'name' ? true : item.required,
+      formLabel: item.formLabel, formPlaceholder: item.formPlaceholder,
+      formHelp: item.formHelp, formWidth: item.formWidth, formSectionId: item.formSectionId,
+      formRows: typeof item.formRows === 'number' && Number.isInteger(item.formRows) && item.formRows >= 2 && item.formRows <= 8 ? item.formRows : undefined }]
+  })
+  return [...ordered, ...byId.values()]
 }
 
 /**

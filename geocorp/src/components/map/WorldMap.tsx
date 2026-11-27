@@ -509,7 +509,7 @@ export function WorldMap({
               <path d="M12 5.5 14.2 12 12 10.6 9.8 12 12 5.5Z" fill="currentColor" stroke="none" />
               <path d="M12 18.5 9.8 12 12 13.4l2.2-1.4-2.2 6.5Z" fill="currentColor" opacity="0.35" stroke="none" />
             </svg>
-            <span className="t-2xs">N</span>
+            <span className="t-2xs">{t('map.northShort')}</span>
           </div>
 
           <div className="map-scale" aria-hidden="true">

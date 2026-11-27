@@ -251,7 +251,7 @@ export function Dashboard() {
       </div>
 
       <div className="grid-dash-3">
-        <Card title={t('dash.growth')} actions={<Badge tone="success" dot>+18.4% YoY</Badge>}>
+        <Card title={t('dash.growth')} actions={<Badge tone="success" dot>{t('dash.yoy')}</Badge>}>
           <div className="stack-2">
             <div>
               <div className="row-between">
@@ -274,25 +274,25 @@ export function Dashboard() {
           <div className="stack-2">
             <button className="action-row" onClick={() => navigate('/sync')}>
               <span className="action-row__icon" data-tone="danger"><Icon name="warning" size={14} /></span>
-              <span style={{ flex: 1, textAlign: 'left' }}>
+              <span style={{ flex: 1, textAlign: 'start' }}>
                 <span className="t-sm" style={{ fontWeight: 560, display: 'block', color: 'var(--fg)' }}>{t('dash.resolveConflict')}</span>
-                <span className="t-xs t-subtle">MediCore Labs · 2 fields differ</span>
+                <span className="t-xs t-subtle">{t('dash.conflictDetail')}</span>
               </span>
               <Icon name="chevronRight" size={14} style={{ color: 'var(--fg-subtle)' }} />
             </button>
             <button className="action-row" onClick={() => navigate('/companies?health=low')}>
               <span className="action-row__icon" data-tone="warning"><Icon name="shield" size={14} /></span>
-              <span style={{ flex: 1, textAlign: 'left' }}>
+              <span style={{ flex: 1, textAlign: 'start' }}>
                 <span className="t-sm" style={{ fontWeight: 560, display: 'block', color: 'var(--fg)' }}>{t('dash.incomplete')}</span>
-                <span className="t-xs t-subtle">5 companies missing key fields</span>
+                <span className="t-xs t-subtle">{t('dash.incompleteDetail')}</span>
               </span>
               <Icon name="chevronRight" size={14} style={{ color: 'var(--fg-subtle)' }} />
             </button>
             <button className="action-row" onClick={() => navigate('/import-export')}>
               <span className="action-row__icon" data-tone="info"><Icon name="upload" size={14} /></span>
-              <span style={{ flex: 1, textAlign: 'left' }}>
+              <span style={{ flex: 1, textAlign: 'start' }}>
                 <span className="t-sm" style={{ fontWeight: 560, display: 'block', color: 'var(--fg)' }}>{t('dash.stagedImport')}</span>
-                <span className="t-xs t-subtle">128 rows validated, ready to commit</span>
+                <span className="t-xs t-subtle">{t('dash.importDetail')}</span>
               </span>
               <Icon name="chevronRight" size={14} style={{ color: 'var(--fg-subtle)' }} />
             </button>

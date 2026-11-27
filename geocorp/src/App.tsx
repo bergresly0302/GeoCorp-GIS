@@ -30,19 +30,11 @@ import { ensureImageryDefault } from './lib/rasterLayers'
 import { ROUTE_PERMISSIONS, type PermissionCode } from './lib/permissions'
 import { useT } from './lib/i18n'
 
-const ROUTE_TITLES: Record<string, string> = {
-  '/map': 'Interactive map', '/companies': 'Companies', '/categories': 'Categories',
-  '/forms': 'Forms', '/form-builder': 'Form builder', '/map-data': 'Offline maps',
-  '/import-export': 'Import / export', '/sync': 'Sync centre', '/users': 'Users & roles', '/reports': 'Reports',
-  '/backup': 'Backup & restore', '/audit': 'Audit history', '/archive': 'Archive',
-  '/settings': 'Settings',
-}
-
 /** Wraps a route in its G-2 permission check. */
 function guard(path: string, node: React.ReactNode) {
   const codes = (ROUTE_PERMISSIONS[path] ?? []) as PermissionCode[]
   return (
-    <PermissionGate codes={codes} title={`No access to ${ROUTE_TITLES[path] ?? 'this screen'}`}>
+    <PermissionGate codes={codes}>
       {node}
     </PermissionGate>
   )

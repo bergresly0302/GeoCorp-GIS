@@ -107,7 +107,7 @@
   text-transform: uppercase; color: var(--fg-subtle); background: var(--bg-surface);
   border-bottom: 1px solid var(--line); white-space: nowrap;
 }
-.table tbody td { padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line-subtle); color: var(--fg-muted); vertical-align: middle; }
+.table tbody td { padding: var(--ui-table-row, var(--sp-4)) var(--sp-5); border-bottom: 1px solid var(--line-subtle); color: var(--fg-muted); vertical-align: middle; }
 .table tbody tr { transition: background var(--dur-1) var(--ease); }
 .table tbody tr:hover { background: var(--bg-hover); }
 .table tbody tr[data-selected="true"] { background: var(--bg-selected); }

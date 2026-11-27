@@ -15,8 +15,8 @@ import {
   saveBasemap, setActiveBasemapId, type StoredBasemap,
 } from '../lib/basemap'
 import {
-  DOWNLOAD_SOURCES, RASTER_EVENT, countRegionTiles, downloadRegion, getActiveRasterId,
-  listLayers, importMbtiles, removeLayer, setActiveRasterId, TILE_BUDGET_LIMIT,
+  RASTER_EVENT, countRegionTiles, downloadPairedRegion, getActiveRasterId, validateRegion,
+  listLayers, importMbtiles, removeLayer, exportRasterPackage, setActiveRasterId, TILE_BUDGET_LIMIT,
   type RasterLayer,
 } from '../lib/rasterLayers'
 import { downloadBlob } from '../lib/dataExchange'
@@ -24,7 +24,8 @@ import { downloadBlob } from '../lib/dataExchange'
 /* ------------------------------- Offline maps ------------------------------ */
 
 const formatBytes = (bytes: number) =>
-  bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
+  bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
+    : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MiB` : `${Math.max(0, Math.round(bytes / 1024))} KiB`
 
 /**
  * Offline maps — a real, working manager.
@@ -48,9 +49,23 @@ export function OfflineMaps() {
   const [rasterBusy, setRasterBusy] = useState(false)
   const [removingRaster, setRemovingRaster] = useState<RasterLayer | null>(null)
   const [downloadOpen, setDownloadOpen] = useState(false)
-  const [dl, setDl] = useState({ name: '', sourceId: DOWNLOAD_SOURCES[0].id, preset: 'europe', west: -12, south: 36, east: 33, north: 71, zMin: 0, zMax: 6 })
+  const [dl, setDl] = useState({ name: '', preset: 'custom', west: '34.268009', south: '29.497084', east: '35.900936', north: '33.364033', zMin: 0, zMax: 6, satelliteUrl: '', terrainUrl: '', satelliteAttribution: '', terrainAttribution: '', averageTileKiB: '', rightsConfirmed: false })
   const [downloading, setDownloading] = useState<{ done: number; total: number } | null>(null)
+  const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const refreshStorage = useCallback(() => {
+    if (!navigator.storage?.estimate) { setStorageEstimate(null); return }
+    void navigator.storage.estimate().then(({ usage, quota }) => {
+      if (typeof usage === 'number' && typeof quota === 'number') setStorageEstimate({ usage, quota })
+      else setStorageEstimate(null)
+    }).catch(() => setStorageEstimate(null))
+  }, [])
+  useEffect(() => {
+    refreshStorage()
+    window.addEventListener(BASEMAP_EVENT, refreshStorage)
+    window.addEventListener(RASTER_EVENT, refreshStorage)
+    return () => { window.removeEventListener(BASEMAP_EVENT, refreshStorage); window.removeEventListener(RASTER_EVENT, refreshStorage) }
+  }, [refreshStorage])
 
   const reload = useCallback(() => {
     void loadBasemaps().then(setBasemaps).catch(() => setBasemaps([]))
@@ -130,41 +145,46 @@ export function OfflineMaps() {
     abortRef.current?.abort()
   }
 
-  const presetBounds = (preset: string): [number, number, number, number] =>
-    preset === 'world' ? [-180, -60, 180, 84] : preset === 'custom'
-      ? [Math.min(dl.west, dl.east), Math.min(dl.south, dl.north), Math.max(dl.west, dl.east), Math.max(dl.south, dl.north)]
-      : [-12, 36, 33, 71]
-
-  const estimate = downloadOpen
-    ? countRegionTiles({ bounds: presetBounds(dl.preset), zMin: dl.zMin, zMax: dl.zMax })
-    : 0
+  // Coordinates are decimal WGS84. A world download covers the Web Mercator
+  // extent, not the polar regions; custom boxes cannot cross the antimeridian.
+  const bounds: [number, number, number, number] = dl.preset === 'world'
+    ? [-180, -85.05112878, 180, 85.05112878]
+    : [dl.west, dl.south, dl.east, dl.north].map((value) => value.trim() === '' ? NaN : Number(value)) as [number, number, number, number]
+  const validBounds = validateRegion(bounds, dl.zMin, dl.zMax)
+  const estimate = validBounds ? countRegionTiles({ bounds, zMin: dl.zMin, zMax: dl.zMax }) * 2 : 0
 
   const startDownload = async () => {
-    const bounds = presetBounds(dl.preset)
-    const count = countRegionTiles({ bounds, zMin: dl.zMin, zMax: dl.zMax })
-    if (count > TILE_BUDGET_LIMIT) {
-      toast(t('raster.tooManyTiles', 'Too many tiles ({n}). Narrow the area or lower the zoom range (limit {max}).').replace('{n}', String(count)).replace('{max}', String(TILE_BUDGET_LIMIT)), 'error')
-      return
-    }
-    const source = DOWNLOAD_SOURCES.find((s) => s.id === dl.sourceId)!
+    if (!validBounds || estimate > TILE_BUDGET_LIMIT || estimate === 0 || !dl.rightsConfirmed) return
     const controller = new AbortController()
     abortRef.current = controller
-    setDownloading({ done: 0, total: count })
+    setDownloading({ done: 0, total: estimate })
     try {
-      const name = dl.name.trim() || `${source.label.split('—')[0].trim()} · ${dl.preset === 'custom' ? t('raster.customArea', 'custom area') : t('raster.preset.' + dl.preset, dl.preset)}`
-      const layer = await downloadRegion(
-        { sourceId: dl.sourceId, name, kind: source.kind, attribution: source.attribution, bounds, zMin: dl.zMin, zMax: dl.zMax },
-        (done, total) => setDownloading({ done, total }),
-        controller.signal,
-      )
+      const layer = await downloadPairedRegion({
+        name: dl.name.trim() || t('raster.pair.defaultName', 'Offline area'), bounds,
+        zMin: dl.zMin, zMax: dl.zMax, satelliteUrl: dl.satelliteUrl.trim(), terrainUrl: dl.terrainUrl.trim(),
+        satelliteAttribution: dl.satelliteAttribution.trim(), terrainAttribution: dl.terrainAttribution.trim(),
+        rightsConfirmed: dl.rightsConfirmed,
+      }, (done, total) => setDownloading({ done, total }), controller.signal)
       setActiveRasterId(layer.id)
-      toast(t('raster.downloadComplete', '{n} tiles saved for offline use').replace('{n}', String(count)))
+      toast(t('raster.downloadComplete', '{n} tiles saved for offline use').replace('{n}', String(estimate)))
       setDownloadOpen(false)
+      // Tokens in templates stay only in the form while it is open.
+      setDl((value) => ({ ...value, satelliteUrl: '', terrainUrl: '', rightsConfirmed: false }))
     } catch (error) {
       toast(error instanceof Error ? error.message : t('raster.downloadFailed', 'Download failed'), 'error')
     } finally {
       setDownloading(null)
       abortRef.current = null
+    }
+  }
+
+  const exportRaster = async (layer: RasterLayer) => {
+    try {
+      const blob = await exportRasterPackage(layer)
+      const name = (layer.name.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'offline-map') + '.mbtiles'
+      downloadBlob(blob, name)
+    } catch {
+      toast(t('raster.pair.exportFailed', 'Could not export the map package'), 'error')
     }
   }
 
@@ -284,8 +304,8 @@ export function OfflineMaps() {
         title={t('raster.title', 'Raster layers — satellite & terrain')}
         actions={
           <>
-            <Button size="sm" variant="secondary" icon="download" onClick={() => setDownloadOpen(true)}>{t('raster.downloadRegion', 'Download region…')}</Button>
-            <Button size="sm" variant="primary" icon="upload" loading={rasterBusy} onClick={() => rasterFileRef.current?.click()}>{t('raster.import', 'Import MBTiles…')}</Button>
+            <Button size="sm" variant="secondary" icon="download" onClick={() => guard('maps.download', () => setDownloadOpen(true))}>{t('raster.downloadRegion', 'Download region…')}</Button>
+            <Button size="sm" variant="primary" icon="upload" loading={rasterBusy} onClick={() => guard('maps.import', () => rasterFileRef.current?.click())}>{t('raster.import', 'Import MBTiles…')}</Button>
           </>
         }
         flush
@@ -315,14 +335,17 @@ export function OfflineMaps() {
                   <Button size="sm" variant="ghost" icon="check" onClick={() => setActiveRasterId(null)}>{t('raster.useVector', 'Use vector map')}</Button>
                 )}
                 {!l.builtin && (
-                  <Button size="sm" variant="ghost" icon="trash" aria-label={t('action.remove')} onClick={() => setRemovingRaster(l)}>{t('action.remove')}</Button>
+                  <>
+                    <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => void exportRaster(l))}>{t('raster.pair.export', 'Export package')}</Button>
+                    <Button size="sm" variant="ghost" icon="trash" aria-label={t('action.remove')} onClick={() => guard('maps.delete', () => setRemovingRaster(l))}>{t('action.remove')}</Button>
+                  </>
                 )}
               </div>
             </div>
           )
         })}
         <p className="t-2xs t-subtle" style={{ padding: 'var(--sp-3) var(--sp-4)', borderTop: '1px solid var(--line-subtle)', margin: 0, lineHeight: 1.6 }}>
-          {t('raster.note', 'Raster layers use Web Mercator (EPSG:3857) — the same reference grid as Google Maps. Bundled demo packs cover Europe at z0–6; import your own MBTiles or download a region to cover an area offline.')}
+          {t('raster.note', 'Raster layers use Web Mercator (EPSG:3857). Bundled demos include Europe and low-resolution satellite and relief overviews near Tel Aviv and Eilat. Import a licensed MBTiles pack for more detail.')}
         </p>
         <input
           ref={rasterFileRef}
@@ -337,10 +360,14 @@ export function OfflineMaps() {
         />
       </Card>
 
-      <Card title={t('maps.storageNoteTitle', 'Storage')}>
+      <Card title={t('maps.storageNoteTitle', 'Storage')} actions={<Button size="sm" variant="ghost" onClick={refreshStorage}>{t('maps.storageRefresh', 'Refresh')}</Button>}>
         <p className="t-xs t-muted" style={{ lineHeight: 1.65 }}>
           {t('maps.storageNote', 'Basemaps are stored on this device only (browser storage) and can be removed at any time. Nothing is uploaded anywhere.')}
         </p>
+        {storageEstimate ? <p className="t-xs t-subtle">{t('maps.storageEstimate', 'Browser storage: {used} used of approximately {quota}; {remaining} estimated remaining.')
+          .replace('{used}', formatBytes(storageEstimate.usage)).replace('{quota}', formatBytes(storageEstimate.quota)).replace('{remaining}', formatBytes(Math.max(0, storageEstimate.quota - storageEstimate.usage)))}</p>
+          : <p className="t-xs t-subtle">{t('maps.storageUnavailable', 'Browser storage estimates are unavailable on this device.')}</p>}
+        <p className="t-2xs t-subtle">{t('maps.storageCaveat', 'Estimates include all data for this site and may change; they are not a guarantee of free disk space or persistent storage.')}</p>
       </Card>
 
       {removing && (
@@ -362,15 +389,14 @@ export function OfflineMaps() {
         <ConfirmDialog
           open
           title={t('raster.removeTitle', 'Remove this layer?')}
-          body={t('raster.removeBody', '“{name}” will be deleted from this device. The bundled demos and the vector map stay available.').replace('{name}', removingRaster.name)}
+          body={(removingRaster.packageId ? t('raster.pair.removeBody', '“{name}” and its paired view will be deleted from this device.') : t('raster.removeBody', '“{name}” will be deleted from this device. The bundled demos and the vector map stay available.')).replace('{name}', removingRaster.name)}
           confirmLabel={t('action.remove')}
           tone="danger"
           onConfirm={() => {
             const id = removingRaster.id
-            if (getActiveRasterId() === id) setActiveRasterId(null)
-            void removeLayer(id)
             setRemovingRaster(null)
-            toast(t('raster.removed', 'Layer removed'), 'warning')
+            void removeLayer(id).then(() => toast(t('raster.removed', 'Layer removed'), 'warning'))
+              .catch(() => toast(t('raster.pair.removeFailed', 'Could not remove the map package'), 'error'))
           }}
           onCancel={() => setRemovingRaster(null)}
         />
@@ -379,69 +405,92 @@ export function OfflineMaps() {
       {downloadOpen && (
         <Modal
           open
-          onClose={() => { if (!downloading) setDownloadOpen(false) }}
-          title={t('raster.downloadTitle', 'Download a region for offline use')}
+          onClose={() => { if (!downloading) { setDownloadOpen(false); setDl((value) => ({ ...value, satelliteUrl: '', terrainUrl: '', rightsConfirmed: false })) } }}
+          title={t('raster.pair.title', 'Download satellite and terrain')}
           footer={
             <>
-              <Button variant="ghost" onClick={() => { if (downloading) cancelDownload(); else setDownloadOpen(false) }}>
+              <Button variant="ghost" onClick={() => { if (downloading) cancelDownload(); else { setDownloadOpen(false); setDl((value) => ({ ...value, satelliteUrl: '', terrainUrl: '', rightsConfirmed: false })) } }}>
                 {downloading ? t('raster.cancelDownload', 'Cancel download') : t('action.cancel')}
               </Button>
-              <Button variant="primary" icon="download" loading={Boolean(downloading)} onClick={() => void startDownload()} disabled={estimate > TILE_BUDGET_LIMIT || estimate === 0 || Boolean(downloading)}>
+              <Button variant="primary" icon="download" loading={Boolean(downloading)} onClick={() => guard('maps.download', () => void startDownload())}
+                disabled={!validBounds || estimate > TILE_BUDGET_LIMIT || estimate === 0 || !dl.rightsConfirmed || !dl.satelliteUrl.trim() || !dl.terrainUrl.trim() || !dl.satelliteAttribution.trim() || !dl.terrainAttribution.trim() || Boolean(downloading)}>
                 {downloading ? t('raster.downloading', 'Downloading…') : t('raster.downloadStart', 'Download tiles')}
               </Button>
             </>
           }
         >
           <div className="stack-4">
-            <Field label={t('raster.source', 'Tile source')} htmlFor="dl-source">
-              <select id="dl-source" className="select" value={dl.sourceId} onChange={(e) => setDl({ ...dl, sourceId: e.target.value })} disabled={Boolean(downloading)}>
-                {DOWNLOAD_SOURCES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-              </select>
-            </Field>
+            <p className="t-xs t-subtle" style={{ margin: 0, lineHeight: 1.6 }}>{t('raster.pair.providerNote', 'Use two provider-authorized HTTPS XYZ raster sources. Each must support offline bulk downloads, the chosen zooms and browser CORS. No provider is included by default; standard Google, OpenStreetMap and OpenTopoMap tile endpoints are blocked.')}</p>
             <Field label={t('raster.packName', 'Pack name')} htmlFor="dl-name">
               <input id="dl-name" className="input" value={dl.name} placeholder={t('raster.packNameHint', 'e.g. Client site survey — Q3')} onChange={(e) => setDl({ ...dl, name: e.target.value })} disabled={Boolean(downloading)} />
             </Field>
+            <Field label={t('raster.pair.satelliteUrl', 'Satellite XYZ URL template')} htmlFor="dl-satellite-url">
+              <input id="dl-satellite-url" type="url" autoComplete="off" className="input" value={dl.satelliteUrl} placeholder="https://…/{z}/{x}/{y}" onChange={(e) => setDl({ ...dl, satelliteUrl: e.target.value })} disabled={Boolean(downloading)} />
+            </Field>
+            <Field label={t('raster.pair.terrainUrl', 'Terrain XYZ URL template')} htmlFor="dl-terrain-url">
+              <input id="dl-terrain-url" type="url" autoComplete="off" className="input" value={dl.terrainUrl} placeholder="https://…/{z}/{x}/{y}" onChange={(e) => setDl({ ...dl, terrainUrl: e.target.value })} disabled={Boolean(downloading)} />
+            </Field>
+            <p className="t-2xs t-subtle" style={{ margin: 0 }}>{t('raster.pair.secretNote', 'Templates may be visible to this device and provider; do not enter secret credentials. URLs are not saved in the package.')}</p>
+            <div className="form-grid-2">
+              <Field label={t('raster.pair.satelliteCredit', 'Satellite attribution')} htmlFor="dl-sat-credit">
+                <input id="dl-sat-credit" className="input" value={dl.satelliteAttribution} onChange={(e) => setDl({ ...dl, satelliteAttribution: e.target.value })} disabled={Boolean(downloading)} />
+              </Field>
+              <Field label={t('raster.pair.terrainCredit', 'Terrain attribution')} htmlFor="dl-terrain-credit">
+                <input id="dl-terrain-credit" className="input" value={dl.terrainAttribution} onChange={(e) => setDl({ ...dl, terrainAttribution: e.target.value })} disabled={Boolean(downloading)} />
+              </Field>
+            </div>
             <Field label={t('raster.region', 'Region')} htmlFor="dl-region">
               <select id="dl-region" className="select" value={dl.preset} onChange={(e) => setDl({ ...dl, preset: e.target.value })} disabled={Boolean(downloading)}>
-                <option value="europe">Europe (12°W…33°E, 36…71°N)</option>
-                <option value="world">{t('raster.world', 'Whole world (zoom ≤ 5)')}</option>
                 <option value="custom">{t('raster.custom', 'Custom bounds…')}</option>
+                <option value="world">{t('raster.pair.world', 'Entire world (Web Mercator, excluding poles)')}</option>
               </select>
             </Field>
             {dl.preset === 'custom' && (
-              <div className="form-grid-2">
-                {(['west', 'south', 'east', 'north'] as const).map((k) => (
-                  <Field key={k} label={t('raster.bound.' + k, k.charAt(0).toUpperCase() + k.slice(1))} htmlFor={`dl-${k}`}>
-                    <input id={`dl-${k}`} type="number" step="0.5" className="input" value={dl[k]} onChange={(e) => setDl({ ...dl, [k]: Number(e.target.value) || 0 })} disabled={Boolean(downloading)} />
-                  </Field>
-                ))}
-              </div>
+              <>
+                <p className="t-2xs t-subtle" style={{ margin: 0 }}>{t('raster.pair.boundsHint', 'Decimal WGS84 coordinates. West must be less than east; antimeridian-crossing areas are not supported.')}</p>
+                <div className="form-grid-2">
+                  {(['west', 'south', 'east', 'north'] as const).map((k) => (
+                    <Field key={k} label={t('raster.bound.' + k, k.charAt(0).toUpperCase() + k.slice(1))} htmlFor={`dl-${k}`}>
+                      <input id={`dl-${k}`} type="number" step="any" className="input" value={dl[k]} onChange={(e) => setDl({ ...dl, [k]: e.target.value })} disabled={Boolean(downloading)} />
+                    </Field>
+                  ))}
+                </div>
+              </>
             )}
             <div className="form-grid-2">
               <Field label={t('raster.zMin', 'Min zoom')} htmlFor="dl-z0">
-                <select id="dl-z0" className="select" value={dl.zMin} onChange={(e) => setDl({ ...dl, zMin: Number(e.target.value) })} disabled={Boolean(downloading)}>
-                  {[0, 1, 2, 3, 4, 5, 6, 7].map((z) => <option key={z} value={z}>{z}</option>)}
+                <select id="dl-z0" className="select" value={dl.zMin} onChange={(e) => { const zMin = Number(e.target.value); setDl({ ...dl, zMin, zMax: Math.max(dl.zMax, zMin) }) }} disabled={Boolean(downloading)}>
+                  {Array.from({ length: 19 }, (_, z) => <option key={z} value={z}>{z}</option>)}
                 </select>
               </Field>
               <Field label={t('raster.zMax', 'Max zoom')} htmlFor="dl-z1">
-                <select id="dl-z1" className="select" value={dl.zMax} onChange={(e) => setDl({ ...dl, zMax: Math.max(Number(e.target.value), dl.zMin) })} disabled={Boolean(downloading)}>
-                  {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((z) => <option key={z} value={z} disabled={z < dl.zMin}>{z}</option>)}
+                <select id="dl-z1" className="select" value={dl.zMax} onChange={(e) => setDl({ ...dl, zMax: Number(e.target.value) })} disabled={Boolean(downloading)}>
+                  {Array.from({ length: 19 }, (_, z) => <option key={z} value={z} disabled={z < dl.zMin}>{z}</option>)}
                 </select>
               </Field>
             </div>
+            {!validBounds && <p role="alert" className="t-xs" style={{ margin: 0, color: 'var(--danger)' }}>{t('raster.pair.invalidBounds', 'Enter valid bounds and zoom levels within Web Mercator.')}</p>}
             <div className="row-between">
-              <span className="t-xs t-subtle">{t('raster.estimate', 'Tiles to download')}</span>
+              <span className="t-xs t-subtle">{t('raster.pair.estimate', 'Combined satellite and terrain tiles')}</span>
               <span className="t-sm t-num" style={{ fontWeight: 620, color: estimate > TILE_BUDGET_LIMIT ? 'var(--danger)' : undefined }}>{estimate.toLocaleString()} / {TILE_BUDGET_LIMIT.toLocaleString()}</span>
             </div>
+            <Field label={t('raster.pair.averageTile', 'Estimated average size per tile (KiB, optional)')} htmlFor="dl-average-tile">
+              <input id="dl-average-tile" type="number" min="0" step="any" className="input" value={dl.averageTileKiB} onChange={(event) => setDl({ ...dl, averageTileKiB: event.target.value })} disabled={Boolean(downloading)} />
+            </Field>
+            {dl.averageTileKiB.trim() && Number.isFinite(Number(dl.averageTileKiB)) && Number(dl.averageTileKiB) > 0 && Number.isSafeInteger(Math.ceil(estimate * Number(dl.averageTileKiB) * 1024)) ? (
+              <p className="t-xs t-subtle">{t('raster.pair.transferEstimate', 'Estimated image transfer: {size}. This excludes storage overhead and depends on your supplied average.').replace('{size}', formatBytes(estimate * Number(dl.averageTileKiB) * 1024))}</p>
+            ) : null}
+            <p className="t-2xs t-subtle" style={{ margin: 0, lineHeight: 1.6 }}>{t('raster.pair.limitNote', 'Limit: 1,500 tiles total and 120 MiB of tile data. JPEG, PNG or WebP 256-pixel XYZ tiles are stored byte-for-byte; source resolution and coverage determine detail. Large or worldwide high-zoom areas must be split.')}</p>
+            <label className="t-xs" style={{ display: 'flex', alignItems: 'start', gap: 8 }}>
+              <input type="checkbox" checked={dl.rightsConfirmed} onChange={(e) => setDl({ ...dl, rightsConfirmed: e.target.checked })} disabled={Boolean(downloading)} />
+              <span>{t('raster.pair.rights', 'I confirm both providers permit this bulk download, offline storage, and my intended distribution, and I will provide the required attribution.')}</span>
+            </label>
             {downloading && (
-              <div className="stack-2">
+              <div className="stack-2" role="status">
                 <div className="raster-progress"><span style={{ width: `${Math.round((downloading.done / Math.max(1, downloading.total)) * 100)}%` }} /></div>
                 <span className="t-xs t-subtle">{downloading.done} / {downloading.total} {t('raster.tilesLower', 'tiles')} · {Math.round((downloading.done / Math.max(1, downloading.total)) * 100)}%</span>
               </div>
             )}
-            <p className="t-2xs t-subtle" style={{ lineHeight: 1.6, margin: 0 }}>
-              {t('raster.optInNote', 'Tiles are fetched once from the provider and stored on this device only — after that the layer works with no connection. Satellite: public-domain NASA GIBS. Terrain: OpenTopoMap (CC-BY-SA — attribution shown on the map).')}
-            </p>
           </div>
         </Modal>
       )}

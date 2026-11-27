@@ -285,7 +285,7 @@ export function Companies() {
   const [bulkArchiveOpen, setBulkArchiveOpen] = useState(false)
   const bulkArchive = () => {
     selected.forEach(archiveCompany)
-    toast(`${selected.length} record${selected.length === 1 ? '' : 's'} moved to archive`)
+    toast(t('list.archivedCount', { n: selected.length }))
     setSelected([])
     setBulkArchiveOpen(false)
   }
@@ -534,7 +534,7 @@ export function Companies() {
                               <button className="menu__item" onClick={() => { close(); navigate(`/map?focus=${c.id}`) }}>
                                 <Icon name="pin" size={14} /> {t('nav.map')}
                               </button>
-                              <button className="menu__item" onClick={() => { close(); duplicateCompany(c.id); toast('Record duplicated') }}>
+                              <button className="menu__item" onClick={() => { close(); duplicateCompany(c.id); toast(t('list.duplicatedOne')) }}>
                                 <Icon name="copy" size={14} /> {t('action.duplicate')}
                               </button>
                               <div className="menu__sep" />

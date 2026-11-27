@@ -15,8 +15,10 @@ import { normalizeCompany, registerCategoryId, unregisterCategoryId } from './no
 import { markCategoryCustomized, unmarkCategoryCustomized } from './categoryLabels'
 import {
   SEED_FIELD_DEFS,
+  mergeFieldDesign,
   moveField,
   type CustomFieldDef,
+  type CompanyFormSection,
   type FieldDraft,
   makeField,
   withOption,
@@ -38,6 +40,7 @@ import {
   subscribeAccounts,
 } from './auth'
 import { currentLang, translate } from './i18n'
+import { DEFAULT_INTERFACE_DESIGN, normalizeInterfaceDesign, type InterfaceDesign } from './interfaceDesign'
 
 const tx = (key: string, fallback: string, vars?: Record<string, string | number>) =>
   translate(currentLang(), key, vars, fallback)
@@ -58,6 +61,7 @@ export interface FormLayout {
   showRequired: boolean
   /** Show the helper hint under each field when one is defined. */
   showHints: boolean
+  sections: CompanyFormSection[]
 }
 
 /** App-wide customization — every element reads these through CSS custom properties. */
@@ -78,11 +82,12 @@ interface Prefs {
   density: 'comfortable' | 'compact'
   formLayout: FormLayout
   appearance: AppearanceSettings
+  interfaceDesign: InterfaceDesign
 }
 
 export const DEFAULT_FORM_LAYOUT: FormLayout = {
   columns: 1, fieldSize: 'md', spacing: 'comfortable', labelPosition: 'top',
-  fieldOrder: 'builder', showRequired: true, showHints: true,
+  fieldOrder: 'builder', showRequired: true, showHints: true, sections: [],
 }
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   accent: 'teal', radius: 'default', uiscale: 'md', motion: 'full', elevation: 'default',
@@ -110,6 +115,7 @@ const defaultPrefs: Prefs = {
   density: 'comfortable',
   formLayout: DEFAULT_FORM_LAYOUT,
   appearance: DEFAULT_APPEARANCE,
+  interfaceDesign: DEFAULT_INTERFACE_DESIGN,
 }
 
 function readPrefs(): Prefs {
@@ -121,8 +127,9 @@ function readPrefs(): Prefs {
     return {
       ...defaultPrefs,
       ...parsed,
-      formLayout: { ...DEFAULT_FORM_LAYOUT, ...(parsed.formLayout ?? {}) },
+      formLayout: { ...DEFAULT_FORM_LAYOUT, ...(parsed.formLayout ?? {}), sections: Array.isArray(parsed.formLayout?.sections) ? parsed.formLayout.sections.filter((s) => s && typeof s.id === 'string' && typeof s.titleEn === 'string' && typeof s.titleAr === 'string') : [] },
       appearance: { ...DEFAULT_APPEARANCE, ...(parsed.appearance ?? {}) },
+      interfaceDesign: normalizeInterfaceDesign(parsed.interfaceDesign),
     }
   } catch {
     return defaultPrefs
@@ -222,6 +229,8 @@ interface Store {
   setFormLayout: (patch: Partial<FormLayout>) => void
   appearance: AppearanceSettings
   setAppearance: (patch: Partial<AppearanceSettings>) => void
+  interfaceDesign: InterfaceDesign
+  applyInterfaceDesign: (design: InterfaceDesign) => void
 
   /* connectivity */
   online: boolean
@@ -261,6 +270,7 @@ interface Store {
   addOption: (fieldId: string, option: string) => void
   removeOption: (fieldId: string, option: string) => void
   setFieldHidden: (id: string, hidden: boolean) => void
+  applyFieldDesign: (draft: CustomFieldDef[]) => void
 
   /* access control */
   actor: Actor
@@ -391,6 +401,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (a.contrast) el.dataset.contrast = 'high'
     else delete el.dataset.contrast
     el.dataset.touch = a.touch ? 'on' : 'off'
+    el.dataset.uiButtons = prefs.interfaceDesign.buttonSize
+    el.dataset.uiCards = prefs.interfaceDesign.cardSpacing
+    el.dataset.uiTables = prefs.interfaceDesign.tableSpacing
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
     } catch {
@@ -703,13 +716,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setFieldDefs((prev) => prev.map((d) => (d.id === fieldId ? withoutOption(d, option) : d)))
   }, [])
 
+  // Commit the designer's presentation-only changes. Never replace storage keys,
+  // types, options or field membership from a stale draft.
+  const applyFieldDesign = useCallback((draft: CustomFieldDef[]) => {
+    if (!permissionsFor(actor, roles).has('fields.edit')) return
+    setFieldDefs((current) => mergeFieldDesign(current, draft))
+  }, [actor, roles])
+
   const setFieldHidden = useCallback((id: string, hidden: boolean) => {
     setFieldDefs((prev) => prev.map((d) => (d.id === id ? { ...d, hidden } : d)))
   }, [])
 
+  const applyInterfaceDesign = useCallback((design: InterfaceDesign) => {
+    if (!permissionsFor(actor, roles).has('settings.organization.manage')) return
+    setPrefs((p) => ({ ...p, interfaceDesign: normalizeInterfaceDesign(design) }))
+  }, [actor, roles])
+
   const syncNow = useCallback(() => {
     if (!online) {
-      toast('Cannot synchronize while offline', 'warning')
+      toast(tx('sync.cannotOffline', 'Cannot synchronize while offline'), 'warning')
       return
     }
     setSyncing(true)
@@ -719,7 +744,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       )
       setSyncing(false)
       setLastSyncAt(new Date().toISOString())
-      toast('All changes synchronized')
+      toast(tx('sync.completed', 'All changes synchronized'))
     }, 1200)
   }, [online, toast])
 
@@ -754,7 +779,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try { localStorage.setItem(ACTOR_KEY, JSON.stringify(nextActor)) } catch { /* private mode */ }
       return nextActor
     })
-    toast(`Now signed in as ${role?.name ?? 'Administrator'}`, 'info')
+    toast(tx('header.signedInRole', 'Now signed in as {role}', { role: role ? tx(`role.${role.id}`, role.name) : tx('role.admin', 'Administrator') }), 'info')
     const next = permissionsFor({ ...actor, roleId }, roles)
     /* Keep records reachable: land on a screen the new role can actually open. */
     if (!next.has('companies.view') && window.location.pathname !== '/' && window.location.pathname !== '/help') {
@@ -779,6 +804,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setFormLayout,
       appearance: prefs.appearance,
       setAppearance,
+      interfaceDesign: prefs.interfaceDesign,
+      applyInterfaceDesign,
       online,
       setOnline,
       syncing,
@@ -811,6 +838,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       addOption,
       removeOption,
       setFieldHidden,
+      applyFieldDesign,
       notifications,
       markAllRead,
       pushNotification,
@@ -828,8 +856,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
     [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, companies, updateCompany, addPhoto, removePhoto, createCompany, restoreCompanies,
       archiveCompany, restoreCompany, duplicateCompany, pendingCount, conflictCount, form, fieldDefs,
-      addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden,
-      setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, notifications, markAllRead, pushNotification, pendingUsers, reviewAccount, syncNow,
+      addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden, applyFieldDesign,
+      setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, applyInterfaceDesign, notifications, markAllRead, pushNotification, pendingUsers, reviewAccount, syncNow,
       actor, applyActor, setActorRole, roles, setRolePermissions, permissions],
   )
 

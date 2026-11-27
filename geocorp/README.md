@@ -18,6 +18,13 @@ npm run dev        # http://localhost:5173  (binds 0.0.0.0)
 npm run build      # tsc --noEmit && vite build  → dist/
 npm run preview    # serves the production build
 npm run typecheck  # tsc --noEmit
+npm run test:i18n  # dictionary parity, interpolation and literal-key checks
+npm run test:offline-sample # two-layer sample integrity and tile lookup
+npm run test:paired-download # paired download, byte preservation and lifecycle
+npm run test:vector-overlays # overlay ordering, projection and zoom checks
+npm run test:service-worker # cache isolation and offline fallback
+npm run test:form-design # company form presentation/merge checks
+npm run test:interface-design # interface configuration and navigation checks
 ```
 
 ## Screens (spec Part E)
@@ -47,9 +54,10 @@ npm run typecheck  # tsc --noEmit
 
 The header carries an **EN / ع** switch. It sets `<html lang dir>`, mirrors the whole layout for
 Arabic (`src/styles/rtl.css`), and persists the choice in `localStorage['geocorp.lang.v1']`
-(defaulting to Arabic on an Arabic device). All copy — navigation, tables, forms, the map, the
-form builder, toasts, validation messages, dates and relative times — comes from the two
-dictionaries in `src/lib/i18n.tsx`. Any string can fall back to English at runtime:
+(defaulting to Arabic on an Arabic device). Application-owned copy is maintained in the two
+dictionaries in `src/lib/i18n.tsx`; user-entered names, descriptions and other data are kept
+as entered. Translation coverage should continue to be reviewed in context. Missing keys can
+fall back to English at runtime:
 
 ```tsx
 const t = useT()
@@ -59,19 +67,181 @@ t('field.description', 'Description') // key first, English fallback second
 
 Screens in Arabic: `screenshots/40-arabic-dashboard.png` … `46-arabic-mobile.png`.
 
+## Offline map sample
+
+`public/offline-demo/israel-tel-aviv-sample.mbtiles` is a single, 920 KiB
+raster MBTiles sample centered near Tel Aviv (34.78°E, 32.08°N). It contains
+68 JPEG tiles from zoom levels 0–8, including a 3-by-3 regional tile area at
+z8 (approximately 32.34375°E–36.56250°E, 30.75128°N–34.30714°N). Whole
+Web Mercator tiles extend beyond the selected city, including neighboring
+areas and sea; this is not a country boundary or a complete national map.
+
+The sample uses a NASA Blue Marble shaded-relief/bathymetry composite, via
+[FreeTiler's NASA Blue Marble tile repository](https://github.com/freetiler/nasa-bluemarble/tree/6b7cca5fb077a4b23c418effa50ee20b2a686b9c).
+Credit: NASA Earth Observatory / NASA GIBS and FreeTiler.com. NASA requests
+this acknowledgment: “We acknowledge the use of imagery provided by services
+from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science
+Data and Information System (ESDIS).” See [NASA's GIBS data use guidance](https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api).
+The composite is a coarse overview, not recent street-level imagery; it has no
+roads, labels, contours or numeric elevation. Zooming past z8 enlarges existing
+tiles and does not add detail. It is not Google imagery.
+
+To use it, open **Offline maps** (`/map-data`) and select **Use this map** on
+**NASA Blue Marble — Tel Aviv overview**, then open the map. For offline use,
+serve/install the production application on each device while online, open the
+Offline maps and map screens, select the sample and allow its imagery to load,
+then confirm the service worker is active. The service worker precaches the
+sample and SQLite WASM; application chunks are cached as visited. Test with
+network disabled and reload on each device. A fresh device's very first offline
+launch or unvisited screens are not guaranteed, and browser data may be cleared
+or evicted. The single MBTiles file can also be imported with the MBTiles
+import button; imports are stored separately in the browser's IndexedDB.
+
+### Eilat satellite and terrain sample
+
+`public/offline-demo/eilat-satellite-terrain.mbtiles` is one 2.23 MiB SQLite
+package containing two **separate** low-resolution layers centered at
+34.95°E, 29.55°N: NASA Blue Marble satellite-derived shaded-relief imagery
+and Natural Earth SR_50M grayscale shaded relief. Each has 68 tiles at z0–8;
+the z8 tile rectangle covers approximately 32.34375°E–36.56250°E,
+28.30438°N–31.95216°N, including neighboring areas and sea. It is only an
+overview: the Natural Earth source grid is approximately 1/30 degree, and
+neither layer contains street-level imagery, roads, labels, contour lines or
+numeric elevations. The satellite composite is not live imagery. Overzooming
+does not add detail.
+
+Sources and attribution: [NASA GIBS](https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api)
+/ NASA Earth Observatory, via [FreeTiler NASA Blue Marble](https://github.com/freetiler/nasa-bluemarble/tree/6b7cca5fb077a4b23c418effa50ee20b2a686b9c),
+and [Natural Earth shaded relief](https://github.com/nvkelso/natural-earth-raster/tree/f04832c819e7a203d159dffe93cd9245332d6b33/50m_rasters/SR_50M)
+([terms of use](https://www.naturalearthdata.com/about/terms-of-use/)). The
+Natural Earth source raster was reprojected from EPSG:4326 to Web Mercator
+using bilinear resampling. Full source links and credits are inside the file.
+
+In **Offline maps**, select either **NASA Blue Marble — Eilat overview** or
+**Natural Earth — Eilat shaded relief**, then open the map. These two bundled
+entries read the same file. The satellite layer uses the standard MBTiles
+`tiles` table; the terrain layer is in `geocorp_terrain_tiles`, a GeoCorp-only
+extension. External MBTiles software generally sees only the standard satellite
+layer. GeoCorp's import recognizes the paired metadata and exposes both layers.
+The service worker precaches the file; follow the installation and offline test
+instructions above. This remains a sample, not a complete offline-first deployment.
+
+### Download a paired offline area
+
+Open **Offline maps → Download region** (requires `maps.download`). Supply two
+HTTPS XYZ templates containing `{z}`, `{x}`, and `{y}`, one each for satellite
+and terrain, and their required visible attributions. Both providers must
+explicitly allow the intended bulk download, offline retention and distribution,
+and permit browser CORS for the selected zooms and area. Confirm those rights
+before downloading. No source or license is supplied by default; Google's
+standard services, the standard `tile.openstreetmap.org` service and the
+unverified public OpenTopoMap tile service are blocked by this feature. URLs
+may be visible to the browser and provider; do not enter secret credentials.
+Download-created package metadata does not save either URL. If the provider
+requires protected credentials, signed server-side access or a different API,
+this browser-only downloader is not an appropriate integration.
+
+Choose either the entire Web Mercator extent (excluding the polar regions) or
+enter a custom WGS84 bounding box with decimal precision, and a zoom range from
+0–18. Boxes crossing the antimeridian are not supported. Tiles intersecting
+the box are stored whole; the package's actual tile edges can extend beyond
+the requested bounds. An exact combined tile count is shown before download.
+The current browser implementation limits both layers together to 1,500 tiles
+and 120 MiB of image data; a single file may not exceed the existing 150 MiB
+import limit. Split larger regions or use a different deployment architecture.
+
+JPEG, PNG and WebP 256×256 XYZ raster tiles are checked for decoding and stored
+byte-for-byte in a single SQLite/MBTiles package in IndexedDB. This preserves
+**the downloaded tile images**, not the provider's original raw satellite
+scenes or elevation model. Both views use the same requested bounds and zooms;
+HTTP errors, invalid images, cancellation or storage failures prevent a partial
+package from being saved. An HTTP-success image can nevertheless contain blank,
+outdated, or inaccurate data—the provider determines actual coverage, source
+resolution, projection accuracy, date and available map features. A terrain
+image is not a numeric elevation dataset and may not include contours, roads or
+labels. Zooming beyond available source detail cannot increase precision.
+
+After download, the satellite view becomes active. The map's Satellite/Terrain
+switch selects the corresponding view from the same package and preserves the
+camera position. From **Offline maps**, export either view as one `.mbtiles`
+file or import that file on another device, subject to provider licensing.
+GeoCorp reads its additional terrain table; ordinary MBTiles applications may
+show only the satellite table. Removing either view removes the entire paired
+package. Browser storage is quota-limited and can be cleared or evicted; retain
+an authorized export and test offline startup after installing and opening the
+needed app screens online. No first-launch offline guarantee or background
+resume is provided.
+
+## Imported vector overlays
+
+On the main **Map** screen, choose a raster layer and open **Vector overlays**.
+Previously imported WGS84 GeoJSON/TopoJSON maps appear as independently toggled
+overlays, with opacity, ordering and optional `name` labels. Import roads,
+building footprints or boundaries as vector maps in **Offline maps**; the
+application does not supply detailed road/building datasets automatically.
+Layer visibility and order are saved on this device. Lines, polygons and points
+use a common default style, drawn above raster tiles and below company markers.
+The current vector import is not a large-file streaming or vector-tile renderer;
+its existing size and memory limits still apply. Only WGS84 GeoJSON/TopoJSON is
+supported here; files explicitly declaring a different CRS are rejected rather
+than silently misaligned. Coordinates outside Web Mercator are not displayed.
+More complex styles, independent raster layers, non-GeoJSON formats and full
+GIS reprojection remain future work.
+
+The raster viewer displays the map zoom and the layer's maximum tile zoom;
+zoom beyond that value is magnification rather than additional source detail.
+Sources above z21 are no longer artificially capped at z21; the current
+JavaScript canvas renderer has a technical safe-coordinate limit of z44.
+The source's metadata may not describe its real ground sampling distance or
+positional accuracy. Offline maps shows browser-reported quota and an optional
+transfer estimate based on a user-supplied average tile size; neither is a
+guarantee of available disk space.
+
+## Interface studio
+
+**Settings → Interface studio** offers an isolated preview and draft/apply flow
+for standard button height, shared card padding, table row spacing, and sidebar
+link visibility and ordering within groups. Small/large buttons, flush cards and
+explicit compact tables keep their own layouts. Dashboard and Settings links
+cannot be hidden. Hiding a navigation link is not an access control: existing
+route and action permissions still apply. Applying the studio settings requires
+`settings.organization.manage`; settings persist on the current device only.
+The studio supports these registered components, not arbitrary DOM elements or
+server-side organization-wide publishing. Appearance preferences remain separate
+and apply immediately.
+
+## Company form customization
+
+In **Settings → Form layout**, the visual designer edits the actual Add / edit
+Company fields. Select a field on the form canvas and drag its handle to reorder it (or use
+the accessible up/down controls). Configure visibility, required status, width,
+long-text height and optional label, placeholder
+and helper text overrides, then apply the draft. The preview uses the current
+layout settings; applying a draft switches ordering to form order. Name remains
+visible and required, and the coordinate fields are shown or hidden together.
+Hidden fields are available from the All fields list. Create, rename and reorder sections and assign fields to them in the inspector;
+removing a section moves its fields to Ungrouped. Category and the images &
+attachments block remain fixed. Restore resets field
+presentation without removing custom fields, options or company values.
+
+Field changes require `fields.edit` and are stored on the current device, as are
+the layout settings. Overrides are shown as entered in both languages; leaving
+them blank retains the translated defaults. Changes in the layout controls are
+applied immediately, while field changes remain in a draft until applied. The
+field designer detects concurrent changes and asks for a reload instead of
+overwriting a newer definition. This is not a server-side publishing or a
+complete application-wide element editor.
+
 ## The company panel (Stage C)
 
-Seven numbered sections, each with an icon and a supporting line: **01 Company details**
-(name, website, description, short summary, registration code, number, serial number) →
-**02 Contact information** → **03 Location** (coordinates come as a pair) →
-**04 Technical & access details** (port 1–65535, password with a Show/Hide toggle) →
-**05 Classification & notes** (Importance, Type, Status, internal description, note) →
-**06 Images & attachments** (logo plus the multi-upload gallery) → **07 Custom fields**.
+The panel presents the configurable company fields, optional custom sections,
+and a fixed images and attachments block with a logo and photo gallery.
+Coordinates are entered as a pair; the port is validated between 1 and 65535.
 Every selection field carries a **Manage options** button that opens a dialog to add, rename
 or remove its options workspace-wide; removing an option that records already use asks for
 confirmation and keeps the value on those records. **Add field** asks for a name, a type from
 a menu of all available types, optional helper text and a required flag, with an options
-editor for selection types; editing locks the type, and removing a field keeps the values
+editor for selection types; removing a field keeps the values
 already saved. The whole interface is English and Arabic with full RTL layout.
 
 ## Architecture

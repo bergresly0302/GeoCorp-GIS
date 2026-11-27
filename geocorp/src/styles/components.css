@@ -130,7 +130,7 @@
 
 /* --------------------------------- Buttons -------------------------------- */
 .btn {
-  --btn-h: 34px;
+  --btn-h: var(--ui-btn-height, 34px);
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   gap: var(--sp-3); height: var(--btn-h); padding: 0 var(--sp-5);
   border-radius: var(--r-sm); border: 1px solid transparent;
@@ -186,7 +186,7 @@
   padding: var(--sp-5) var(--sp-6); border-bottom: 1px solid var(--line-subtle); min-height: 48px;
 }
 .card__title { font-size: var(--fs-sm); font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: center; gap: var(--sp-3); }
-.card__body { padding: var(--sp-6); }
+.card__body { padding: var(--ui-card-padding, var(--sp-6)); }
 .card__body--flush { padding: 0; }
 .card__foot { padding: var(--sp-4) var(--sp-6); border-top: 1px solid var(--line-subtle); }
 

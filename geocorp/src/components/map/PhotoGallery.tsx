@@ -194,7 +194,7 @@ export function PhotoGallery({ photos, name, onIndexChange, compact = false }: P
               key={p.id}
               role="tab"
               aria-selected={i === index}
-              aria-label={`Photograph ${i + 1}: ${p.caption ?? p.name}`}
+              aria-label={t('gallery.photoLabel', { n: i + 1, name: p.caption ?? p.name })}
               className="gallery__dot"
               onClick={() => go(i)}
             />

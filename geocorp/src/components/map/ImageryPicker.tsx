@@ -26,8 +26,8 @@ export function ImageryPicker({
 }) {
   const t = useT()
   const { layers, activeLayer } = useRasterLayers()
-  const satellite = pickLayerForKind(layers, 'satellite')
-  const terrain = pickLayerForKind(layers, 'terrain')
+  const satellite = pickLayerForKind(layers, 'satellite', activeLayer)
+  const terrain = pickLayerForKind(layers, 'terrain', activeLayer)
   const imagery = layers.find((l) => l.id === activeLayer?.id && (l.kind === 'satellite' || l.kind === 'terrain')) ?? satellite ?? terrain
 
   const pick = (latV: number, lngV: number) =>

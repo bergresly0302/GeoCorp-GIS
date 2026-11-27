@@ -1,3 +1,4 @@
+import { useT } from '../../lib/i18n'
 import type { ControlPoint } from '../../lib/georef'
 
 /**
@@ -14,6 +15,7 @@ export function GcpPins({
   project: (lng: number, lat: number) => [number, number]
   labels?: boolean
 }) {
+  const t = useT()
   if (points.length === 0) return null
   return (
     <div className="gcp-layer" aria-hidden="false">
@@ -25,7 +27,7 @@ export function GcpPins({
             className="gcp-pin"
             style={{ left: x, top: y }}
             title={`#${i + 1} — ${p.lng.toFixed(5)}, ${p.lat.toFixed(5)}`}
-            aria-label={`Control point ${i + 1}: longitude ${p.lng.toFixed(5)}, latitude ${p.lat.toFixed(5)}`}
+            aria-label={t('gcp.pinLabel', { n: i + 1, lng: p.lng.toFixed(5), lat: p.lat.toFixed(5) })}
             role="img"
           >
             <span className="gcp-pin__cross" aria-hidden="true" />

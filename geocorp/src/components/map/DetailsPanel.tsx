@@ -16,6 +16,7 @@ import type { Company, Category, StatusDef } from '../../lib/types'
 import { formatCoord } from '../../lib/normalize'
 import { PhotoManager } from '../PhotoManager'
 import { useT } from '../../lib/i18n'
+import { categoryLabel } from '../../lib/categoryLabels'
 
 /**
  * Right-hand company details panel.
@@ -71,7 +72,7 @@ export function DetailsPanel({
           {company.name.charAt(0).toUpperCase()}
         </span>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <span className="badge badge--accent" style={{ fontSize: 10 }}>{category?.name}</span>
+          <span className="badge badge--accent" style={{ fontSize: 10 }}>{categoryLabel(t, category)}</span>
           <h2 className="details-panel__title">{company.name}</h2>
         </div>
         <IconButton name="x" label={t('details.close')} onClick={onClose} />
@@ -144,10 +145,10 @@ export function DetailsPanel({
                   icon="copy"
                   onClick={() => {
                     void navigator.clipboard?.writeText(`${company.lat}, ${company.lng}`)
-                    toast('Coordinates copied to clipboard')
+                    toast(t('details.coordsCopied'))
                   }}
                 >
-                  Copy
+                  {t('action.copy')}
                 </Button>
               </div>
             </section>
@@ -180,7 +181,7 @@ export function DetailsPanel({
                             onAddOption={(option) => {
                               addOption(def.id, option)
                               saveField(def, option)
-                              toast(`Option “${option}” added to ${def.label}`)
+                              toast(t('details.optionAdded', { option, field: t(`field.${def.key}`, def.label) }))
                             }}
                             onRemoveOption={(option) => removeOption(def.id, option)}
                             t={(key, fallback) => t(key, fallback)}
@@ -195,7 +196,7 @@ export function DetailsPanel({
                           <span className="dp-field__label">{t(`field.${def.key}`, def.label)}</span>
                           <span className="dp-field__value">
                             {logo?.src ? (
-                              <img src={logo.src} alt={`${company.name} logo`} className="dp-logo" />
+                              <img src={logo.src} alt={t('details.logoAlt', { name: company.name })} className="dp-logo" />
                             ) : '—'}
                           </span>
                         </div>
@@ -248,13 +249,13 @@ export function DetailsPanel({
                     <span className="doc-row__icon"><Icon name="file" size={14} /></span>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div className="t-sm t-truncate" style={{ fontWeight: 540 }}>{d.name}</div>
-                      <div className="t-2xs t-subtle">{d.size ?? 'Document'}</div>
+                      <div className="t-2xs t-subtle">{d.size ?? t('common.documents')}</div>
                     </div>
                     <IconButton
                       name="download"
                       label={t('details.download', { name: d.name })}
                       size={14}
-                      onClick={() => toast(`${d.name} download started`)}
+                      onClick={() => toast(t('details.downloadStarted', { name: d.name }))}
                     />
                   </div>
                 ))}

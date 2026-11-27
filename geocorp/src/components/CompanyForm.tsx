@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, Field, Modal, useToast } from './ui/primitives'
 import { Icon } from './ui/Icon'
@@ -11,10 +11,13 @@ import { FieldEditor, FieldListBar } from './FieldEditor'
 import { ManageOptionsDialog } from './ManageOptionsDialog'
 import { ManageCategoriesDialog } from './ManageCategoriesDialog'
 import { useGuardedAction } from './ui/PermissionGate'
-import { useT } from '../lib/i18n'
+import { useI18n } from '../lib/i18n'
 import { categoryLabel } from '../lib/categoryLabels'
 import {
   fieldTypeMeta,
+  formFieldWide,
+  groupCompanyFormFields,
+  companySectionTitle,
   readField,
   validateValue,
   type CustomFieldDef,
@@ -62,7 +65,7 @@ export function CompanyForm({
   const { form } = useStore()
   const toast = useToast()
   const guard = useGuardedAction()
-  const t = useT()
+  const { t, lang } = useI18n()
   const navigate = useNavigate()
 
   const [values, setValues] = useState<Draft>({})
@@ -118,7 +121,7 @@ export function CompanyForm({
     }
     if (formLayout.fieldOrder === 'alphabetical') {
       return [...list].sort((a, b) =>
-        t(`field.${a.key}`, a.label).localeCompare(t(`field.${b.key}`, b.label), undefined, { sensitivity: 'base' }))
+        (a.formLabel || t(`field.${a.key}`, a.label)).localeCompare(b.formLabel || t(`field.${b.key}`, b.label), undefined, { sensitivity: 'base' }))
     }
     return list
   }, [visible, formLayout.fieldOrder, t])
@@ -131,7 +134,7 @@ export function CompanyForm({
     e.preventDefault()
     const next: Record<string, string> = {}
     for (const def of visible) {
-      const message = validateValue(def, values[def.id], (key, fallback) => t(key, fallback), t(`field.${def.key}`, def.label))
+      const message = validateValue(def, values[def.id], (key, fallback) => t(key, fallback), (def.formLabel || t(`field.${def.key}`, def.label)))
       if (message) next[def.id] = message
     }
     /* Coordinates come as a pair: both, or neither. */
@@ -292,14 +295,15 @@ export function CompanyForm({
     return (
       <Field
         key={def.id}
-        label={t(`field.${def.key}`, def.label)}
+        label={def.formLabel || t(`field.${def.key}`, def.label)}
         required={formLayout.showRequired ? def.required : false}
-        hint={formLayout.showHints && def.help ? t(`help.${def.key}`, def.help) : undefined}
+        hint={formLayout.showHints ? (def.formHelp || (def.help ? t(`help.${def.key}`, def.help) : undefined)) : undefined}
         error={errors[def.id]}
         htmlFor={def.id}
       >
         <FieldControl
           def={def}
+          useFormOverrides
           idPrefix=""
           value={values[def.id]}
           error={errors[def.id]}
@@ -371,9 +375,13 @@ export function CompanyForm({
         </Field>
         </div>
 
-        {/* One unified flat list in definition order — reorder via "Fields in this form" */}
-        {ordered.map((def) => {
-          const wide = def.type === 'long_text' || def.type === 'multiselect' || def.type === 'tags' || def.key === 'lng'
+        {/* Section headings share the same grid as the fields, so responsive column
+            and sizing rules remain identical to the designer preview. */}
+        {groupCompanyFormFields(ordered, formLayout.sections).filter((group) => group.fields.length).map((group) => (
+          <Fragment key={group.section?.id ?? 'ungrouped'}>
+          {formLayout.sections.length > 0 && <div className="company-form-section form-grid-item" data-span="all"><h3>{group.section ? companySectionTitle(group.section, lang) : t('designer.ungrouped')}</h3></div>}
+        {group.fields.map((def) => {
+          const wide = formFieldWide(def)
           return (
             <div key={def.id} className="form-grid-item stack-4" data-span={wide ? 'all' : undefined}>
               {renderField(def)}
@@ -414,6 +422,8 @@ export function CompanyForm({
             </div>
           )
         })}
+          </Fragment>
+        ))}
         </div>
 
         {/* Images & attachments — always present: logo + multi-image gallery */}

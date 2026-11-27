@@ -27,6 +27,7 @@ export function FieldControl({
   onRemoveOption,
   onManageOptions,
   compact,
+  useFormOverrides = false,
   t,
 }: {
   def: CustomFieldDef
@@ -41,6 +42,8 @@ export function FieldControl({
   onManageOptions?: () => void
   /** Denser rendering for the details panel. */
   compact?: boolean
+  /** Apply Add Company-specific presentation overrides. */
+  useFormOverrides?: boolean
   /** Translation resolver, so control chrome follows the interface language. */
   t?: (key: string, fallback: string) => string
 }) {
@@ -50,7 +53,7 @@ export function FieldControl({
   const id = idPrefix ? `${idPrefix}-${def.id}` : def.id
   const text = value === null || value === undefined ? '' : Array.isArray(value) ? value.join(', ') : String(value)
   /* A definition placeholder (the spec's wording) wins over the type default. */
-  const placeholder = def.placeholder ? tr(`ph.${def.key}`, def.placeholder) : placeholderForField(def)
+  const placeholder = (useFormOverrides && def.formPlaceholder) || (def.placeholder ? tr(`ph.${def.key}`, def.placeholder) : placeholderForField(def))
 
   /* --------------------- Text with an editable option list ------------------ */
   if (def.type === 'suggest') {
@@ -191,7 +194,7 @@ export function FieldControl({
       <textarea
         id={id}
         className="textarea"
-        rows={compact ? 2 : 3}
+        rows={compact ? 2 : useFormOverrides && Number.isInteger(def.formRows) && def.formRows! >= 2 && def.formRows! <= 8 ? def.formRows : 3}
         value={text}
         aria-invalid={Boolean(error) || undefined}
         placeholder={placeholder ?? (def.help ? undefined : tr('field.addPlaceholder', 'Add a value'))}
@@ -344,7 +347,7 @@ function AddOptionField({
         type="button"
         className={inline ? 'choice-pill choice-pill--add' : 'btn btn--ghost btn--sm option-add-btn'}
         onClick={() => setOpen(true)}
-        aria-label={`Add an option to ${label}`}
+        aria-label={t('options.addTo', 'Add an option to {field}').replace('{field}', label)}
       >
         <Icon name="plus" size={12} />
         {t('action.addOption', 'Add option')}
@@ -358,7 +361,7 @@ function AddOptionField({
         value={draft}
         autoFocus
         placeholder={t('field.newOption', 'New option')}
-        aria-label={`New option for ${label}`}
+        aria-label={t('options.newFor', 'New option for {field}').replace('{field}', label)}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
@@ -404,8 +407,8 @@ function OptionChips({
           {o}
           <button
             type="button"
-            aria-label={`Remove option ${o}`}
-            title={`Remove ${o}`}
+            aria-label={t('options.removeNamed', 'Remove option {option}').replace('{option}', o)}
+            title={t('options.removeNamed', 'Remove option {option}').replace('{option}', o)}
             onClick={() => onRemove(o)}
           >
             <Icon name="x" size={10} />

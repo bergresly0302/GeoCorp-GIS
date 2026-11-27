@@ -741,7 +741,7 @@ export function ImportExport() {
                             <td>{noCoords ? <Badge tone="warning">{t('common.unlocated')}</Badge> : <Badge tone="success">{t('common.yes')}</Badge>}</td>
                             <td>
                               {bad
-                                ? <span className="row t-xs" style={{ color: 'var(--danger)' }}><Icon name="warning" size={12} />{t('io.skipped', { n: '' })}</span>
+                                ? <span className="row t-xs" style={{ color: 'var(--danger)' }}><Icon name="warning" size={12} />{t('io.skipped')}</span>
                                 : <span className="row t-xs" style={{ color: 'var(--success)' }}><Icon name="check" size={12} />{t('io.ready')}</span>}
                             </td>
                           </tr>

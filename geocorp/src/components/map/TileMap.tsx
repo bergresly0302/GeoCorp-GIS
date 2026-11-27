@@ -9,6 +9,8 @@ import { lngLatToWebMercator, type ControlPoint } from '../../lib/georef'
 import type { Category, Company, StatusDef } from '../../lib/types'
 import { useT } from '../../lib/i18n'
 import { categoryLabel } from '../../lib/categoryLabels'
+import { drawVectorOverlays, type VectorOverlay } from '../../lib/vectorOverlays'
+import { rasterZoomBounds } from '../../lib/mapZoom'
 
 /**
  * Google-Maps-style offline raster engine.
@@ -75,6 +77,8 @@ interface Props {
   canEdit?: boolean
   /** Extra in-map controls rendered in the top-right stack, after the reset/target button. */
   controls?: React.ReactNode
+  /** Imported WGS84 vector maps composited above the raster basemap. */
+  overlays?: VectorOverlay[]
   /** A single location pin (e.g. the form's chosen coordinate), screen-projected. */
   pin?: { lat: number; lng: number } | null
   /** Control points captured on the canvas (persisted by the caller). */
@@ -88,7 +92,7 @@ export function TileMap({
   layer, companies, categories, statuses, selectedId, onSelect, labels,
   showMarkers = true, height = 560, variant = 'full', focusToken = 0,
   suppressPopup = false, onDetails, onEdit, canEdit = true,
-  controlPoints = [], captureMode = false, onCapture, pin = null, controls,
+  controlPoints = [], captureMode = false, onCapture, pin = null, controls, overlays,
 }: Props) {
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
@@ -109,14 +113,15 @@ export function TileMap({
      refresh from the layer list must not clobber the user's pan/zoom). */
   /* StrictMode re-invokes effects on mount — apply the default camera only when
      the layer actually changed, so the re-run can't clobber a focus request. */
-  const appliedLayerRef = useRef<string | null>(null)
+  const appliedLayerRef = useRef<{ id: string; packageId?: string } | null>(null)
   useEffect(() => {
     layerIdRef.current = layer.id
     tileCache.current.clear()
     tileQueue.current.clear()
-    if (appliedLayerRef.current !== layer.id) {
-      appliedLayerRef.current = layer.id
-      setView(viewFor(layer))
+    if (appliedLayerRef.current?.id !== layer.id) {
+      const samePackage = Boolean(layer.packageId && appliedLayerRef.current?.packageId === layer.packageId)
+      appliedLayerRef.current = { id: layer.id, packageId: layer.packageId }
+      if (!samePackage) setView(viewFor(layer))
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [layer.id])
@@ -135,7 +140,8 @@ export function TileMap({
     return () => ro.disconnect()
   }, [height])
 
-  const zoomBounds = useMemo(() => ({ min: layer.minZoom, max: Math.min(layer.maxZoom + 3, 14) }), [layer.maxZoom, layer.minZoom])
+  // Source zooms above 21 remain reachable, subject to numeric safety.
+  const zoomBounds = useMemo(() => rasterZoomBounds(layer.minZoom, layer.maxZoom), [layer.maxZoom, layer.minZoom])
 
   const toScreen = useCallback(
     (lng: number, lat: number, v: View = view): [number, number] => {
@@ -220,7 +226,8 @@ export function TileMap({
               tileQueue.current.delete(key)
               if (!bytes || layerIdRef.current !== layer.id) return
               const isPng = bytes.length > 3 && bytes[0] === 0x89 && bytes[1] === 0x50
-              const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: isPng ? 'image/png' : 'image/jpeg' })
+              const isWebp = bytes.length > 11 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45
+              const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: isPng ? 'image/png' : isWebp ? 'image/webp' : 'image/jpeg' })
               const url = URL.createObjectURL(blob)
               const image = new Image()
               image.onload = () => {
@@ -237,8 +244,11 @@ export function TileMap({
         }
       }
     }
+    if (overlays?.length) {
+      drawVectorOverlays(ctx, overlays, (lng, lat) => [lngToWorldX(lng, view.zoom) - left, latToWorldY(lat, view.zoom) - top], worldSize(view.zoom))
+    }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [size, view, layer, tilesVersion])
+  }, [size, view, layer, tilesVersion, overlays])
 
   /* ------------------------------ Markers ------------------------------- */
   const located = useMemo(
@@ -576,7 +586,7 @@ export function TileMap({
               <path d="M12 5.5 14.2 12 12 10.6 9.8 12 12 5.5Z" fill="currentColor" stroke="none" />
               <path d="M12 18.5 9.8 12 12 13.4l2.2-1.4-2.2 6.5Z" fill="currentColor" opacity="0.35" stroke="none" />
             </svg>
-            <span className="t-2xs">N</span>
+            <span className="t-2xs">{t('map.northShort')}</span>
           </div>
 
           <div className="map-scale" aria-hidden="true">
@@ -597,6 +607,7 @@ export function TileMap({
           <div className="map-readout" aria-live="off" dir="ltr">
             <span className="t-2xs t-subtle">{t('map.zoomLabel', 'Zoom')}</span>
             <span className="t-num" style={{ fontWeight: 620 }}>{view.zoom.toFixed(1)}</span>
+            <span className="t-2xs t-subtle">{' '}· {t('map.nativeTileZoom', 'Max source tile zoom')} {layer.maxZoom}{view.zoom > layer.maxZoom ? ` · ${t('map.overscaled', 'Magnified, no additional source detail')}` : ''}</span>
             <span className="t-2xs t-subtle">
               {' '}· {cursor
                 ? `${t('map.lat', 'Lat')} ${cursor.lat.toFixed(4)} | ${t('map.lng', 'Lng')} ${cursor.lng.toFixed(4)}`
@@ -616,7 +627,7 @@ export function TileMap({
           </div>
 
           </>)}
-          <div className="map-attribution" aria-hidden="true">{layer.attribution}</div>
+          <div className="map-attribution">{layer.attribution}</div>
         </>
       )}
     </div>

@@ -179,7 +179,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionCode[]> = {
   '/audit': ['audit.view', 'settings.audit.view'],
   '/reports': ['audit.view', 'settings.audit.view'],
   '/archive': ['companies.view'],
-  '/settings': ['settings.view', 'settings.organization.manage', 'settings.map.manage', 'settings.sync.manage'],
+  '/settings': ['settings.view', 'settings.organization.manage', 'settings.map.manage', 'settings.sync.manage', 'fields.edit'],
 }
 
 /* ------------------------------ Evaluation ------------------------------- */

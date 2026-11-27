@@ -8,8 +8,8 @@ import { useRasterLayers } from './useRasterLayers'
  * Satellite ⇄ Terrain quick switch, overlaid on every map viewer.
  *
  * One shared choice for the whole app (the active raster layer id, device-local):
- * tapping a segment activates the best installed pack of that kind — the bundled
- * demo packs when present, otherwise an imported/downloaded MBTiles of that kind.
+ * tapping a segment prefers the matching view in the active paired package;
+ * otherwise it falls back to another installed layer of the selected kind.
  * A kind with no installed pack stays disabled until one is imported (Manage
  * offline maps). Rendering the toggle does NOT force a choice — viewers keep
  * whatever basemap is active; the toggle simply drives it.
@@ -17,8 +17,8 @@ import { useRasterLayers } from './useRasterLayers'
 export function BasemapToggle({ className }: { className?: string }) {
   const t = useT()
   const { layers, activeLayer } = useRasterLayers()
-  const satellite = pickLayerForKind(layers, 'satellite')
-  const terrain = pickLayerForKind(layers, 'terrain')
+  const satellite = pickLayerForKind(layers, 'satellite', activeLayer)
+  const terrain = pickLayerForKind(layers, 'terrain', activeLayer)
   const kind = activeLayer?.kind === 'terrain' || activeLayer?.kind === 'satellite' ? activeLayer.kind : null
 
   const pick = (target: 'satellite' | 'terrain') => {

@@ -436,6 +436,10 @@
   gap: 4px;
   z-index: 8;
 }
+/* In a column flexbox the cross axis follows text direction. In RTL,
+   flex-end is the left edge, so use flex-start to keep the narrow zoom and
+   reset buttons aligned with the physical right edge of the wider HUD. */
+[dir='rtl'] .map-controls { align-items: flex-start; }
 .map-ctrl {
   width: 32px;
   height: 32px;
@@ -1262,3 +1266,12 @@
    compass below it so the two never collide. */
 .basemap-toggle--overlay ~ .map-compass,
 .map-overlay-host .map-compass { top: calc(var(--sp-3) + 44px); }
+
+/* Imported vector overlays on the raster map */
+.vector-overlay-row { border: 1px solid var(--line-subtle); border-radius: var(--r-md); padding: var(--sp-3); display: grid; gap: var(--sp-2); min-width: 0; }
+.vector-overlay-row__heading { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); }
+.vector-overlay-row__toggle { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-xs); }
+.vector-overlay-row__toggle strong { overflow-wrap: anywhere; }
+.vector-overlay-row__order { display: flex; flex: none; }
+.vector-overlay-row__opacity { display: grid; gap: var(--sp-1); font-size: var(--fs-xs); }
+.vector-overlay-row__opacity input { width: 100%; }

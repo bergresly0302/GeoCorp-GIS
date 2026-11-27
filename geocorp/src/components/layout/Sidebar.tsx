@@ -5,6 +5,7 @@ import { navGroups } from './nav'
 import { useStore } from '../../lib/store'
 import { initials } from '../../lib/format'
 import { useT } from '../../lib/i18n'
+import { orderNavigation } from '../../lib/interfaceDesign'
 
 function NavRow({ item, pending, conflicts, pendingUsers, collapsed }: {
   item: (typeof navGroups)[number]['items'][number]
@@ -33,11 +34,11 @@ function NavRow({ item, pending, conflicts, pendingUsers, collapsed }: {
 }
 
 export function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
-  const { pendingCount, conflictCount, pendingUsers, canAny } = useStore()
+  const { pendingCount, conflictCount, pendingUsers, canAny, interfaceDesign } = useStore()
   const t = useT()
   /* Items the signed-in role cannot open are not rendered at all (G-2). */
   const groups = navGroups
-    .map((g) => ({ ...g, items: g.items.filter((i) => canAny(i.permissions as never[])) }))
+    .map((g) => ({ ...g, items: orderNavigation(g.items.filter((i) => !interfaceDesign.hiddenRoutes.includes(i.to) && canAny(i.permissions as never[])), interfaceDesign.navOrder[g.id] ?? []) }))
     .filter((g) => g.items.length > 0)
   return (
     <nav className="sidebar__nav" aria-label={t('nav.overview', 'Main navigation')} onClick={onNavigate}>
@@ -67,7 +68,7 @@ export function SidebarFooter({ onSignOut }: { onSignOut?: () => void }) {
   const roleLabel = roles.find((r) => r.id === actor.roleId)?.name ?? 'Administrator'
   return (
     <div className="sidebar__foot">
-      <button className="user-chip" type="button" onClick={onSignOut} aria-label={`${actor.name} — account menu`}>
+      <button className="user-chip" type="button" onClick={onSignOut} aria-label={`${actor.name} — ${t('header.account')}`}>
         <span className="avatar avatar--md">{initials(actor.name)}</span>
         <span className="user-chip__meta">
           <div className="t-sm t-truncate" style={{ fontWeight: 600, color: 'var(--fg)' }}>{actor.name}</div>

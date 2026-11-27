@@ -36,9 +36,9 @@ export function FormBuilder() {
     return fieldTypes.filter(
       (f) =>
         (activeGroup === 'All' || f.group === activeGroup) &&
-        (!needle || `${f.label} ${f.group} ${f.description}`.toLowerCase().includes(needle)),
+        (!needle || `${f.label} ${f.group} ${f.description} ${fieldTypeLabel(f, lang)} ${fieldTypeDescription(f, lang)} ${FIELD_GROUP_AR[f.group] ?? ''}`.toLowerCase().includes(needle)),
     )
-  }, [q, activeGroup])
+  }, [q, activeGroup, lang])
 
   const fields = draft.fields.filter((f) => !f.archived)
   const sectionFields = fields.filter((f) => f.sectionId === activeSection)
@@ -63,13 +63,13 @@ export function FormBuilder() {
     }
     setDraft((d) => ({ ...d, fields: [...d.fields, next] }))
     setSelectedField(id)
-    toast(`${meta.label} field added to ${draft.sections.find((s) => s.id === activeSection)?.title}`)
+    toast(t('fb.fieldAdded', { field: fieldTypeLabel(meta, lang), section: draft.sections.find((s) => s.id === activeSection)?.title ?? '' }))
   }
 
   const removeField = (id: string) => {
     setDraft((d) => ({ ...d, fields: d.fields.filter((f) => f.id !== id) }))
     if (selectedField === id) setSelectedField(null)
-    toast('Field removed from the draft', 'warning')
+    toast(t('fb.fieldRemoved'), 'warning')
   }
 
   const moveField = (id: string, dir: -1 | 1) => {
@@ -87,14 +87,14 @@ export function FormBuilder() {
     const id = `sec-${Date.now()}`
     setDraft((d) => ({ ...d, sections: [...d.sections, { id, title: `Section ${d.sections.length + 1}` }] }))
     setActiveSection(id)
-    toast('Section added')
+    toast(t('fb.sectionAdded'))
   }
 
   const publish = () => {
     const next = { ...draft, version: draft.version + 1, status: 'published' as const, updatedAt: new Date().toISOString() }
     setDraft(next)
     setForm(next)
-    toast(`Form published as version ${draft.version + 1}`)
+    toast(t('fb.publishedToast', { v: draft.version + 1 }))
     setPublishOpen(false)
   }
 

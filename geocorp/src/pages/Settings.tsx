@@ -1,14 +1,17 @@
 import { useState } from 'react'
+import { CompanyFormDesigner } from '../components/CompanyFormDesigner'
+import { InterfaceStudio } from '../components/InterfaceStudio'
 import { Badge, Button, Card, ConfirmDialog, Field, PageHeader, Segmented, ToggleRow, useToast } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { useStore, DEFAULT_APPEARANCE, DEFAULT_FORM_LAYOUT } from '../lib/store'
 import { useGuardedAction } from '../components/ui/PermissionGate'
 import { useI18n, LANGS } from '../lib/i18n'
 
-type Section = 'appearance' | 'formLayout' | 'organization' | 'offline' | 'notifications' | 'security' | 'about'
+type Section = 'appearance' | 'interface' | 'formLayout' | 'organization' | 'offline' | 'notifications' | 'security' | 'about'
 
 const sections: { id: Section; label: string; i18n: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
   { id: 'appearance', label: 'Appearance', i18n: 'settings.appearance', icon: 'sun' },
+  { id: 'interface', label: 'Interface studio', i18n: 'studio.title', icon: 'grid' },
   { id: 'formLayout', label: 'Form layout', i18n: 'settings.formLayout', icon: 'grid' },
   { id: 'organization', label: 'Organization', i18n: 'settings.organization', icon: 'building' },
   { id: 'offline', label: 'Offline & storage', i18n: 'settings.offline', icon: 'database' },
@@ -52,7 +55,7 @@ export function Settings() {
           ))}
           <div className="divider" style={{ margin: 'var(--sp-3) 0' }} />
           <div className="t-2xs t-subtle" style={{ padding: '0 10px', lineHeight: 1.6 }}>
-            {t('app.name')} 1.4.0 · desktop & web
+            {t('app.name')} 1.4.0 · {t('settings.platform')}
           </div>
         </nav>
 
@@ -206,7 +209,7 @@ export function Settings() {
 
               <Card title={t('settings.density')}>
                 <Segmented
-                  ariaLabel="Interface density"
+                  ariaLabel={t('settings.density')}
                   value={density}
                   onChange={setDensity}
                   options={[{ value: 'comfortable', label: t('settings.densityComfortable') }, { value: 'compact', label: t('settings.densityCompact') }]}
@@ -225,12 +228,14 @@ export function Settings() {
             </>
           )}
 
-          {section === 'formLayout' && (
-            <>
+          <div hidden={section !== 'interface'} className="designer-container"><InterfaceStudio /></div>
+
+          <div hidden={section !== 'formLayout'} className="stack-5 designer-container">
+              <CompanyFormDesigner />
               <Card
                 title={t('settings.formLayout')}
                 actions={
-                  <Button size="sm" variant="ghost" icon="x" onClick={() => { setFormLayout({ ...DEFAULT_FORM_LAYOUT }); toast(t('settings.saved')) }}>
+                  <Button size="sm" variant="ghost" icon="x" onClick={() => guard('fields.edit', () => { setFormLayout({ ...DEFAULT_FORM_LAYOUT, sections: formLayout.sections }); toast(t('settings.saved')) })}>
                     {t('settings.formLayoutReset')}
                   </Button>
                 }
@@ -242,7 +247,7 @@ export function Settings() {
                     <Segmented
                       ariaLabel={t('settings.formColumns')}
                       value={String(formLayout.columns) as '1' | '2' | '3'}
-                      onChange={(v) => setFormLayout({ columns: Number(v) as 1 | 2 | 3 })}
+                      onChange={(v) => guard('fields.edit', () => setFormLayout({ columns: Number(v) as 1 | 2 | 3 }))}
                       options={[
                         { value: '1', label: t('settings.formCols1', '1 column') },
                         { value: '2', label: t('settings.formCols2', '2 columns') },
@@ -256,7 +261,7 @@ export function Settings() {
                       <Segmented
                         ariaLabel={t('settings.formSize')}
                         value={formLayout.fieldSize}
-                        onChange={(v) => setFormLayout({ fieldSize: v })}
+                        onChange={(v) => guard('fields.edit', () => setFormLayout({ fieldSize: v }))}
                         options={[
                           { value: 'sm', label: t('settings.formSizeSm', 'Small') },
                           { value: 'md', label: t('settings.formSizeMd', 'Medium') },
@@ -269,7 +274,7 @@ export function Settings() {
                       <Segmented
                         ariaLabel={t('settings.formSpacing')}
                         value={formLayout.spacing}
-                        onChange={(v) => setFormLayout({ spacing: v })}
+                        onChange={(v) => guard('fields.edit', () => setFormLayout({ spacing: v }))}
                         options={[
                           { value: 'compact', label: t('settings.formSpacingCompact', 'Compact') },
                           { value: 'comfortable', label: t('settings.formSpacingComfortable', 'Comfortable') },
@@ -283,7 +288,7 @@ export function Settings() {
                     <Segmented
                       ariaLabel={t('settings.formLabels')}
                       value={formLayout.labelPosition}
-                      onChange={(v) => setFormLayout({ labelPosition: v })}
+                      onChange={(v) => guard('fields.edit', () => setFormLayout({ labelPosition: v }))}
                       options={[
                         { value: 'top', label: t('settings.formLabelTop', 'Top') },
                         { value: 'inline', label: t('settings.formLabelInline', 'Inline') },
@@ -295,7 +300,7 @@ export function Settings() {
                     <Segmented
                       ariaLabel={t('settings.formFieldOrder', 'Field order')}
                       value={formLayout.fieldOrder}
-                      onChange={(v) => setFormLayout({ fieldOrder: v })}
+                      onChange={(v) => guard('fields.edit', () => setFormLayout({ fieldOrder: v }))}
                       options={[
                         { value: 'builder', label: t('settings.formOrderBuilder', 'Form order') },
                         { value: 'required', label: t('settings.formOrderRequired', 'Required first') },
@@ -310,51 +315,18 @@ export function Settings() {
                       title={t('settings.formRequiredMarkers', 'Required markers')}
                       description={t('settings.formRequiredMarkersDesc', 'Show an asterisk next to mandatory fields.')}
                       checked={formLayout.showRequired}
-                      onChange={(v) => setFormLayout({ showRequired: v })}
+                      onChange={(v) => guard('fields.edit', () => setFormLayout({ showRequired: v }))}
                     />
                     <ToggleRow
                       title={t('settings.formHints', 'Helper text')}
                       description={t('settings.formHintsDesc', 'Show the helper hint under each field when one is defined.')}
                       checked={formLayout.showHints}
-                      onChange={(v) => setFormLayout({ showHints: v })}
+                      onChange={(v) => guard('fields.edit', () => setFormLayout({ showHints: v }))}
                     />
                   </div>
                 </div>
               </Card>
-
-              <Card title={t('settings.preview')}>
-                <div className="form-preview" aria-hidden="true">
-                  <div
-                    className="form-grid-layout"
-                    data-cols={formLayout.columns}
-                    data-size={formLayout.fieldSize}
-                    data-spacing={formLayout.spacing}
-                    data-labels={formLayout.labelPosition}
-                  >
-                    <Field label="Company name" required={formLayout.showRequired} hint={formLayout.showHints ? 'Legal or trading name as registered.' : undefined}>
-                      <input className="input" defaultValue="Nordwind Trading" disabled tabIndex={-1} readOnly />
-                    </Field>
-                    <Field label="Type">
-                      <select className="select" disabled tabIndex={-1} defaultValue="Manufacturing">
-                        <option>Manufacturing</option>
-                      </select>
-                    </Field>
-                    <Field label="City">
-                      <input className="input" defaultValue="Sofia" disabled tabIndex={-1} readOnly />
-                    </Field>
-                    <Field label="Phone">
-                      <input className="input" defaultValue="+359 2 555 0184" disabled tabIndex={-1} readOnly />
-                    </Field>
-                    <div className="form-grid-item" data-span="all">
-                      <Field label="Description">
-                        <textarea className="textarea" rows={2} disabled tabIndex={-1} readOnly defaultValue="Industrial packaging and logistics platform." />
-                      </Field>
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            </>
-          )}
+          </div>
 
           {section === 'organization' && (
             <>
@@ -375,7 +347,7 @@ export function Settings() {
                   </div>
                   <div className="form-grid-2">
                     <Field label={t('settings.units')}>
-                      <Segmented ariaLabel="Units" value={org.units} onChange={(v) => setOrg({ ...org, units: v })} options={[{ value: 'metric', label: 'Metric (km)' }, { value: 'imperial', label: 'Imperial (mi)' }]} />
+                      <Segmented ariaLabel={t('settings.units')} value={org.units} onChange={(v) => setOrg({ ...org, units: v })} options={[{ value: 'metric', label: t('settings.metric') }, { value: 'imperial', label: t('settings.imperial') }]} />
                     </Field>
                     <Field label={t('settings.dateFormat')} htmlFor="org-date">
                       <select id="org-date" className="select" value={org.dateFormat} onChange={(e) => setOrg({ ...org, dateFormat: e.target.value })}>
@@ -392,10 +364,10 @@ export function Settings() {
               <Card title={t('settings.registrySummary')}>
                 <div className="stack-3">
                   {[
-                    ['Companies', String(companies.filter((c) => !c.archived).length)],
-                    ['Categories', '6'],
-                    ['Form definition', 'Company registration v3'],
-                    ['Data residency', 'EU · Frankfurt'],
+                    [t('common.companies'), String(companies.filter((c) => !c.archived).length)],
+                    [t('nav.categories'), '6'],
+                    [t('settings.formDefinition'), t('settings.formVersion')],
+                    [t('settings.residency'), t('settings.residencyValue')],
                   ].map(([k, v]) => (
                     <div key={k} className="row-between t-xs">
                       <span className="t-subtle">{k}</span>
@@ -426,7 +398,7 @@ export function Settings() {
                   <div>
                     <div className="row-between" style={{ marginBottom: 6 }}>
                       <span className="t-xs t-muted">{t('settings.storageUsed')}</span>
-                      <span className="t-xs t-num">{storage.limit}% of 512 MB</span>
+                      <span className="t-xs t-num">{t('settings.storageAmount', { percent: storage.limit })}</span>
                     </div>
                     <div className="form-progress">
                       <span style={{ width: `${storage.limit}%`, background: storage.limit > 85 ? 'var(--danger)' : undefined }} />
@@ -434,10 +406,10 @@ export function Settings() {
                   </div>
                   <div className="storage-breakdown">
                     {[
-                      { label: 'Company records', mb: 24, color: 'var(--accent)' },
-                      { label: 'Map packages', mb: 108, color: '#60a5fa' },
-                      { label: 'Attachments', mb: 176, color: '#a78bfa' },
-                      { label: 'Forms & cache', mb: 12, color: '#fbbf24' },
+                      { label: t('settings.companyRecords'), mb: 24, color: 'var(--accent)' },
+                      { label: t('settings.mapPackages'), mb: 108, color: '#60a5fa' },
+                      { label: t('settings.attachments'), mb: 176, color: '#a78bfa' },
+                      { label: t('settings.formsCache'), mb: 12, color: '#fbbf24' },
                     ].map((s) => (
                       <div key={s.label} className="row-between t-xs">
                         <span className="row" style={{ gap: 7 }}>
@@ -479,8 +451,8 @@ export function Settings() {
                       value={prefs.sessionTimeout}
                       onChange={(v) => setPrefs({ ...prefs, sessionTimeout: v })}
                       options={[
-                        { value: '15', label: '15 min' }, { value: '30', label: '30 min' },
-                        { value: '60', label: '1 hour' }, { value: 'never', label: 'Never' },
+                        { value: '15', label: t('settings.minutes', { n: 15 }) }, { value: '30', label: t('settings.minutes', { n: 30 }) },
+                        { value: '60', label: t('settings.hour') }, { value: 'never', label: t('reports.never') },
                       ]}
                     />
                   </Field>
@@ -488,9 +460,9 @@ export function Settings() {
               </Card>
               <Card title={t('settings.activeSessions')} flush>
                 {[
-                  { device: 'MacBook Pro · Sofia', ip: '84.12.44.10', at: 'Active now', current: true },
-                  { device: 'iPad · Milan', ip: '151.20.8.77', at: '2 hours ago', current: false },
-                  { device: 'Chrome · Rotterdam', ip: '213.56.99.14', at: 'Yesterday', current: false },
+                  { device: 'MacBook Pro · Sofia', ip: '84.12.44.10', at: t('settings.activeNow'), current: true },
+                  { device: 'iPad · Milan', ip: '151.20.8.77', at: t('settings.hoursAgo'), current: false },
+                  { device: 'Chrome · Rotterdam', ip: '213.56.99.14', at: t('common.yesterday'), current: false },
                 ].map((s) => (
                   <div key={s.device} className="doc-row">
                     <span className="doc-row__icon"><Icon name="command" size={15} /></span>
@@ -512,11 +484,11 @@ export function Settings() {
               <Card title={t('settings.application')}>
                 <div className="stack-3">
                   {[
-                    ['Version', '1.4.0 (build 20261122)'],
-                    ['Runtime', 'Tauri 2 desktop · PWA web'],
-                    ['Engine', 'React 18 + TypeScript'],
-                    ['Offline storage', 'IndexedDB + local file cache'],
-                    ['Map data', 'Natural Earth 110m (bundled)'],
+                    [t('common.version'), '1.4.0 (build 20261122)'],
+                    [t('settings.runtime'), t('settings.runtimeValue')],
+                    [t('settings.engine'), 'React 18 + TypeScript'],
+                    [t('settings.offlineStorage'), t('settings.offlineStorageValue')],
+                    [t('settings.mapData'), t('settings.mapDataValue')],
                   ].map(([k, v]) => (
                     <div key={k} className="row-between t-xs">
                       <span className="t-subtle">{k}</span>
@@ -544,10 +516,10 @@ export function Settings() {
 
       <ConfirmDialog
         open={confirmClear}
-        title="Clear the attachment cache?"
-        body="Cached downloads will be removed from this device. Nothing is deleted from the organization server and files re-download on demand."
-        confirmLabel="Clear cache"
-        onConfirm={() => { setStorage((s) => ({ ...s, limit: 41 })); setConfirmClear(false); toast('Attachment cache cleared — 176 MB reclaimed') }}
+        title={t('settings.clearCacheTitle')}
+        body={t('settings.clearCacheBody')}
+        confirmLabel={t('settings.clearCache')}
+        onConfirm={() => { setStorage((s) => ({ ...s, limit: 41 })); setConfirmClear(false); toast(t('settings.cacheCleared')) }}
         onCancel={() => setConfirmClear(false)}
       />
     </main>

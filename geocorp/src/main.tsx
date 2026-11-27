@@ -21,7 +21,7 @@ createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <BrowserRouter>
       {/* Outermost boundary: a failure anywhere still leaves the user a way out. */}
-      <ErrorBoundary scope="The application">
+      <ErrorBoundary scope="boundary.application">
         <I18nProvider>
           <ToastProvider>
             <StoreProvider>

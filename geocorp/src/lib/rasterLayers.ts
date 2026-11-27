@@ -1,18 +1,11 @@
 /**
- * Offline raster layer store — satellite & terrain tiles, fully offline.
+ * Offline raster layer store — satellite and terrain tiles.
  *
- * The map engine is a Google-Maps-style Web Mercator (EPSG:3857) slippy grid:
- * every tile source is an addressable `{z}/{x}/{y}` pyramid. Two bundled demo
- * packs ship with the app (Europe, z0–6): NASA GIBS true-colour satellite and
- * the OpenTopoMap physically-shaded style — public-domain / CC-BY-SA data.
- *
- * Users can additionally:
- *  - import any MBTiles archive (the de-facto offline-map container, SQLite
- *    under the hood — read in the browser via sql.js), and
- *  - download a region directly into an on-device MBTiles pack from an open
- *    tile service (bounded, with a tile budget), for use with zero coverage.
- *
- * Everything is stored in IndexedDB; nothing is ever sent anywhere.
+ * The map engine uses a Web Mercator (EPSG:3857) slippy grid. Bundled demos
+ * and imported JPEG/PNG/WebP raster MBTiles are read in the browser via sql.js.
+ * A bounded paired download uses explicitly authorized provider endpoints;
+ * its image bytes are stored together in a single device-local IndexedDB record.
+ * Downloads require a network; offline startup requires an installed app shell.
  */
 import type { Database, SqlJsStatic } from 'sql.js'
 
@@ -36,6 +29,9 @@ export interface RasterLayer {
   createdAt: string
   builtin: boolean
   tileCount?: number
+  /** Layer views belonging to the same multi-layer package share this id. */
+  packageId?: string
+  tileTable?: 'tiles' | 'geocorp_terrain_tiles'
 }
 
 const IDB_NAME = 'geocorp-raster'
@@ -65,32 +61,36 @@ const BUNDLED: (RasterLayer & { url: string })[] = [
     size: 2_469_888, createdAt: '2026-11-25T00:00:00Z', tileCount: 177,
     url: '/offline-demo/terrain-europe.mbtiles',
   },
+  {
+    id: 'bundled-nasa-tel-aviv-overview', name: 'NASA Blue Marble — Tel Aviv overview (z0–8)', kind: 'satellite',
+    source: 'bundled', builtin: true, minZoom: 0, maxZoom: 8,
+    attribution: 'NASA Earth Observatory / NASA GIBS · FreeTiler.com',
+    bounds: [32.34375, 30.75127778, 36.5625, 34.30714386], center: [34.78, 32.08, 8],
+    size: 942_080, createdAt: '2026-11-26T00:00:00Z', tileCount: 68,
+    url: '/offline-demo/israel-tel-aviv-sample.mbtiles',
+  },
+  {
+    id: 'bundled-eilat-satellite', name: 'NASA Blue Marble — Eilat overview (z0–8)', kind: 'satellite',
+    packageId: 'bundled-eilat', tileTable: 'tiles',
+    source: 'bundled', builtin: true, minZoom: 0, maxZoom: 8,
+    attribution: 'NASA Earth Observatory / NASA GIBS · FreeTiler.com',
+    bounds: [32.34375, 28.30438068, 36.5625, 31.95216224], center: [34.95, 29.55, 8],
+    size: 2_338_816, createdAt: '2026-11-26T00:00:00Z', tileCount: 68,
+    url: '/offline-demo/eilat-satellite-terrain.mbtiles',
+  },
+  {
+    id: 'bundled-eilat-terrain', name: 'Natural Earth — Eilat shaded relief (z0–8)', kind: 'terrain',
+    packageId: 'bundled-eilat', tileTable: 'geocorp_terrain_tiles',
+    source: 'bundled', builtin: true, minZoom: 0, maxZoom: 8,
+    attribution: 'Made with Natural Earth',
+    bounds: [32.34375, 28.30438068, 36.5625, 31.95216224], center: [34.95, 29.55, 8],
+    size: 2_338_816, createdAt: '2026-11-26T00:00:00Z', tileCount: 68,
+    url: '/offline-demo/eilat-satellite-terrain.mbtiles',
+  },
 ]
 
 /** Synchronous snapshot of the bundled packs — always available, no IndexedDB. */
 export const bundledLayers = (): RasterLayer[] => BUNDLED.map(({ url: _u, ...meta }) => meta)
-
-/* --------------------- Open download sources (opt-in) ------------------ */
-export interface TileSource {
-  id: string
-  label: string
-  kind: RasterKind
-  attribution: string
-  /** URL template with {z}/{x}/{y} — must be fetchable with CORS (both are ACAO:*). */
-  template: string
-}
-export const DOWNLOAD_SOURCES: TileSource[] = [
-  {
-    id: 'gibs-satellite', label: 'NASA GIBS — Satellite true colour (VIIRS)',
-    kind: 'satellite', attribution: 'NASA GIBS · VIIRS SNPP (public domain)',
-    template: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/default/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg',
-  },
-  {
-    id: 'opentopo', label: 'OpenTopoMap — Terrain & landforms',
-    kind: 'terrain', attribution: '© OpenTopoMap (CC-BY-SA) · © OpenStreetMap contributors',
-    template: 'https://tile.opentopomap.org/{z}/{x}/{y}.png',
-  },
-]
 
 /* --------------------------- Active layer ------------------------------- */
 export const getActiveRasterId = (): string | null => {
@@ -123,12 +123,16 @@ export const ensureImageryDefault = async () => {
   } catch { /* private mode / storage unavailable — viewers keep the vector basemap */ }
 }
 
-/** Best installed layer for a kind — prefers bundled demo packs, then any import. */
-export const pickLayerForKind = (layers: RasterLayer[], kind: RasterKind): RasterLayer | null =>
-  layers.find((l) => l.kind === kind && l.builtin) ?? layers.find((l) => l.kind === kind) ?? null
+/** Prefer the matching view of the current package before unrelated layers. */
+export const pickLayerForKind = (layers: RasterLayer[], kind: RasterKind, active?: RasterLayer | null): RasterLayer | null =>
+  (active?.packageId ? layers.find((l) => l.packageId === active.packageId && l.kind === kind) : undefined)
+  ?? layers.find((l) => l.kind === kind && l.builtin) ?? layers.find((l) => l.kind === kind) ?? null
 
 /* --------------------------- IndexedDB --------------------------------- */
-interface StoredLayer extends RasterLayer { data: Blob }
+interface StoredLayer extends RasterLayer {
+  data: Blob
+  terrainView?: { name: string; attribution: string }
+}
 
 const openDb = (): Promise<IDBDatabase | null> =>
   new Promise((resolve) => {
@@ -161,23 +165,32 @@ const idbGet = async (id: string): Promise<StoredLayer | null> => {
   })
 }
 
-const idbPut = async (record: StoredLayer): Promise<void> => {
+const idbPut = async (record: StoredLayer, signal?: AbortSignal): Promise<void> => {
   const db = await openDb()
   if (!db) throw new Error('Storage unavailable')
+  if (signal?.aborted) throw new Error('Download cancelled')
   await new Promise<void>((resolve, reject) => {
-    const req = db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).put(record)
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(new Error('Could not store the map'))
+    const tx = db.transaction(IDB_STORE, 'readwrite')
+    const abort = () => { try { tx.abort() } catch { /* transaction already ended */ } }
+    signal?.addEventListener('abort', abort, { once: true })
+    tx.objectStore(IDB_STORE).put(record)
+    tx.oncomplete = () => { signal?.removeEventListener('abort', abort); resolve() }
+    tx.onabort = tx.onerror = () => {
+      signal?.removeEventListener('abort', abort)
+      reject(new Error(signal?.aborted ? 'Download cancelled' : 'Could not store the map; check device storage and quota'))
+    }
+    if (signal?.aborted) abort()
   })
 }
 
 const idbDelete = async (id: string): Promise<void> => {
   const db = await openDb()
-  if (!db) return
-  await new Promise<void>((resolve) => {
-    const req = db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).delete(id)
-    req.onsuccess = () => resolve()
-    req.onerror = () => resolve()
+  if (!db) throw new Error('Storage unavailable')
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite')
+    tx.objectStore(IDB_STORE).delete(id)
+    tx.oncomplete = () => resolve()
+    tx.onabort = tx.onerror = () => reject(new Error('Could not remove the map package'))
   })
 }
 
@@ -217,25 +230,56 @@ const layerDb = (layer: RasterLayer) => {
   if (layer.source === 'bundled') {
     const url = BUNDLED.find((b) => b.id === layer.id)?.url
     if (!url) return Promise.reject(new Error('Bundled layer is missing'))
-    return openMbtiles(layer.id, bundledBytes(url))
+    // Multiple views of a bundled package can share one SQLite database.
+    return openMbtiles(`bundled:${url}`, bundledBytes(url))
   }
-  return openMbtiles(layer.id, storedBytes(layer.id))
+  const recordId = layer.packageId ?? layer.id
+  return openMbtiles(recordId, storedBytes(recordId))
 }
 
 /* --------------------------- Public API -------------------------------- */
 export const listLayers = async (): Promise<RasterLayer[]> => {
   const stored = await idbAll()
-  const imported: RasterLayer[] = stored.map(({ data: _d, ...meta }) => meta)
-  return [
-    ...BUNDLED.map(({ url: _u, ...meta }) => meta),
-    ...imported.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-  ]
+  const imported: RasterLayer[] = stored.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).flatMap((record) => {
+    const { data: _d, terrainView, ...meta } = record
+    if (!terrainView) return [meta]
+    return [
+      { ...meta, packageId: record.id, tileTable: 'tiles' as const },
+      { ...meta, id: `${record.id}:terrain`, name: terrainView.name, kind: 'terrain' as const,
+        attribution: terrainView.attribution, packageId: record.id, tileTable: 'geocorp_terrain_tiles' as const },
+    ]
+  })
+  return [...BUNDLED.map(({ url: _u, ...meta }) => meta), ...imported]
 }
 
 export const getLayer = async (id: string): Promise<RasterLayer | null> =>
   (await listLayers()).find((l) => l.id === id) ?? null
 
-export const removeLayer = (id: string) => idbDelete(id)
+export const removeLayer = async (id: string) => {
+  const layer = await getLayer(id)
+  const recordId = layer?.packageId ?? id
+  await idbDelete(recordId)
+  const db = dbCache.get(recordId)
+  dbCache.delete(recordId)
+  if (db) void db.then((opened) => opened.close()).catch(() => {})
+  const active = getActiveRasterId()
+  if (active === recordId || active === `${recordId}:terrain`) setActiveRasterId(null)
+  window.dispatchEvent(new Event(RASTER_EVENT))
+}
+
+/** Export the single stored SQLite package. */
+export const exportRasterPackage = async (layer: RasterLayer): Promise<Blob> => {
+  if (layer.source === 'bundled') {
+    const url = BUNDLED.find((b) => b.id === layer.id)?.url
+    if (!url) throw new Error('Bundled layer is missing')
+    const response = await fetch(url)
+    if (!response.ok) throw new Error('Could not read bundled package')
+    return response.blob()
+  }
+  const record = await idbGet(layer.packageId ?? layer.id)
+  if (!record) throw new Error('Layer not found')
+  return record.data
+}
 
 const parseMetadata = (db: Database) => {
   const meta: Record<string, string> = {}
@@ -271,17 +315,39 @@ export const importMbtiles = async (file: File): Promise<RasterLayer> => {
   }
   const minZoom = Number(meta.minzoom ?? 0)
   const maxZoom = Number(meta.maxzoom ?? 18)
+  // The canvas world-pixel calculation must remain within safe integer precision.
+  if (!Number.isInteger(minZoom) || !Number.isInteger(maxZoom) || minZoom < 0 || minZoom > maxZoom || maxZoom > 44) {
+    db.close()
+    throw new Error('Unsupported or invalid zoom metadata (this renderer supports z0–44)')
+  }
   const bounds = meta.bounds?.split(',').map(Number) as [number, number, number, number] | undefined
   const center = meta.center?.split(',').map(Number) as [number, number, number] | undefined
-  const fmt = String(meta.format ?? 'jpg').toLowerCase()
+  let paired: { name: string; attribution: string; satelliteName: string; satelliteAttribution: string } | null = null
+  if (meta.geocorp_layers_version === '1') {
+    try {
+      const rows = db.exec('SELECT kind, name, tile_table, format, attribution FROM geocorp_layers')[0]?.values ?? []
+      const sat = rows.find((r) => r[0] === 'satellite' && r[2] === 'tiles')
+      const terrain = rows.find((r) => r[0] === 'terrain' && r[2] === 'geocorp_terrain_tiles')
+      const formats = ['jpg', 'png', 'webp']
+      if (!sat || !terrain || !formats.includes(String(sat[3])) || !formats.includes(String(terrain[3]))) throw new Error('Invalid layer metadata')
+      const missing = db.exec('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles)')[0].values[0][0]
+      const extra = db.exec('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM tiles)')[0].values[0][0]
+      const terrainCount = db.exec('SELECT COUNT(*) FROM geocorp_terrain_tiles')[0].values[0][0]
+      if (missing !== 0 || extra !== 0 || terrainCount !== tileCount) throw new Error('Mismatched layer coverage')
+      paired = { satelliteName: String(sat[1]), satelliteAttribution: String(sat[4]), name: String(terrain[1]), attribution: String(terrain[4]) }
+    } catch {
+      db.close()
+      throw new Error('Invalid or incomplete paired map package')
+    }
+  }
   const id = `raster-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   const record: StoredLayer = {
     id,
-    name: meta.name || file.name.replace(/\.mbtiles$/i, ''),
-    kind: 'custom',
+    name: paired?.satelliteName || meta.name || file.name.replace(/\.mbtiles$/i, ''),
+    kind: paired ? 'satellite' : 'custom',
     source: 'mbtiles',
     builtin: false,
-    attribution: meta.attribution || 'Imported offline map',
+    attribution: paired?.satelliteAttribution || meta.attribution || 'Imported offline map',
     minZoom: Number.isFinite(minZoom) ? minZoom : 0,
     maxZoom: Number.isFinite(maxZoom) ? maxZoom : 18,
     bounds: bounds && bounds.length === 4 && bounds.every(Number.isFinite) ? bounds : undefined,
@@ -289,22 +355,28 @@ export const importMbtiles = async (file: File): Promise<RasterLayer> => {
     size: file.size,
     createdAt: new Date().toISOString(),
     tileCount,
+    terrainView: paired ? { name: paired.name, attribution: paired.attribution } : undefined,
     data: new Blob([bytes], { type: 'application/x-sqlite3' }),
   }
-  void fmt
-  await idbPut(record)
+  try { await idbPut(record) } catch (error) { db.close(); throw error }
   dbCache.set(id, Promise.resolve(db))
   window.dispatchEvent(new Event(RASTER_EVENT))
-  const { data: _d, ...publicMeta } = record
-  return publicMeta
+  const { data: _d, terrainView: _v, ...publicMeta } = record
+  return paired ? { ...publicMeta, packageId: id, tileTable: 'tiles' } : publicMeta
 }
 
 /** One tile as raw bytes from an opened pack (XYZ y is flipped to TMS on the way in). */
 export const getTileBytes = async (layer: RasterLayer, z: number, x: number, y: number): Promise<Uint8Array | null> => {
   try {
     const db = await layerDb(layer)
-    const tmsY = (1 << z) - 1 - y
-    const stmt = db.prepare('SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?')
+    // Exponentiation avoids JavaScript's signed 32-bit bitwise overflow at z31+.
+    const tmsY = (2 ** z) - 1 - y
+    // The bundled Eilat package stores a second raster layer in a fixed,
+    // GeoCorp-specific table. Ordinary MBTiles and imports use `tiles`.
+    const sql = layer.tileTable === 'geocorp_terrain_tiles'
+      ? 'SELECT tile_data FROM geocorp_terrain_tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?'
+      : 'SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?'
+    const stmt = db.prepare(sql)
     try {
       stmt.bind([z, x, tmsY])
       if (stmt.step()) return stmt.getAsObject().tile_data as unknown as Uint8Array
@@ -372,64 +444,157 @@ const clampInt = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo
 
 export const TILE_BUDGET_LIMIT = TILE_BUDGET
 
-export const downloadRegion = async (
-  d: RegionDownload,
+
+/** Two provider-authorized XYZ raster sources, stored together as one SQLite file. */
+export interface PairedDownload {
+  name: string
+  bounds: [number, number, number, number]
+  zMin: number
+  zMax: number
+  satelliteUrl: string
+  terrainUrl: string
+  satelliteAttribution: string
+  terrainAttribution: string
+  rightsConfirmed: boolean
+}
+
+const MAX_MERCATOR_LAT = 85.05112878
+const MAX_TILE_BYTES = 2 * 1024 * 1024
+const MAX_PACK_BYTES = 120 * 1024 * 1024
+
+/** Validate before tile enumeration (including before showing an estimate). */
+export const validateRegion = (bounds: number[], zMin: number, zMax: number): boolean => {
+  if (bounds.length !== 4 || !bounds.every(Number.isFinite)) return false
+  const [west, south, east, north] = bounds
+  return west >= -180 && east <= 180 && west < east && south >= -MAX_MERCATOR_LAT && north <= MAX_MERCATOR_LAT && south < north
+    && Number.isInteger(zMin) && Number.isInteger(zMax) && zMin >= 0 && zMax <= 18 && zMin <= zMax
+}
+
+const validateTemplate = (template: string): boolean => {
+  if (!['{z}', '{x}', '{y}'].every((token) => template.includes(token))) return false
+  try {
+    const url = new URL(template.replaceAll('{z}', '0').replaceAll('{x}', '0').replaceAll('{y}', '0'))
+    const host = url.hostname.toLowerCase()
+    // These standard public services do not provide generic offline bulk rights.
+    const restricted = ['google.com', 'googleapis.com', 'googleusercontent.com', 'gstatic.com'].some((domain) => host === domain || host.endsWith(`.${domain}`))
+      || host === 'tile.openstreetmap.org' || host.endsWith('.tile.openstreetmap.org')
+      || host === 'tile.opentopomap.org' || host.endsWith('.tile.opentopomap.org')
+    return url.protocol === 'https:' && !url.username && !url.password && !restricted
+  } catch { return false }
+}
+
+type TileFormat = 'jpg' | 'png' | 'webp'
+const imageFormat = (b: Uint8Array): TileFormat | null => {
+  if (b.length >= 3 && b[0] === 255 && b[1] === 216 && b[2] === 255) return 'jpg'
+  if (b.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => b[i] === v)) return 'png'
+  if (b.length >= 12 && [82, 73, 70, 70].every((v, i) => b[i] === v) && [87, 69, 66, 80].every((v, i) => b[i + 8] === v)) return 'webp'
+  return null
+}
+
+/** Verify image decoding and tile dimensions without changing the downloaded bytes. */
+const validateImage = async (bytes: Uint8Array, format: TileFormat): Promise<void> => {
+  const mime = format === 'jpg' ? 'image/jpeg' : `image/${format}`
+  const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime })
+  if (typeof createImageBitmap === 'function') {
+    const image = await createImageBitmap(blob)
+    try { if (image.width !== 256 || image.height !== 256) throw new Error('Tiles must be 256 by 256 pixels') }
+    finally { image.close() }
+  } else {
+    const url = URL.createObjectURL(blob)
+    try {
+      const image = new Image()
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve()
+        image.onerror = () => reject(new Error('A tile could not be decoded'))
+        image.src = url
+      })
+      if (image.naturalWidth !== 256 || image.naturalHeight !== 256) throw new Error('Tiles must be 256 by 256 pixels')
+    } finally { URL.revokeObjectURL(url) }
+  }
+}
+
+export const downloadPairedRegion = async (
+  d: PairedDownload,
   onProgress: (done: number, total: number) => void,
   signal?: AbortSignal,
 ): Promise<RasterLayer> => {
-  const source = DOWNLOAD_SOURCES.find((s) => s.id === d.sourceId)
-  if (!source) throw new Error('Unknown tile source')
+  if (!d.rightsConfirmed) throw new Error('Confirm offline and redistribution rights for both providers')
+  if (!validateRegion(d.bounds, d.zMin, d.zMax)) throw new Error('Invalid bounds or zoom range')
+  if (!validateTemplate(d.satelliteUrl) || !validateTemplate(d.terrainUrl)) throw new Error('Use authorized HTTPS XYZ templates with {z}, {x}, and {y}; restricted public tile services are not supported')
+  if (!d.satelliteAttribution.trim() || !d.terrainAttribution.trim()) throw new Error('Both source attributions are required')
+  const count = countRegionTiles(d) * 2
+  if (!Number.isSafeInteger(count) || count < 2 || count > TILE_BUDGET) throw new Error(`Choose a smaller area or zoom range; the combined tile limit is ${TILE_BUDGET}`)
   const tiles = regionTileList(d)
-  if (tiles.length > TILE_BUDGET) {
-    throw new Error(`Too many tiles: ${tiles.length}. Narrow the area or lower the zoom range (limit ${TILE_BUDGET}).`)
-  }
   const SQL = await getSql()
   const db = new SQL.Database()
-  db.run('CREATE TABLE metadata (name TEXT, value TEXT)')
-  db.run('CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_id TEXT, tile_data BLOB)')
-  db.run('CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)')
-  const lon0 = d.bounds[0], lat0 = d.bounds[1], lon1 = d.bounds[2], lat1 = d.bounds[3]
-  const center = `${((lon0 + lon1) / 2).toFixed(5)},${((lat0 + lat1) / 2).toFixed(5)},${d.zMax}`
-  const meta: Record<string, string> = {
-    name: d.name, type: 'baselayer', version: '1',
-    description: `Downloaded from ${source.label}`, format: source.template.endsWith('.jpg') ? 'jpg' : 'png',
-    bounds: `${lon0},${lat0},${lon1},${lat1}`, center,
-    minzoom: String(d.zMin), maxzoom: String(d.zMax),
-    attribution: d.attribution, json: '{}', scheme: 'tms',
-  }
-  const insertMeta = db.prepare('INSERT INTO metadata VALUES (?, ?)')
-  for (const [k, v] of Object.entries(meta)) insertMeta.run([k, v])
-  insertMeta.free()
-
-  const insertTile = db.prepare('INSERT INTO tiles VALUES (?, ?, ?, ?, ?)')
-  let done = 0
-  for (const { z, x, y } of tiles) {
-    if (signal?.aborted) { db.close(); throw new Error('Download cancelled') }
-    const url = source.template.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))
-    const res = await fetch(url, { signal })
-    if (!res.ok) { db.close(); throw new Error(`Tile ${z}/${x}/${y} failed (${res.status}). The download was discarded.`) }
-    const bytes = new Uint8Array(await res.arrayBuffer())
-    const n = 2 ** z
-    insertTile.run([z, x, n - 1 - y, `${z}/${x}/${n - 1 - y}`, bytes])
-    done += 1
-    onProgress(done, tiles.length)
-  }
-  insertTile.free()
-  const out = db.export()
-  db.close()
-  const id = `raster-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
-  const record: StoredLayer = {
-    id, name: d.name, kind: d.kind, source: 'mbtiles', builtin: false,
-    attribution: d.attribution,
-    minZoom: d.zMin, maxZoom: d.zMax,
-    bounds: [lon0, lat0, lon1, lat1],
-    center: [(lon0 + lon1) / 2, (lat0 + lat1) / 2, d.zMax],
-    size: out.length, createdAt: new Date().toISOString(),
-    tileCount: tiles.length,
-    data: new Blob([out.buffer as ArrayBuffer], { type: 'application/x-sqlite3' }),
-  }
-  await idbPut(record)
-  window.dispatchEvent(new Event(RASTER_EVENT))
-  const { data: _d, ...publicMeta } = record
-  return publicMeta
+  try {
+    db.run('CREATE TABLE metadata (name TEXT, value TEXT); CREATE UNIQUE INDEX metadata_index ON metadata(name);')
+    db.run('CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB); CREATE UNIQUE INDEX tile_index ON tiles(zoom_level,tile_column,tile_row);')
+    db.run('CREATE TABLE geocorp_terrain_tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB); CREATE UNIQUE INDEX terrain_tile_index ON geocorp_terrain_tiles(zoom_level,tile_column,tile_row);')
+    db.run('CREATE TABLE geocorp_layers (kind TEXT PRIMARY KEY, name TEXT, tile_table TEXT, format TEXT, attribution TEXT, source TEXT, description TEXT)')
+    const name = d.name.trim() || 'Offline map'
+    let done = 0, totalBytes = 0
+    const formats: TileFormat[] = []
+    for (const [table, template] of [['tiles', d.satelliteUrl], ['geocorp_terrain_tiles', d.terrainUrl]] as const) {
+      const insert = db.prepare(`INSERT INTO ${table} VALUES (?, ?, ?, ?)`)
+      let layerFormat: TileFormat | null = null
+      try {
+        for (const { z, x, y } of tiles) {
+          if (signal?.aborted) throw new Error('Download cancelled')
+          const url = template.replaceAll('{z}', String(z)).replaceAll('{x}', String(x)).replaceAll('{y}', String(y))
+          // Never send browser cookies or follow redirects to an unexpected origin.
+          const res = await fetch(url, { signal, credentials: 'omit', redirect: 'error', cache: 'no-store', mode: 'cors' })
+          if (!res.ok) throw new Error(`Tile ${z}/${x}/${y} failed (${res.status}); nothing was saved`)
+          const length = Number(res.headers.get('content-length') || 0)
+          if (length > MAX_TILE_BYTES) throw new Error('A tile exceeds the per-tile size limit')
+          const bytes = new Uint8Array(await res.arrayBuffer())
+          if (bytes.length > MAX_TILE_BYTES) throw new Error('A tile exceeds the per-tile size limit')
+          const format = imageFormat(bytes)
+          if (!format) throw new Error(`Tile ${z}/${x}/${y} is not a supported JPEG, PNG, or WebP image`)
+          if (layerFormat && layerFormat !== format) throw new Error('A source returned mixed tile formats')
+          await validateImage(bytes, format)
+          if (signal?.aborted) throw new Error('Download cancelled')
+          layerFormat = format
+          totalBytes += bytes.length
+          if (totalBytes > MAX_PACK_BYTES) throw new Error('The package exceeds the 120 MiB tile data limit')
+          insert.run([z, x, (2 ** z) - 1 - y, bytes])
+          onProgress(++done, count)
+        }
+      } finally { insert.free() }
+      if (!layerFormat) throw new Error('No tiles returned')
+      formats.push(layerFormat)
+    }
+    const [west, south, east, north] = d.bounds
+    const metadata: Record<string, string> = {
+      name, type: 'baselayer', version: '1', format: formats[0], bounds: d.bounds.join(','),
+      center: `${(west + east) / 2},${(south + north) / 2},${d.zMax}`,
+      minzoom: String(d.zMin), maxzoom: String(d.zMax), attribution: d.satelliteAttribution.trim(),
+      scheme: 'tms', geocorp_layers_version: '1',
+      description: 'GeoCorp paired offline raster package. Image tiles are stored without transcoding.',
+    }
+    const insertMeta = db.prepare('INSERT INTO metadata VALUES (?, ?)')
+    try { for (const [key, value] of Object.entries(metadata)) insertMeta.run([key, value]) } finally { insertMeta.free() }
+    const insertLayer = db.prepare('INSERT INTO geocorp_layers VALUES (?, ?, ?, ?, ?, ?, ?)')
+    try {
+      insertLayer.run(['satellite', `${name} — Satellite`, 'tiles', formats[0], d.satelliteAttribution.trim(), '', 'Original downloaded tile bytes'])
+      insertLayer.run(['terrain', `${name} — Terrain`, 'geocorp_terrain_tiles', formats[1], d.terrainAttribution.trim(), '', 'Original downloaded tile bytes'])
+    } finally { insertLayer.free() }
+    if (signal?.aborted) throw new Error('Download cancelled')
+    const out = db.export()
+    if (out.length > MAX_IMPORT_BYTES) throw new Error('The package exceeds the 150 MiB import limit')
+    const id = `raster-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+    const record: StoredLayer = {
+      id, name: `${name} — Satellite`, kind: 'satellite', source: 'mbtiles', builtin: false,
+      attribution: d.satelliteAttribution.trim(), minZoom: d.zMin, maxZoom: d.zMax,
+      bounds: d.bounds, center: [(west + east) / 2, (south + north) / 2, d.zMax],
+      size: out.length, createdAt: new Date().toISOString(), tileCount: tiles.length,
+      terrainView: { name: `${name} — Terrain`, attribution: d.terrainAttribution.trim() },
+      data: new Blob([out.slice().buffer as ArrayBuffer], { type: 'application/x-sqlite3' }),
+    }
+    if (signal?.aborted) throw new Error('Download cancelled')
+    await idbPut(record, signal)
+    window.dispatchEvent(new Event(RASTER_EVENT))
+    const { data: _d, terrainView: _v, ...meta } = record
+    return { ...meta, packageId: id, tileTable: 'tiles' }
+  } finally { db.close() }
 }

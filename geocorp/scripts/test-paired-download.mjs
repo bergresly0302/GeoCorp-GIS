@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import 'fake-indexeddb/auto'
+import ts from 'typescript'
+import initSqlJs from 'sql.js'
+
+const SQL = await initSqlJs()
+const sample = new SQL.Database(readFileSync('public/offline-demo/eilat-satellite-terrain.mbtiles'))
+const image = (table) => sample.exec(`SELECT tile_data FROM ${table} WHERE zoom_level=8 AND tile_column=152 AND tile_row=150`)[0].values[0][0]
+const jpg = image('tiles')
+const png = image('geocorp_terrain_tiles')
+sample.close()
+
+const source = readFileSync('src/lib/rasterLayers.ts', 'utf8')
+let js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+js = js.replace("import('sql.js')", `import(${JSON.stringify(pathToFileURL(resolve('node_modules/sql.js/dist/sql-wasm.js')).href)})`)
+js = js.replace("'/sql-wasm.wasm'", JSON.stringify(resolve('node_modules/sql.js/dist/sql-wasm.wasm')))
+globalThis.window = new EventTarget()
+const storage = new Map()
+globalThis.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) }
+globalThis.createImageBitmap = async () => ({ width: 256, height: 256, close() {} })
+let failTerrain = false
+let invalidTile = false
+const seen = []
+globalThis.fetch = async (url, options) => {
+  seen.push([url, options])
+  if (failTerrain && url.includes('/terrain/')) return new Response('', { status: 403 })
+  if (invalidTile) return new Response('<html>not an image</html>', { status: 200 })
+  return new Response(url.includes('/terrain/') ? png : jpg, { status: 200 })
+}
+const m = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
+const request = {
+  name: 'Test region', bounds: [34.7, 31.8, 34.8, 31.9], zMin: 0, zMax: 0,
+  satelliteUrl: 'https://authorized.example/satellite/{z}/{x}/{y}?key=transient-test-secret',
+  terrainUrl: 'https://authorized.example/terrain/{z}/{x}/{y}',
+  satelliteAttribution: 'Satellite credit', terrainAttribution: 'Terrain credit', rightsConfirmed: true,
+}
+assert.equal(m.validateRegion(request.bounds, 0, 0), true)
+assert.equal(m.validateRegion([170, -10, -170, 10], 0, 0), false)
+assert.equal(m.validateRegion([-180, -90, 180, 90], 0, 0), false)
+assert.equal(m.validateRegion(request.bounds, 2, 1), false)
+assert.equal(m.countRegionTiles({ bounds: [-180, -85.05112878, 180, 85.05112878], zMin: 0, zMax: 2 }), 21)
+assert.equal(m.regionTileList({ bounds: [-180, -85.05112878, 180, 85.05112878], zMin: 0, zMax: 2 }).length, 21)
+await assert.rejects(m.downloadPairedRegion({ ...request, rightsConfirmed: false }, () => {}), /Confirm offline/)
+await assert.rejects(m.downloadPairedRegion({ ...request, satelliteUrl: 'https://x.example/a' }, () => {}), /templates/)
+await assert.rejects(m.downloadPairedRegion({ ...request, satelliteUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' }, () => {}), /restricted/)
+await assert.rejects(m.downloadPairedRegion({ ...request, satelliteUrl: 'https://maps.googleapis.com/{z}/{x}/{y}' }, () => {}), /restricted/)
+await assert.rejects(m.downloadPairedRegion({ ...request, bounds: [-180, -85, 180, 85], zMax: 7 }, () => {}), /limit/)
+const progress = []
+const satellite = await m.downloadPairedRegion(request, (done, total) => progress.push([done, total]))
+assert.deepEqual(progress, [[1, 2], [2, 2]])
+assert.equal(seen.length, 2)
+assert.equal(seen[0][1].credentials, 'omit')
+const layers = await m.listLayers()
+const terrain = layers.find((l) => l.packageId === satellite.packageId && l.kind === 'terrain')
+assert.ok(terrain)
+assert.equal(m.pickLayerForKind(layers, 'terrain', satellite)?.id, terrain.id)
+assert.equal(m.pickLayerForKind(layers, 'satellite', terrain)?.id, satellite.id)
+assert.deepEqual(await m.getTileBytes(satellite, 0, 0, 0), jpg)
+assert.deepEqual(await m.getTileBytes(terrain, 0, 0, 0), png)
+const blob = await m.exportRasterPackage(terrain)
+const exported = new Uint8Array(await blob.arrayBuffer())
+assert.equal(Buffer.from(exported).includes(Buffer.from('transient-test-secret')), false)
+const pack = new SQL.Database(exported)
+assert.deepEqual(pack.exec('SELECT tile_data FROM tiles')[0].values[0][0], jpg)
+assert.deepEqual(pack.exec('SELECT tile_data FROM geocorp_terrain_tiles')[0].values[0][0], png)
+pack.close()
+const broken = new SQL.Database(exported)
+broken.run('DELETE FROM geocorp_terrain_tiles')
+const brokenBytes = broken.export()
+broken.close()
+await assert.rejects(m.importMbtiles(new File([brokenBytes], 'broken.mbtiles')), /Invalid or incomplete/)
+const imported = await m.importMbtiles(new File([blob], 'pair.mbtiles'))
+const importedTerrain = (await m.listLayers()).find((l) => l.packageId === imported.packageId && l.kind === 'terrain')
+assert.ok(importedTerrain)
+assert.deepEqual(await m.getTileBytes(importedTerrain, 0, 0, 0), png)
+m.setActiveRasterId(importedTerrain.id)
+await m.removeLayer(imported.id)
+assert.equal(m.getActiveRasterId(), null)
+assert.equal((await m.listLayers()).some((l) => l.packageId === imported.packageId), false)
+const before = (await m.listLayers()).length
+failTerrain = true
+await assert.rejects(m.downloadPairedRegion(request, () => {}), /403/)
+assert.equal((await m.listLayers()).length, before, 'failed downloads must not save partial packages')
+failTerrain = false
+invalidTile = true
+await assert.rejects(m.downloadPairedRegion(request, () => {}), /not a supported/)
+assert.equal((await m.listLayers()).length, before, 'invalid tiles must not save partial packages')
+invalidTile = false
+const wrongSize = globalThis.createImageBitmap
+globalThis.createImageBitmap = async () => ({ width: 512, height: 512, close() {} })
+await assert.rejects(m.downloadPairedRegion(request, () => {}), /256 by 256/)
+globalThis.createImageBitmap = wrongSize
+const cancelled = new AbortController()
+await assert.rejects(m.downloadPairedRegion(request, (done) => { if (done === 1) cancelled.abort() }, cancelled.signal), /cancelled/)
+assert.equal((await m.listLayers()).length, before)
+await m.removeLayer(satellite.id)
+// XYZ-to-TMS must work above the JavaScript 32-bit bitwise range.
+const high = new SQL.Database()
+high.run('CREATE TABLE metadata(name TEXT,value TEXT); CREATE TABLE tiles(zoom_level INTEGER,tile_column INTEGER,tile_row INTEGER,tile_data BLOB)')
+high.run("INSERT INTO metadata VALUES ('minzoom','32'),('maxzoom','32'),('format','jpg')")
+const insert = high.prepare('INSERT INTO tiles VALUES (?, ?, ?, ?)')
+insert.run([32, 10, 2 ** 32 - 1 - 7, jpg]); insert.free()
+const highBytes = high.export(); high.close()
+const highLayer = await m.importMbtiles(new File([highBytes], 'high.mbtiles'))
+assert.deepEqual(await m.getTileBytes(highLayer, 32, 10, 7), jpg)
+await m.removeLayer(highLayer.id)
+console.log('Paired download, preservation, switching, export, import, failure, cancellation and high-zoom TMS checks passed.')

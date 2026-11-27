@@ -195,7 +195,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
                   type="button"
                   className="photo-library__item"
                   onClick={() => addSample(p.src, p.name, p.caption, p.takenAt)}
-                  title={`Add ${p.caption}`}
+                  title={t('photos.addNamed', { name: p.caption ?? p.name })}
                 >
                   <img src={p.src} alt={p.caption} loading="lazy" />
                   <span>{p.caption}</span>
@@ -213,7 +213,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
                     type="button"
                     className="photo-library__item"
                     onClick={() => addSample(p.src, `${category}-${p.name}`, p.caption, p.takenAt)}
-                    title={`Add ${p.caption}`}
+                    title={t('photos.addNamed', { name: p.caption ?? p.name })}
                   >
                     <img src={p.src} alt={p.caption} loading="lazy" />
                     <span>{p.caption}</span>

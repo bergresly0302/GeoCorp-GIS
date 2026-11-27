@@ -44,6 +44,16 @@ export function normalizeMapText(raw: string): FeatureCollection<Geometry> {
     | { type: 'Feature'; geometry: Geometry | null; properties?: Record<string, unknown> }
     | { type: 'Topology' }
 
+  // GeoJSON is WGS84 by default. Do not silently misplace files that explicitly
+  // declare a different legacy CRS; reprojection is not implemented here.
+  const crs = (parsed as { crs?: { type?: string; properties?: { name?: string } } }).crs
+  if (crs) {
+    const name = crs.type === 'name' ? crs.properties?.name : undefined
+    if (typeof name !== 'string' || !/(^EPSG:4326$|^urn:ogc:def:crs:EPSG(?::[^:]*)?:4326$|^urn:ogc:def:crs:OGC(?::[^:]*)?:CRS84$|^OGC:CRS84$)/i.test(name)) {
+      throw new Error('Only WGS84 (EPSG:4326 / CRS84) GeoJSON or TopoJSON is supported; reproject this file before import')
+    }
+  }
+
   const asFc = (input: FeatureCollection<Geometry>): FeatureCollection<Geometry> => {
     const features = input.features.filter((f) => f && f.geometry)
     if (!features.length) throw new Error('The file contains no drawable features')
