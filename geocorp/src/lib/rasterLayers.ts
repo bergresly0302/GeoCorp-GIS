@@ -257,7 +257,9 @@ export const getLayer = async (id: string): Promise<RasterLayer | null> =>
 
 export const removeLayer = async (id: string) => {
   const layer = await getLayer(id)
-  const recordId = layer?.packageId ?? id
+  if (layer?.builtin) throw new Error('Bundled layers cannot be removed')
+  if (!layer) throw new Error('Layer not found')
+  const recordId = layer.packageId ?? id
   await idbDelete(recordId)
   const db = dbCache.get(recordId)
   dbCache.delete(recordId)
@@ -339,6 +341,20 @@ export const importMbtiles = async (file: File): Promise<RasterLayer> => {
       db.close()
       throw new Error('Invalid or incomplete paired map package')
     }
+  }
+  // MBTiles can also contain vector PBF tiles. Inspect and decode an actual
+  // sample from each raster table rather than treating the extension as proof.
+  try {
+    for (const table of paired ? ['tiles', 'geocorp_terrain_tiles'] : ['tiles']) {
+      const sample = db.exec(`SELECT tile_data FROM ${table} LIMIT 1`)[0]?.values[0]?.[0]
+      if (!(sample instanceof Uint8Array)) throw new Error('No raster tile data')
+      const format = imageFormat(sample)
+      if (!format) throw new Error('Not a JPEG, PNG or WebP raster tile')
+      await validateImage(sample, format)
+    }
+  } catch {
+    db.close()
+    throw new Error('Unsupported MBTiles content: import 256-pixel JPEG, PNG or WebP raster tiles; vector MBTiles are not supported')
   }
   const id = `raster-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   const record: StoredLayer = {

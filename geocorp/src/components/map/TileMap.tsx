@@ -147,8 +147,14 @@ export function TileMap({
   }, [height])
 
   // Source zooms above 21 remain reachable, subject to numeric safety.
+  const baseSetting = rasterOverlays?.find((item) => item.layer.id === layer.id)
+  const baseVisible = baseSetting?.visible ?? true
+  const baseOpacity = baseSetting?.opacity ?? 1
   const visibleRasters = useMemo(() => (rasterOverlays ?? []).filter((item) => item.visible && item.opacity > 0 && item.layer.id !== layer.id), [rasterOverlays, layer.id])
-  const zoomBounds = useMemo(() => rasterZoomBounds(layer.minZoom, Math.max(layer.maxZoom, ...visibleRasters.map((item) => item.layer.maxZoom))), [layer.maxZoom, layer.minZoom, visibleRasters])
+  const zoomBounds = useMemo(() => {
+    const shown = [...(baseVisible && baseOpacity > 0 ? [layer] : []), ...visibleRasters.map((item) => item.layer)]
+    return rasterZoomBounds(shown.length ? Math.min(...shown.map((item) => item.minZoom)) : 0, shown.length ? Math.max(...shown.map((item) => item.maxZoom)) : layer.maxZoom)
+  }, [layer, visibleRasters, baseVisible, baseOpacity])
 
   const toScreen = useCallback(
     (lng: number, lat: number, v: View = view): [number, number] => {
@@ -187,7 +193,7 @@ export function TileMap({
     const top = view.camY - size.h / 2
 
     /* Coverage rectangle (packs carry bounds metadata) */
-    if (layer.bounds) {
+    if (baseVisible && baseOpacity > 0 && layer.bounds) {
       const [lon0, lat0, lon1, lat1] = layer.bounds
       const x0 = lngToWorldX(lon0, view.zoom) - left
       const y0 = latToWorldY(lat1, view.zoom) - top
@@ -260,13 +266,13 @@ export function TileMap({
       }
       ctx.restore()
     }
-    drawRaster(layer, 1, true)
+    if (baseVisible && baseOpacity > 0) drawRaster(layer, baseOpacity, true)
     visibleRasters.forEach(({ layer: source, opacity }) => drawRaster(source, opacity, false))
     if (overlays?.length) {
       drawVectorOverlays(ctx, overlays, (lng, lat) => [lngToWorldX(lng, view.zoom) - left, latToWorldY(lat, view.zoom) - top], worldSize(view.zoom))
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [size, view, layer, tilesVersion, overlays, visibleRasters])
+  }, [size, view, layer, tilesVersion, overlays, visibleRasters, baseVisible, baseOpacity])
 
   /* ------------------------------ Markers ------------------------------- */
   const located = useMemo(
@@ -625,7 +631,7 @@ export function TileMap({
           <div className="map-readout" aria-live="off" dir="ltr">
             <span className="t-2xs t-subtle">{t('map.zoomLabel', 'Zoom')}</span>
             <span className="t-num" style={{ fontWeight: 620 }}>{view.zoom.toFixed(1)}</span>
-            <span className="t-2xs t-subtle">{' '}· {t('map.nativeTileZoom', 'Max source tile zoom')} {layer.maxZoom}{view.zoom > layer.maxZoom ? ` · ${t('map.overscaled', 'Magnified, no additional source detail')}` : ''}</span>
+            {baseVisible && baseOpacity > 0 && <span className="t-2xs t-subtle">{' '}· {t('map.nativeTileZoom', 'Max source tile zoom')} {layer.maxZoom}{view.zoom > layer.maxZoom ? ` · ${t('map.overscaled', 'Magnified, no additional source detail')}` : ''}</span>}
             <span className="t-2xs t-subtle">
               {' '}· {cursor
                 ? `${t('map.lat', 'Lat')} ${cursor.lat.toFixed(4)} | ${t('map.lng', 'Lng')} ${cursor.lng.toFixed(4)}`
@@ -645,7 +651,7 @@ export function TileMap({
           </div>
 
           </>)}
-          <div className="map-attribution">{[...new Set([layer.attribution, ...visibleRasters.map((item) => item.layer.attribution)].filter(Boolean))].join(' · ')}</div>
+          <div className="map-attribution">{[...new Set([...(baseVisible && baseOpacity > 0 ? [layer.attribution] : []), ...visibleRasters.map((item) => item.layer.attribution)].filter(Boolean))].join(' · ')}</div>
         </>
       )}
     </div>

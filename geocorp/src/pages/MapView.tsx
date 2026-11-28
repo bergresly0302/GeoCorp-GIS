@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Badge, Button, Card, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
+  Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
 } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
 import { TileMap } from '../components/map/TileMap'
-import { setActiveRasterId } from '../lib/rasterLayers'
+import { getActiveRasterId, removeLayer, setActiveRasterId, type RasterLayer } from '../lib/rasterLayers'
+import { removeBasemap } from '../lib/basemap'
 import { useRasterLayers } from '../components/map/useRasterLayers'
 import { BasemapToggle } from '../components/map/BasemapToggle'
 import { VectorOverlayManager } from '../components/map/VectorOverlayManager'
@@ -59,6 +60,11 @@ export function MapView() {
   const [editing, setEditing] = useState<Company | null>(null)
   const [gcpOpen, setGcpOpen] = useState(false)
   const [overlaysOpen, setOverlaysOpen] = useState(false)
+  const [worldBaseVisible, setWorldBaseVisible] = useState(() => {
+    try { return localStorage.getItem('geocorp.map.world-base-visible.v1') !== 'false' } catch { return true }
+  })
+  useEffect(() => { try { localStorage.setItem('geocorp.map.world-base-visible.v1', String(worldBaseVisible)) } catch { /* memory only */ } }, [worldBaseVisible])
+  const [removingLayer, setRemovingLayer] = useState<{ type: 'vector'; id: string; name: string } | { type: 'raster'; layer: RasterLayer } | null>(null)
   const { overlays, update: updateOverlay, move: moveOverlay } = useVectorOverlays()
   const [gcps, setGcps] = useState<ControlPoint[]>(() => loadControlPoints())
   const [gcpCrs, setGcpCrs] = useState<string>(() => loadControlPointCrs())
@@ -91,8 +97,8 @@ export function MapView() {
     gcpReprojectAll(crs)
   }
 
-  const { layers: rasterLayers, activeLayer } = useRasterLayers()
-  const { overlays: rasterOverlays, update: updateRasterOverlay, move: moveRasterOverlay } = useRasterOverlays(rasterLayers)
+  const { layers: rasterLayers, activeLayer, activeId: activeRasterId } = useRasterLayers()
+  const { overlays: rasterOverlays, update: updateRasterOverlay, move: moveRasterOverlay } = useRasterOverlays(rasterLayers, activeRasterId)
 
   const selected = companies.find((c) => c.id === selectedId) ?? null
 
@@ -378,6 +384,9 @@ export function MapView() {
             />
           ) : (
           <WorldMap
+            overlays={overlays}
+            showBaseMap={worldBaseVisible}
+            useCustomBasemap={false}
             companies={filtered}
             categories={categories}
             statuses={statuses}
@@ -455,18 +464,50 @@ export function MapView() {
       )}
 
       <VectorOverlayManager
-        open={overlaysOpen}
+        open={overlaysOpen && !removingLayer}
         onClose={() => setOverlaysOpen(false)}
         onImport={() => { setOverlaysOpen(false); navigate('/map-data') }}
         rasterActive={Boolean(activeLayer)}
+        worldBaseVisible={worldBaseVisible}
+        updateWorldBase={setWorldBaseVisible}
         overlays={overlays}
         update={updateOverlay}
         move={moveOverlay}
         rasterOverlays={rasterOverlays}
         activeRasterId={activeLayer?.id}
-        updateRaster={updateRasterOverlay}
+        updateRaster={(id, patch) => {
+          updateRasterOverlay(id, patch)
+          if (!activeRasterId && patch.visible) setActiveRasterId(id)
+        }}
         moveRaster={moveRasterOverlay}
+        removeVector={(id, name) => guard('maps.delete', () => setRemovingLayer({ type: 'vector', id, name }))}
+        removeRaster={({ layer }) => guard('maps.delete', () => setRemovingLayer({ type: 'raster', layer }))}
       />
+      {removingLayer && <ConfirmDialog
+        open
+        title={t('raster.removeTitle', 'Remove this layer?')}
+        body={(removingLayer.type === 'vector'
+          ? t('maps.removeBody', '“{name}” will be deleted from this device. The built-in map stays available.').replace('{name}', removingLayer.name)
+          : (removingLayer.layer.packageId
+            ? t('raster.pair.removeBody', '“{name}” and its paired view will be deleted from this device.')
+            : t('raster.removeBody', '“{name}” will be deleted from this device. The bundled demos and the vector map stay available.')).replace('{name}', removingLayer.layer.name))}
+        confirmLabel={t('action.remove')}
+        onCancel={() => setRemovingLayer(null)}
+        onConfirm={() => guard('maps.delete', () => {
+          const item = removingLayer
+          const removedActive = item.type === 'raster' && Boolean(activeLayer && (activeLayer.id === item.layer.id || (item.layer.packageId && activeLayer.packageId === item.layer.packageId)))
+          const replacement = item.type === 'raster' && removedActive
+            ? rasterOverlays.find((entry) => entry.visible && entry.layer.id !== item.layer.id && (!item.layer.packageId || entry.layer.packageId !== item.layer.packageId))?.layer
+            : undefined
+          setRemovingLayer(null)
+          void (item.type === 'vector' ? removeBasemap(item.id) : removeLayer(item.layer.id))
+            .then(() => {
+              if (replacement && !getActiveRasterId()) setActiveRasterId(replacement.id)
+              toast(t('raster.removed', 'Layer removed'), 'warning')
+            })
+            .catch(() => toast(t('raster.pair.removeFailed', 'Could not remove the map package'), 'error'))
+        })}
+      />}
       <CompanyForm
         open={formOpen}
         company={editing}

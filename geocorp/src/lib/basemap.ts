@@ -173,10 +173,10 @@ const idbPut = (record: StoredBasemap): Promise<void> =>
 
 const idbDelete = (id: string): Promise<void> =>
   idb((db) => new Promise((resolve, reject) => {
-    const store = db.transaction(DB_STORE, 'readwrite').objectStore(DB_STORE)
-    const req = store.delete(id)
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(new Error('delete failed'))
+    const tx = db.transaction(DB_STORE, 'readwrite')
+    tx.objectStore(DB_STORE).delete(id)
+    tx.oncomplete = () => resolve()
+    tx.onerror = tx.onabort = () => reject(new Error('delete failed'))
   }))
 
 const lsRead = (): StoredBasemap[] => {
@@ -232,8 +232,10 @@ export async function saveBasemap(name: string, rawText: string, original?: File
 export async function removeBasemap(id: string): Promise<void> {
   try {
     await idbDelete(id)
-  } catch {
-    lsWrite(lsRead().filter((r) => r.id !== id))
+  } catch (error) {
+    const fallback = lsRead()
+    if (!fallback.some((record) => record.id === id)) throw error
+    lsWrite(fallback.filter((record) => record.id !== id))
   }
   if (getActiveBasemapId() === id) setActiveBasemapId(null)
   window.dispatchEvent(new Event(BASEMAP_EVENT))

@@ -22,6 +22,7 @@ npm run test:i18n  # dictionary parity, interpolation and literal-key checks
 npm run test:offline-sample # two-layer sample integrity and tile lookup
 npm run test:paired-download # paired download, byte preservation and lifecycle
 npm run test:vector-overlays # overlay ordering, projection and zoom checks
+npm run test:layer-ui      # jsdom layer controls, order and persistence
 npm run test:service-worker # cache isolation and offline fallback
 npm run test:built-offline # simulate offline access to the last production build
 npm run test:form-design # company form presentation/merge checks
@@ -175,14 +176,23 @@ offline installation or background download resume is not supported.
 
 ## Map overlays and vector imports
 
-On the main **Map** screen, choose a raster base and open **Map overlays**.
-Other available raster sources can be independently enabled, reordered and
-assigned opacity, and are drawn above the base. Imported vector maps are drawn
-above the raster stack with independent visibility, ordering, opacity and
-optional `name` labels. Attribution for visible rasters appears on the map.
-Layer settings are device-local. Lines, polygons and points use a common default
-style and appear below company markers. The base itself is selected separately,
-and vector and raster layers cannot currently be interleaved.
+On the main **Map** screen, open **Map overlays**. Check multiple layers to
+composite them; uncheck any layer (including the current base) to hide it without
+removing its data. Adjust opacity and move overlay layers up or down. Rasters
+are drawn above the selected base and vectors above rasters; raster and vector
+layers cannot currently be interleaved. In vector mode, vector layers appear
+above the Natural Earth base, which can also be hidden. Enabling a raster while
+in vector mode switches to the raster viewer. Changing the selected base enables
+that source. Visibility, order and opacity are saved on the device.
+
+Use the trash button to remove an imported layer after confirmation (requires
+map deletion permission). Removing one view of a paired raster package deletes
+both views. Bundled maps can be hidden but not deleted. Layer composition is a
+visual overlay, not a merged exported GIS dataset. Visible raster attribution
+appears on the map. Vector lines, polygons and points use a common default
+style and appear below company markers. **Use this map** on the Offline Maps
+page selects a vector basemap for other app previews; on the main Map screen,
+enable imported vector maps individually through Map overlays.
 
 The vector importer accepts GeoJSON, TopoJSON, KML and GPX by content (not just
 extension). It retains each newly imported original file for export, alongside a
@@ -195,6 +205,37 @@ footprints or boundaries in **Offline maps**; detailed data is not provided.
 The importer is not a large-file streaming or vector-tile renderer and its
 existing size and memory limits still apply. Other formats, comprehensive CRS
 support and advanced styling remain future work.
+
+### How to add map formats
+
+1. Open **Offline maps**. Use **Import map** for supported GeoJSON, TopoJSON,
+   KML or GPX. Each file becomes one vector overlay, even when it contains many
+   features. Reimport separate files if independent layer controls are needed.
+2. Use **Import MBTiles** for raster MBTiles with Web Mercator 256 × 256
+   JPEG/PNG/WebP tiles. The importer checks a sample tile; this is not complete
+   validation of every tile. A GeoCorp paired package exposes two views, but is
+   not a standard two-layer MBTiles package. Original imported vector files and
+   raster packages can be exported from Offline maps where available.
+3. On **Map**, choose a raster base if desired and open **Map overlays** to
+   activate, combine, order, hide or remove layers. Check coverage, alignment,
+   attribution and data licensing before relying on or redistributing a map.
+
+| Format | Direct map-layer import today | Practical route |
+| --- | --- | --- |
+| GeoJSON / TopoJSON | Yes, WGS84 or explicitly declared EPSG:3857/900913 | Import map |
+| KML / GPX | Common geometry and properties | Import map; original preserved, some styles/extensions are not rendered |
+| Raster MBTiles | 256-pixel JPEG/PNG/WebP in Web Mercator | Import MBTiles |
+| GeoPackage, shapefile, geographic CSV | No | In suitable GIS software export the desired feature layer as WGS84 GeoJSON, then import it; verify attributes, geometry and CRS |
+| KMZ | No | Safely extract a local KML and any required assets, then import KML; linked images, network links and styles may not survive |
+| GeoTIFF, georeferenced PNG/JPEG | No | Reproject and tile to a compatible Web Mercator raster MBTiles with suitable GIS software; verify alignment and resolution |
+| OSM PBF, vector MBTiles, standalone MVT, PMTiles | No | Use an appropriate external GIS/tiling pipeline to extract supported vector features or render compatible raster MBTiles; conversion depends on the data, style and license |
+
+Conversion may lose styles, metadata, geometry or detail; retain originals and
+inspect the results. A file extension alone does not establish compatibility.
+The current application still buffers imports in memory, enforces its 20 ×
+1,048,576 UTF-16-code-unit vector limit and 150 MiB MBTiles limit, and does
+not resume imports. The paired downloader is limited to 1,500 combined tiles.
+These limitations do not meet the target large-dataset requirements.
 
 The raster viewer displays the map zoom and the layer's maximum tile zoom;
 zoom beyond that value is magnification rather than additional source detail.

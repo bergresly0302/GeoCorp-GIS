@@ -193,7 +193,7 @@ export function OfflineMaps() {
         actions={
           <>
             <Button variant="secondary" icon="download" onClick={downloadBundled}>{t('maps.downloadBundled', 'Download built-in map')}</Button>
-            <Button variant="primary" icon="upload" loading={busy} onClick={() => guard('maps.download', () => fileRef.current?.click())}>
+            <Button variant="primary" icon="upload" loading={busy} onClick={() => guard('maps.import', () => fileRef.current?.click())}>
               {t('maps.importMap', 'Import map…')}
             </Button>
             <input
@@ -250,6 +250,16 @@ export function OfflineMaps() {
         </Card>
       </div>
 
+      <Card title={t('maps.formatsTitle', 'Map formats and importing')}>
+        <div className="stack-2 t-xs t-muted" style={{ lineHeight: 1.65 }}>
+          <p>{t('maps.formatsVector', 'Import map accepts GeoJSON, TopoJSON, KML and GPX. KML/GPX conversion supports common geometry and attributes, not all styles or extensions. WGS84 and explicitly declared Web Mercator GeoJSON/TopoJSON are supported.')}</p>
+          <p>{t('maps.formatsRaster', 'Import MBTiles accepts raster MBTiles containing 256-pixel JPEG, PNG or WebP tiles in Web Mercator; vector MBTiles are not supported.')}</p>
+          <p>{t('maps.formatsUnsupported', 'GeoPackage, shapefile, KMZ, geographic CSV, OSM PBF, GeoTIFF, georeferenced images, MVT and PMTiles cannot currently be imported as map layers. Convert suitable data to a supported format in GIS software first; keep your original and check the result and license.')}</p>
+          <p>{t('maps.formatsLimits', 'Current import limits: 20 × 1,048,576 text code units for vector files and 150 MiB for MBTiles. Files are processed in memory; downloads are limited to 1,500 tiles. Large or resumable imports are not yet supported.')}</p>
+          <p>{t('maps.vectorPreviewNote', 'Use this map selects the default vector map for other app previews. On the main Map screen, enable imported layers separately in Map overlays.')}</p>
+        </div>
+      </Card>
+
       <Card title={t('maps.myMaps', 'My maps')} flush>
         {basemaps.length === 0 ? (
           <div style={{ padding: 'var(--sp-6) var(--sp-5)' }}>
@@ -275,7 +285,7 @@ export function OfflineMaps() {
                     </div>
                   </div>
                   <div className="basemap-row__actions">
-                    {b.original && <Button size="sm" variant="ghost" icon="download" onClick={() => downloadBlob(b.original!, b.originalName || 'map')}>{t('maps.exportOriginal', 'Export original')}</Button>}
+                    {b.original && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => downloadBlob(b.original!, b.originalName || 'map'))}>{t('maps.exportOriginal', 'Export original')}</Button>}
                     {!active && (
                       <Button size="sm" variant="secondary" icon="check" onClick={() => setActiveBasemapId(b.id)}>
                         {t('maps.activate', 'Use this map')}
@@ -286,7 +296,7 @@ export function OfflineMaps() {
                         {t('maps.useBundled', 'Use the built-in map')}
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" icon="trash" aria-label={t('maps.removeMap', 'Remove map')} onClick={() => setRemoving(b)}>
+                    <Button size="sm" variant="ghost" icon="trash" aria-label={t('maps.removeMap', 'Remove map')} onClick={() => guard('maps.delete', () => setRemoving(b))}>
                       {t('action.remove')}
                     </Button>
                   </div>
@@ -374,11 +384,12 @@ export function OfflineMaps() {
           body={t('maps.removeBody', '“{name}” will be deleted from this device. The built-in map stays available.').replace('{name}', removing.name)}
           confirmLabel={t('action.remove')}
           tone="danger"
-          onConfirm={() => {
-            void removeBasemap(removing.id)
+          onConfirm={() => guard('maps.delete', () => {
+            const id = removing.id
             setRemoving(null)
-            toast(t('maps.removedMap', 'Map removed'), 'warning')
-          }}
+            void removeBasemap(id).then(() => toast(t('maps.removedMap', 'Map removed'), 'warning'))
+              .catch(() => toast(t('raster.pair.removeFailed', 'Could not remove the map package'), 'error'))
+          })}
           onCancel={() => setRemoving(null)}
         />
       )}

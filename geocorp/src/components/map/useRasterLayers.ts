@@ -39,5 +39,5 @@ export function useRasterLayers() {
   }, [])
 
   const activeLayer = layers.find((l) => l.id === activeId) ?? null
-  return { layers, activeLayer }
+  return { layers, activeLayer, activeId }
 }

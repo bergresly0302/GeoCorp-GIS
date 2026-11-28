@@ -13,6 +13,7 @@
     "test:offline-sample": "node scripts/test-offline-sample.mjs",
     "test:paired-download": "node scripts/test-paired-download.mjs",
     "test:vector-overlays": "node scripts/test-vector-overlays.mjs",
+    "test:layer-ui": "node scripts/test-layer-ui.mjs",
     "test:service-worker": "node scripts/test-service-worker.mjs",
     "test:built-offline": "node scripts/test-built-offline.mjs",
     "test:form-design": "node scripts/test-company-form-design.mjs",
@@ -40,7 +41,9 @@
     "@types/topojson-client": "^3.1.5",
     "@vitejs/plugin-react": "^4.3.4",
     "@xmldom/xmldom": "^0.9.12",
+    "esbuild": "^0.21.5",
     "fake-indexeddb": "^6.2.8",
+    "jsdom": "^24.1.3",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   }
