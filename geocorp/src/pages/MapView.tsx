@@ -241,7 +241,7 @@ export function MapView() {
                 trigger={(p) => (
                   <button className="map-toggle" data-on={Boolean(activeLayer)} {...p} title={t('raster.layers', 'Map layers')}>
                     <Icon name="layers" size={13} />
-                    <span>{t('maps.activate', 'Use this map')}</span>
+                    <span>{t('overlays.background', 'Background')}</span>
                     <span style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {activeLayer ? activeLayer.name : t('raster.vector', 'Vector — Natural Earth')}
                     </span>
@@ -251,7 +251,7 @@ export function MapView() {
               >
                 {(close) => (
                   <>
-                    <button className="menu__item" onClick={() => { close(); setActiveRasterId(null) }}>
+                    <button className="menu__item" onClick={() => { close(); managed.setWorldBaseVisible(true); setActiveRasterId(null) }}>
                       <Icon name="globe" size={14} />
                       <span style={{ flex: 1, textAlign: 'start' }}>{t('raster.vector', 'Vector — Natural Earth')}</span>
                       {!activeLayer && <Icon name="check" size={13} />}
@@ -275,7 +275,7 @@ export function MapView() {
                 )}
               </Menu>
               <button className="map-toggle" data-on={drawingStack.some((entry) => entry.item.visible)} onClick={() => setOverlaysOpen(true)}>
-                <Icon name="layers" size={13} /> {t('overlays.manage', 'Manage layers')}
+                <Icon name="layers" size={13} /> {t('overlays.layersButton', 'Layers')}
               </button>
               <button
                 className="map-toggle"

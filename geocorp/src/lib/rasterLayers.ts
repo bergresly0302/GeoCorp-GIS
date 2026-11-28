@@ -37,6 +37,7 @@ export interface RasterLayer {
 const IDB_NAME = 'geocorp-raster'
 const IDB_STORE = 'layers'
 const ACTIVE_KEY = 'geocorp.raster.active.v1'
+const REMOVED_BUNDLED_KEY = 'geocorp.raster.removed-bundled.v1'
 /** Set the first time the active raster id is set/cleared explicitly — stops the imagery default from re-applying. */
 const IMAGERY_AUTO_KEY = 'geocorp.imagery.auto.v1'
 export const RASTER_EVENT = 'geocorp:raster'
@@ -94,8 +95,14 @@ const BUNDLED: (RasterLayer & { url: string })[] = [
   },
 ]
 
-/** Synchronous snapshot of the bundled packs — always available, no IndexedDB. */
-export const bundledLayers = (): RasterLayer[] => BUNDLED.map(({ url: _u, ...meta }) => meta)
+/** Bundled assets ship with the app; removal only removes their entries on this device. */
+const removedBundled = (): string[] => {
+  try { const value = JSON.parse(localStorage.getItem(REMOVED_BUNDLED_KEY) || '[]'); return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [] } catch { return [] }
+}
+export const bundledLayers = (): RasterLayer[] => {
+  const removed = new Set(removedBundled())
+  return BUNDLED.filter((layer) => !removed.has(layer.id)).map(({ url: _u, ...meta }) => meta)
+}
 
 /* --------------------------- Active layer ------------------------------- */
 export const getActiveRasterId = (): string | null => {
@@ -254,7 +261,7 @@ export const listLayers = async (): Promise<RasterLayer[]> => {
         attribution: terrainView.attribution, packageId: record.id, tileTable: 'geocorp_terrain_tiles' as const },
     ]
   })
-  return [...BUNDLED.map(({ url: _u, ...meta }) => meta), ...imported]
+  return [...bundledLayers(), ...imported]
 }
 
 export const getLayer = async (id: string): Promise<RasterLayer | null> =>
@@ -262,8 +269,15 @@ export const getLayer = async (id: string): Promise<RasterLayer | null> =>
 
 export const removeLayer = async (id: string) => {
   const layer = await getLayer(id)
-  if (layer?.builtin) throw new Error('Bundled layers cannot be removed')
   if (!layer) throw new Error('Layer not found')
+  if (layer.builtin) {
+    // App assets cannot be deleted from the server by a browser. Persist removal
+    // of this one entry without affecting other views that share its file.
+    localStorage.setItem(REMOVED_BUNDLED_KEY, JSON.stringify([...new Set([...removedBundled(), id])]))
+    if (getActiveRasterId() === id) setActiveRasterId(null)
+    announceRaster()
+    return
+  }
   const recordId = layer.packageId ?? id
   await idbDelete(recordId)
   const db = dbCache.get(recordId)

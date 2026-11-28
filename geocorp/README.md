@@ -179,26 +179,27 @@ progress. Durable/background automatic resume is not supported.
 
 ## Map overlays and vector imports
 
-Choose **Manage layers** beside **Use this map** on Offline Maps, or in the
-interactive map toolbar. Each imported or bundled layer has its own visibility
-checkbox, opacity and reversible ✕ removal from the display stack. Multiple
-raster and vector overlays can be enabled together and ordered. Stored layers
-removed with ✕ can be added back with their settings intact. Imported layers
-also have a trash action, which asks for confirmation and then deletes the stored
-map data (requires map deletion permission). Paired raster views are stored in
-one package and are deleted together. Bundled demo data and the Natural Earth
-base are part of the app and cannot currently be permanently deleted.
+On **Offline maps**, select **Use this map** on each layer to enable it; select
+**Stop using this map** to turn it off without deleting its data. The **Layers**
+button on the interactive map provides the same independent actions, along with
+opacity, order, color and label settings. Multiple raster and vector layers can
+be enabled together. An opaque layer may cover layers below it; adjust opacity
+or order to see both. Importing a raster does not replace the background.
 
-The Satellite and Terrain controls choose the background, separately from the
-layer stack. Switching background leaves enabled layers, styling and camera
-position unchanged. When the same raster is selected as both a background and
-an overlay, its overlay toggle controls only the overlay; changing the background
-is separate. An opaque overlay can cover the background or another layer, so
-adjust opacity or ordering when needed. The main map draws overlay labels above
-geometries and company markers above the map. Composition is visual, not a
-merged GIS export. The raster renderer does not provide a separate reference
-boundary layer. **Use this map** on Offline Maps selects a vector basemap for
-other previews; enable imported vectors in **Manage layers** for the main map.
+The trash action requires confirmation and map deletion permission. Imported
+vector and raster data are deleted from device storage; paired raster views
+share one package and are deleted together. A bundled raster can be removed
+from this device's layer list, but its file remains part of the app and may
+remain cached. Its other bundled views are unaffected. Clearing site storage
+restores the default bundled list. Natural Earth is an app background and cannot
+be permanently deleted through the browser.
+
+Satellite and Terrain choose a background separately from overlay actions.
+Switching backgrounds preserves layer settings and camera position. If a raster
+is both the background and an overlay, turning off the overlay does not hide the
+background; select a different background to change that. Composition is visual,
+not a merged GIS export. The main map draws overlay labels above geometries and
+company markers above the map.
 
 The vector importer accepts GeoJSON, TopoJSON, KML and GPX by content (not just
 extension). It retains each newly imported original file for export, alongside a
@@ -222,8 +223,8 @@ support and advanced styling remain future work.
    validation of every tile. A GeoCorp paired package exposes two views, but is
    not a standard two-layer MBTiles package. Original imported vector files and
    raster packages can be exported from Offline maps where available.
-3. Open **Offline maps → Manage layers** (or **Map → Manage layers**) to activate,
-   combine, order, hide or remove layers. Check coverage, alignment,
+3. Select **Use this map** on Offline maps or use **Layers** on the Map to
+   activate, combine, hide or remove layers; order and opacity are on the Map. Check coverage, alignment,
    attribution and data licensing before relying on or redistributing a map.
 
 | Format | Direct map-layer import today | Practical route |

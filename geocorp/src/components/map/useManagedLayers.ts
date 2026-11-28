@@ -35,7 +35,7 @@ export function useManagedLayers() {
   }, [layout.forget, vector.forget])
   const forgetDeletedRaster = useCallback((id: string) => {
     const layer = rasterLayers.find((item) => item.id === id)
-    const ids = layer?.packageId ? rasterLayers.filter((item) => item.packageId === layer.packageId).map((item) => item.id) : [id]
+    const ids = layer?.packageId && !layer.builtin ? rasterLayers.filter((item) => item.packageId === layer.packageId).map((item) => item.id) : [id]
     layout.forget(ids.map((value) => `raster:${value}`))
     raster.forget(ids)
   }, [rasterLayers, layout.forget, raster.forget])
