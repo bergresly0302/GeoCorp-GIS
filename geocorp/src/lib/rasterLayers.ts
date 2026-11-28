@@ -40,6 +40,11 @@ const ACTIVE_KEY = 'geocorp.raster.active.v1'
 /** Set the first time the active raster id is set/cleared explicitly — stops the imagery default from re-applying. */
 const IMAGERY_AUTO_KEY = 'geocorp.imagery.auto.v1'
 export const RASTER_EVENT = 'geocorp:raster'
+export const RASTER_REVISION_KEY = 'geocorp.raster.revision.v1'
+const announceRaster = () => {
+  try { localStorage.setItem(RASTER_REVISION_KEY, `${Date.now()}-${Math.random()}`) } catch { /* same-window updates still work */ }
+  window.dispatchEvent(new Event(RASTER_EVENT))
+}
 const MAX_IMPORT_BYTES = 150 * 1024 * 1024
 const TILE_BUDGET = 1500
 
@@ -102,7 +107,7 @@ export const setActiveRasterId = (id: string | null) => {
     else localStorage.removeItem(ACTIVE_KEY)
     localStorage.setItem(IMAGERY_AUTO_KEY, '1')
   } catch { /* private mode */ }
-  window.dispatchEvent(new Event(RASTER_EVENT))
+  announceRaster()
 }
 
 /**
@@ -118,7 +123,7 @@ export const ensureImageryDefault = async () => {
     const satellite = layers.find((l) => l.kind === 'satellite' && l.builtin) ?? layers.find((l) => l.kind === 'satellite')
     if (satellite) {
       localStorage.setItem(ACTIVE_KEY, satellite.id)
-      window.dispatchEvent(new Event(RASTER_EVENT))
+      announceRaster()
     }
   } catch { /* private mode / storage unavailable — viewers keep the vector basemap */ }
 }
@@ -266,7 +271,7 @@ export const removeLayer = async (id: string) => {
   if (db) void db.then((opened) => opened.close()).catch(() => {})
   const active = getActiveRasterId()
   if (active === recordId || active === `${recordId}:terrain`) setActiveRasterId(null)
-  window.dispatchEvent(new Event(RASTER_EVENT))
+  announceRaster()
 }
 
 /** Export the single stored SQLite package. */
@@ -376,7 +381,7 @@ export const importMbtiles = async (file: File): Promise<RasterLayer> => {
   }
   try { await idbPut(record) } catch (error) { db.close(); throw error }
   dbCache.set(id, Promise.resolve(db))
-  window.dispatchEvent(new Event(RASTER_EVENT))
+  announceRaster()
   const { data: _d, terrainView: _v, ...publicMeta } = record
   return paired ? { ...publicMeta, packageId: id, tileTable: 'tiles' } : publicMeta
 }
@@ -631,7 +636,7 @@ export const downloadPairedRegion = async (
     }
     if (signal?.aborted) throw new Error('Download cancelled')
     await idbPut(record, signal)
-    window.dispatchEvent(new Event(RASTER_EVENT))
+    announceRaster()
     const { data: _d, terrainView: _v, ...meta } = record
     return { ...meta, packageId: id, tileTable: 'tiles' }
   } finally { db.close() }

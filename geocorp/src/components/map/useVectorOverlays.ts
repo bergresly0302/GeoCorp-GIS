@@ -1,46 +1,63 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { BASEMAP_EVENT, loadBasemaps, normalizeMapText, type StoredBasemap } from '../../lib/basemap'
-import { mergeOverlaySettings, moveOverlaySetting, normalizeOverlaySettings, type OverlaySetting, type VectorOverlay } from '../../lib/vectorOverlays'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BASEMAP_EVENT, BASEMAP_REVISION_KEY, loadBasemaps, normalizeMapText, type StoredBasemap } from '../../lib/basemap'
+import { mergeRetainedOverlaySettings, moveOverlaySetting, normalizeOverlaySettings, type OverlaySetting, type VectorOverlay } from '../../lib/vectorOverlays'
 
 const KEY = 'geocorp.map.vector-overlays.v1'
+const EVENT = 'geocorp:vector-overlay-settings'
 const readSettings = (): OverlaySetting[] => {
   try { return normalizeOverlaySettings(JSON.parse(localStorage.getItem(KEY) || '[]')) } catch { return [] }
 }
 
-/** Existing imported basemaps can optionally be composited on raster maps. */
+/** Imported maps and their presentation settings are shared between viewers. */
 export function useVectorOverlays() {
   const [maps, setMaps] = useState<StoredBasemap[]>([])
   const [settings, setSettings] = useState<OverlaySetting[]>(readSettings)
-  const [loaded, setLoaded] = useState(false)
+  const current = useRef(settings)
   useEffect(() => {
     let alive = true
-    const sync = () => {
+    let request = 0
+    const syncMaps = () => {
+      const sequence = ++request
       void loadBasemaps().then((items) => {
-        if (!alive) return
-        setMaps(items)
-        setSettings((old) => mergeOverlaySettings(old, items.map((item) => item.id)))
-        setLoaded(true)
-      }).catch(() => { if (alive) setLoaded(true) })
+        // An older import/delete request must not replace a newer snapshot.
+        if (alive && sequence === request) setMaps(items)
+      }).catch(() => { /* keep the last known maps on read failure */ })
     }
-    sync()
-    window.addEventListener(BASEMAP_EVENT, sync)
-    return () => { alive = false; window.removeEventListener(BASEMAP_EVENT, sync) }
+    const syncSettings = () => {
+      try { current.current = normalizeOverlaySettings(JSON.parse(localStorage.getItem(KEY) || '[]')); setSettings(current.current) } catch { /* keep session settings */ }
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === KEY || event.key === null) syncSettings()
+      if (event.key === BASEMAP_REVISION_KEY || event.key === null) syncMaps()
+    }
+    syncMaps()
+    window.addEventListener(BASEMAP_EVENT, syncMaps)
+    window.addEventListener(EVENT, syncSettings)
+    window.addEventListener('storage', onStorage)
+    return () => { alive = false; window.removeEventListener(BASEMAP_EVENT, syncMaps); window.removeEventListener(EVENT, syncSettings); window.removeEventListener('storage', onStorage) }
   }, [])
-  useEffect(() => {
-    if (!loaded) return
-    try { localStorage.setItem(KEY, JSON.stringify(settings)) } catch { /* preferences remain in memory */ }
-  }, [loaded, settings])
-  const overlays = useMemo(() => settings.flatMap((setting): VectorOverlay[] => {
+  const merged = useMemo(() => mergeRetainedOverlaySettings(settings, maps.map((item) => item.id)), [maps, settings])
+  const overlays = useMemo(() => merged.flatMap((setting): VectorOverlay[] => {
     const map = maps.find((item) => item.id === setting.id)
     if (!map) return []
     try {
       const data = normalizeMapText(map.text)
       return [{ ...setting, name: map.name, data }]
     } catch { return [] }
-  }), [maps, settings])
-  const update = useCallback((id: string, patch: Partial<Pick<OverlaySetting, 'visible' | 'opacity' | 'labels'>>) => {
-    setSettings((old) => normalizeOverlaySettings(old.map((item) => item.id === id ? { ...item, ...patch } : item)))
+  }), [maps, merged])
+  const write = useCallback((next: OverlaySetting[]) => {
+    current.current = next
+    setSettings(next)
+    try { localStorage.setItem(KEY, JSON.stringify(next)); window.dispatchEvent(new Event(EVENT)) } catch { /* memory only */ }
   }, [])
-  const move = useCallback((id: string, delta: -1 | 1) => setSettings((old) => moveOverlaySetting(old, id, delta)), [])
-  return { overlays, update, move }
+  const update = useCallback((id: string, patch: Partial<Pick<OverlaySetting, 'visible' | 'opacity' | 'labels'>>) => {
+    const latest = mergeRetainedOverlaySettings(current.current, [...maps.map((item) => item.id), id])
+    write(normalizeOverlaySettings(latest.map((item) => item.id === id ? { ...item, ...patch } : item)))
+  }, [maps, write])
+  const move = useCallback((id: string, delta: -1 | 1) => write(moveOverlaySetting(mergeRetainedOverlaySettings(current.current, maps.map((item) => item.id)), id, delta)), [maps, write])
+  const forget = useCallback((ids: string[]) => {
+    const removed = new Set(ids)
+    write(current.current.filter((item) => !removed.has(item.id)))
+  }, [write])
+  return { overlays, update, move, forget }
 }

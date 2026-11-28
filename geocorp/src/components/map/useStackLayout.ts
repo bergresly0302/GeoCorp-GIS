@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 export type StackKind = 'raster' | 'vector'
 export interface StackLayoutItem { key: string; kind: StackKind; id: string; inStack: boolean; color: string }
@@ -21,39 +21,51 @@ const read = (): StackLayoutItem[] => { try { return normalize(JSON.parse(localS
 /** Shared ordered, reversible presentation; stored source data is not changed. */
 export function useStackLayout(rasterIds: string[], vectorIds: string[]) {
   const [saved, setSaved] = useState<StackLayoutItem[]>(read)
+  const current = useRef(saved)
+  const forgotten = useRef(new Set<string>())
   useEffect(() => {
-    const sync = () => setSaved(read())
+    const sync = () => { current.current = read(); setSaved(current.current) }
+    const onStorage = (event: StorageEvent) => { if (event.key === KEY || event.key === null) sync() }
     window.addEventListener(EVENT, sync)
-    window.addEventListener('storage', sync)
-    return () => { window.removeEventListener(EVENT, sync); window.removeEventListener('storage', sync) }
+    window.addEventListener('storage', onStorage)
+    return () => { window.removeEventListener(EVENT, sync); window.removeEventListener('storage', onStorage) }
   }, [])
   const items = useMemo(() => {
-    const result = [...saved]
+    const result = saved.filter((item) => !forgotten.current.has(item.key))
     const known = new Set(result.map((v) => v.key))
     for (const [kind, ids] of [['raster', rasterIds], ['vector', vectorIds]] as const) {
       for (const id of ids) {
         const key = `${kind}:${id}`
-        if (!known.has(key)) { known.add(key); result.push({ key, kind, id, inStack: true, color: defaultColor }) }
+        if (!known.has(key) && !forgotten.current.has(key)) { known.add(key); result.push({ key, kind, id, inStack: true, color: defaultColor }) }
       }
     }
     return result
   }, [saved, rasterIds, vectorIds])
   const write = useCallback((next: StackLayoutItem[]) => {
+    current.current = next
     setSaved(next)
     try { localStorage.setItem(KEY, JSON.stringify(next)); window.dispatchEvent(new Event(EVENT)) } catch { /* session only */ }
   }, [])
   useEffect(() => {
-    if (items.length !== saved.length) write(items)
-  }, [items, saved.length, write])
-  const patch = useCallback((key: string, change: Partial<Pick<StackLayoutItem, 'inStack' | 'color'>>) => write(normalize(items.map((v) => v.key === key ? { ...v, ...change } : v))), [items, write])
+    // Merge newly discovered IDs into the latest snapshot, not a stale render.
+    const known = new Set(current.current.map((item) => item.key))
+    const added = items.filter((item) => !known.has(item.key))
+    if (added.length) write([...current.current, ...added])
+  }, [items, write])
+  const patch = useCallback((key: string, change: Partial<Pick<StackLayoutItem, 'inStack' | 'color'>>) => write(normalize(current.current.map((v) => v.key === key ? { ...v, ...change } : v))), [write])
   const move = useCallback((key: string, delta: -1 | 1, available: string[], baseKey?: string) => {
     const eligible = new Set(available)
-    const positions = items.flatMap((v, index) => v.inStack && v.key !== baseKey && eligible.has(v.key) ? [index] : [])
-    const index = positions.findIndex((i) => items[i].key === key)
+    const latest = current.current
+    const positions = latest.flatMap((v, index) => v.inStack && v.key !== baseKey && eligible.has(v.key) ? [index] : [])
+    const index = positions.findIndex((i) => latest[i].key === key)
     if (index < 0 || index + delta < 0 || index + delta >= positions.length) return
-    const next = [...items]
+    const next = [...latest]
     ;[next[positions[index]], next[positions[index + delta]]] = [next[positions[index + delta]], next[positions[index]]]
     write(next)
-  }, [items, write])
-  return { items, patch, move }
+  }, [write])
+  const forget = useCallback((keys: string[]) => {
+    keys.forEach((key) => forgotten.current.add(key))
+    write(current.current.filter((item) => !forgotten.current.has(item.key)))
+  }, [write])
+  return { items, patch, move, forget }
 }

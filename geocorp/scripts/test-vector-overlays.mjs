@@ -9,6 +9,8 @@ import { File } from 'node:buffer'
 globalThis.DOMParser = DOMParser
 globalThis.indexedDB = indexedDB
 globalThis.window = new EventTarget()
+const memory = new Map()
+globalThis.localStorage = { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, String(value)), removeItem: (key) => memory.delete(key) }
 
 const compile = (path) => ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const moduleFrom = (source) => import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
@@ -105,4 +107,12 @@ assert.equal(restored.originalName, 'site.kml')
 assert.deepEqual(new Uint8Array(await restored.original.arrayBuffer()), new Uint8Array(await original.arrayBuffer()))
 await removeBasemap(saved.id)
 assert.equal((await loadBasemaps()).length, 0)
+globalThis.indexedDB = undefined
+const fallback = await saveBasemap('fallback', JSON.stringify(geojson))
+assert.ok((await loadBasemaps()).some((item) => item.id === fallback.id))
+globalThis.indexedDB = indexedDB
+assert.ok((await loadBasemaps()).some((item) => item.id === fallback.id), 'fallback remains accessible after IndexedDB recovers')
+await removeBasemap(fallback.id)
+assert.equal((await loadBasemaps()).some((item) => item.id === fallback.id), false)
+assert.equal(JSON.parse(localStorage.getItem('geocorp.basemap.custom.v1')).some((item) => item.id === fallback.id), false, 'deletion also removes the fallback copy')
 console.log('Vector overlay ordering, rendering, antimeridian, CRS, KML/GPX and original-file storage checks passed.')

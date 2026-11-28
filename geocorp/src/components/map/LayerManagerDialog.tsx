@@ -29,6 +29,8 @@ export function LayerManagerDialog({ state, open, onClose, onImport }: { state: 
         const replacement = item.type === 'raster' && removedActive ? state.displayedRasters.find((entry) => entry.visible && entry.layer.id !== item.layer.id && (!item.layer.packageId || entry.layer.packageId !== item.layer.packageId))?.layer : undefined
         setRemoving(null)
         void (item.type === 'vector' ? removeBasemap(item.id) : removeLayer(item.layer.id)).then(() => {
+          if (item.type === 'vector') state.forgetDeletedVector(item.id)
+          else state.forgetDeletedRaster(item.layer.id)
           if (replacement && !getActiveRasterId()) setActiveRasterId(replacement.id)
           toast(t('raster.removed', 'Layer removed'), 'warning')
         }).catch(() => toast(t('raster.pair.removeFailed', 'Could not remove the map package'), 'error'))

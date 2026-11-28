@@ -29,6 +29,16 @@ export function useManagedLayers() {
   const displayedVectors = drawingStack.flatMap((v) => v.kind === 'vector' ? [v.item] : [])
   // Choosing a background never changes any layer's visibility or stack settings.
   const activateRaster = useCallback((id: string) => setActiveRasterId(id), [])
-  return { rasterLayers, activeLayer, activeId, raster, vector, layout, drawingStack, displayedRasters, displayedVectors, worldBaseVisible, setWorldBaseVisible, activateRaster }
+  const forgetDeletedVector = useCallback((id: string) => {
+    layout.forget([`vector:${id}`])
+    vector.forget([id])
+  }, [layout.forget, vector.forget])
+  const forgetDeletedRaster = useCallback((id: string) => {
+    const layer = rasterLayers.find((item) => item.id === id)
+    const ids = layer?.packageId ? rasterLayers.filter((item) => item.packageId === layer.packageId).map((item) => item.id) : [id]
+    layout.forget(ids.map((value) => `raster:${value}`))
+    raster.forget(ids)
+  }, [rasterLayers, layout.forget, raster.forget])
+  return { rasterLayers, activeLayer, activeId, raster, vector, layout, drawingStack, displayedRasters, displayedVectors, worldBaseVisible, setWorldBaseVisible, activateRaster, forgetDeletedVector, forgetDeletedRaster }
 }
 export type ManagedLayers = ReturnType<typeof useManagedLayers>

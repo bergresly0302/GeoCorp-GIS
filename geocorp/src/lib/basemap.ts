@@ -31,6 +31,11 @@ const DB_STORE = 'basemaps'
 const LS_FALLBACK = 'geocorp.basemap.custom.v1'
 export const ACTIVE_KEY = 'geocorp.basemap.active.v1'
 export const BASEMAP_EVENT = 'geocorp:basemap'
+export const BASEMAP_REVISION_KEY = 'geocorp.basemap.revision.v1'
+const announceBasemap = () => {
+  try { localStorage.setItem(BASEMAP_REVISION_KEY, `${Date.now()}-${Math.random()}`) } catch { /* same-window updates still work */ }
+  window.dispatchEvent(new Event(BASEMAP_EVENT))
+}
 const MAX_BYTES = 20 * 1024 * 1024
 const LS_FALLBACK_BYTES = 3.5 * 1024 * 1024
 
@@ -192,10 +197,13 @@ const lsWrite = (list: StoredBasemap[]) => {
 }
 
 export async function loadBasemaps(): Promise<StoredBasemap[]> {
+  const fallback = lsRead()
   try {
-    return await idbAll()
+    const stored = await idbAll()
+    const ids = new Set(stored.map((item) => item.id))
+    return [...stored, ...fallback.filter((item) => !ids.has(item.id))].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   } catch {
-    return lsRead()
+    return fallback
   }
 }
 
@@ -225,20 +233,23 @@ export async function saveBasemap(name: string, rawText: string, original?: File
     if (text.length > LS_FALLBACK_BYTES) throw new Error('The map is too large for browser storage')
     lsWrite([...lsRead().filter((r) => r.id !== record.id), record])
   }
-  window.dispatchEvent(new Event(BASEMAP_EVENT))
+  announceBasemap()
   return record
 }
 
 export async function removeBasemap(id: string): Promise<void> {
+  const fallback = lsRead()
+  const inFallback = fallback.some((record) => record.id === id)
   try {
     await idbDelete(id)
   } catch (error) {
-    const fallback = lsRead()
-    if (!fallback.some((record) => record.id === id)) throw error
-    lsWrite(fallback.filter((record) => record.id !== id))
+    if (!inFallback) throw error
   }
+  // A layer saved in fallback storage remains discoverable even after IndexedDB
+  // becomes available again, and must be removed from both locations.
+  if (inFallback) lsWrite(fallback.filter((record) => record.id !== id))
   if (getActiveBasemapId() === id) setActiveBasemapId(null)
-  window.dispatchEvent(new Event(BASEMAP_EVENT))
+  announceBasemap()
 }
 
 export const getActiveBasemapId = (): string | null => {
@@ -254,7 +265,7 @@ export const setActiveBasemapId = (id: string | null): void => {
     if (id) localStorage.setItem(ACTIVE_KEY, id)
     else localStorage.removeItem(ACTIVE_KEY)
   } catch { /* session keeps it in memory via the event */ }
-  window.dispatchEvent(new Event(BASEMAP_EVENT))
+  announceBasemap()
 }
 
 export async function getActiveBasemap(): Promise<StoredBasemap | null> {

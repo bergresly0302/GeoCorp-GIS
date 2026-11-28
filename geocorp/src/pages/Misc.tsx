@@ -11,11 +11,11 @@ import { feature } from 'topojson-client'
 import world from 'world-atlas/countries-110m.json'
 import type { FeatureCollection, Geometry } from 'geojson'
 import {
-  BASEMAP_EVENT, getActiveBasemapId, loadBasemaps, removeBasemap,
+  BASEMAP_EVENT, BASEMAP_REVISION_KEY, getActiveBasemapId, loadBasemaps, removeBasemap,
   saveBasemap, setActiveBasemapId, type StoredBasemap,
 } from '../lib/basemap'
 import {
-  RASTER_EVENT, countRegionTiles, downloadPairedRegion, getActiveRasterId, validateRegion,
+  RASTER_EVENT, RASTER_REVISION_KEY, countRegionTiles, downloadPairedRegion, getActiveRasterId, validateRegion,
   listLayers, importMbtiles, removeLayer, exportRasterPackage, setActiveRasterId, TILE_BUDGET_LIMIT,
   type RasterLayer,
 } from '../lib/rasterLayers'
@@ -67,9 +67,14 @@ export function OfflineMaps() {
   }, [])
   useEffect(() => {
     refreshStorage()
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === BASEMAP_REVISION_KEY) window.dispatchEvent(new Event(BASEMAP_EVENT))
+      if (event.key === RASTER_REVISION_KEY) window.dispatchEvent(new Event(RASTER_EVENT))
+    }
     window.addEventListener(BASEMAP_EVENT, refreshStorage)
     window.addEventListener(RASTER_EVENT, refreshStorage)
-    return () => { window.removeEventListener(BASEMAP_EVENT, refreshStorage); window.removeEventListener(RASTER_EVENT, refreshStorage) }
+    window.addEventListener('storage', onStorage)
+    return () => { window.removeEventListener(BASEMAP_EVENT, refreshStorage); window.removeEventListener(RASTER_EVENT, refreshStorage); window.removeEventListener('storage', onStorage) }
   }, [refreshStorage])
 
   const reload = useCallback(() => {
@@ -408,7 +413,7 @@ export function OfflineMaps() {
           onConfirm={() => guard('maps.delete', () => {
             const id = removing.id
             setRemoving(null)
-            void removeBasemap(id).then(() => toast(t('maps.removedMap', 'Map removed'), 'warning'))
+            void removeBasemap(id).then(() => { managed.forgetDeletedVector(id); toast(t('maps.removedMap', 'Map removed'), 'warning') })
               .catch(() => toast(t('raster.pair.removeFailed', 'Could not remove the map package'), 'error'))
           })}
           onCancel={() => setRemoving(null)}
@@ -424,7 +429,7 @@ export function OfflineMaps() {
           onConfirm={() => guard('maps.delete', () => {
             const id = removingRaster.id
             setRemovingRaster(null)
-            void removeLayer(id).then(() => toast(t('raster.removed', 'Layer removed'), 'warning'))
+            void removeLayer(id).then(() => { managed.forgetDeletedRaster(id); toast(t('raster.removed', 'Layer removed'), 'warning') })
               .catch(() => toast(t('raster.pair.removeFailed', 'Could not remove the map package'), 'error'))
           })}
           onCancel={() => setRemovingRaster(null)}

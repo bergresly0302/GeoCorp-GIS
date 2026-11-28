@@ -127,9 +127,13 @@ localStorage.clear()
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true })
 window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
 const saved = await saveBasemap('Delete test', JSON.stringify({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [34, 31] } }] }))
+function Mirror() {
+  const state = useManagedLayers()
+  return <output data-testid="mirror-stack">{JSON.stringify(state.drawingStack.map((entry) => entry.kind === 'vector' ? { id: entry.item.id, visible: entry.item.visible } : { id: entry.item.layer.id, visible: entry.item.visible }))}</output>
+}
 function DeleteHarness() {
   const state = useManagedLayers()
-  return <><output data-testid="render-stack">{JSON.stringify(state.drawingStack.map((entry) => entry.kind === 'vector' ? { id: entry.item.id, visible: entry.item.visible, opacity: entry.item.opacity, color: entry.item.color } : { id: entry.item.layer.id, visible: entry.item.visible, opacity: entry.item.opacity }))}</output><LayerManagerDialog state={state} open onClose={() => {}} onImport={() => {}} /></>
+  return <><output data-testid="render-stack">{JSON.stringify(state.drawingStack.map((entry) => entry.kind === 'vector' ? { id: entry.item.id, visible: entry.item.visible, opacity: entry.item.opacity, color: entry.item.color } : { id: entry.item.layer.id, visible: entry.item.visible, opacity: entry.item.opacity }))}</output><Mirror /><LayerManagerDialog state={state} open onClose={() => {}} onImport={() => {}} /></>
 }
 const confirmRoot = createRoot(host)
 await act(async () => confirmRoot.render(<I18nProvider><ToastProvider><StoreProvider><DeleteHarness /></StoreProvider></ToastProvider></I18nProvider>))
@@ -138,6 +142,8 @@ const stackEntry = () => JSON.parse(document.querySelector('[data-testid="render
 assert.equal(stackEntry().visible, false)
 await act(async () => box('Delete test').click())
 assert.equal(stackEntry().visible, true, 'the manager updates the actual drawing stack')
+const mirrorEntry = () => JSON.parse(document.querySelector('[data-testid="mirror-stack"]')!.textContent!).find((item: { id: string }) => item.id === saved.id)
+assert.equal(mirrorEntry().visible, true, 'visibility changes reach another map instance')
 const beforeSwitch = JSON.stringify(stackEntry())
 await act(async () => { setActiveRasterId('bundled-eilat-terrain'); await new Promise((resolve) => setTimeout(resolve, 30)) })
 assert.equal(JSON.stringify(stackEntry()), beforeSwitch, 'background switching preserves the displayed overlay and its appearance')
@@ -156,6 +162,9 @@ assert.ok((await loadBasemaps()).some((item) => item.id === saved.id), 'cancel p
 await act(async () => (document.querySelector('button[aria-label="Delete layer — Delete test"]') as HTMLButtonElement).click())
 await act(async () => { Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Delete permanently')!.click(); await new Promise((resolve) => setTimeout(resolve, 40)) })
 assert.equal((await loadBasemaps()).some((item) => item.id === saved.id), false, 'confirmation deletes the stored layer')
+assert.equal(mirrorEntry(), undefined, 'deleted data disappears from other map instances')
+assert.equal(JSON.parse(localStorage.getItem('geocorp.map.layer-stack.v1') || '[]').some((item: { id: string }) => item.id === saved.id), false, 'deleted layer stack settings are removed')
+assert.equal(JSON.parse(localStorage.getItem('geocorp.map.vector-overlays.v1') || '[]').some((item: { id: string }) => item.id === saved.id), false, 'deleted layer display settings are removed')
 await act(async () => confirmRoot.unmount())
 console.log('Layer deletion confirmation and stored-data removal passed (jsdom + IndexedDB).')
 
@@ -188,3 +197,28 @@ await renderMap(terrainLayer, { ...roads, visible: false })
 assert.equal(arcs.length, 0, 'disabling an overlay removes it from canvas drawing')
 await act(async () => mapRoot.unmount())
 console.log('Interactive raster map canvas responds to overlay visibility and background changes (jsdom).')
+
+localStorage.clear()
+function SyncHarness() {
+  const first = useRasterOverlays(layers, null)
+  const second = useRasterOverlays(layers, null)
+  const layout = useStackLayout(layers.map((item) => item.id), [])
+  return <>
+    <button onClick={() => { first.update('terrain', { visible: true }); first.update('street', { visible: true }) }}>Enable both</button>
+    <button onClick={() => { layout.patch('raster:terrain', { inStack: false }); layout.patch('raster:street', { inStack: false }) }}>Remove both</button>
+    <output data-testid="raster-mirror">{JSON.stringify(second.overlays.map((item) => ({ id: item.layer.id, visible: item.visible })))}</output>
+    <output data-testid="layout-mirror">{JSON.stringify(layout.items)}</output>
+  </>
+}
+const syncRoot = createRoot(host)
+await act(async () => syncRoot.render(<SyncHarness />))
+await act(async () => Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Enable both')!.click())
+const visible = JSON.parse(document.querySelector('[data-testid="raster-mirror"]')!.textContent!)
+assert.equal(visible.find((v: { id: string }) => v.id === 'terrain').visible, true)
+assert.equal(visible.find((v: { id: string }) => v.id === 'street').visible, true, 'batched visibility changes remain independent across instances')
+await act(async () => Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Remove both')!.click())
+const layout = JSON.parse(document.querySelector('[data-testid="layout-mirror"]')!.textContent!)
+assert.equal(layout.find((v: { id: string }) => v.id === 'terrain').inStack, false)
+assert.equal(layout.find((v: { id: string }) => v.id === 'street').inStack, false, 'batched removals must not undo one another')
+await act(async () => syncRoot.unmount())
+console.log('Layer changes synchronize across map instances and batched actions (jsdom).')
