@@ -6,7 +6,6 @@ import { Icon } from '../components/ui/Icon'
 import { lazy, Suspense } from 'react'
 const WorldMap = lazy(() => import('../components/map/WorldMap').then((m) => ({ default: m.WorldMap })))
 const TileMap = lazy(() => import('../components/map/TileMap').then((m) => ({ default: m.TileMap })))
-import { BasemapToggle } from '../components/map/BasemapToggle'
 import { useRasterLayers } from '../components/map/useRasterLayers'
 import { useStore } from '../lib/store'
 import { compact, money, num, relative } from '../lib/format'
@@ -202,7 +201,7 @@ export function Dashboard() {
               />
             )}
             </Suspense>
-            <BasemapToggle className="basemap-toggle--overlay" />
+
           </div>
         </Card>
 

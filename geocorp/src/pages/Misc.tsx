@@ -11,18 +11,16 @@ import { feature } from 'topojson-client'
 import world from 'world-atlas/countries-110m.json'
 import type { FeatureCollection, Geometry } from 'geojson'
 import {
-  BASEMAP_EVENT, getActiveBasemapId, loadBasemaps, removeBasemap,
+  BASEMAP_EVENT, getActiveBasemapId, loadBasemaps,
   saveBasemap, setActiveBasemapId, type StoredBasemap,
 } from '../lib/basemap'
 import {
   RASTER_EVENT, countRegionTiles, downloadPairedRegion, getActiveRasterId, validateRegion,
-  listLayers, importMbtiles, removeLayer, exportRasterPackage, setActiveRasterId, TILE_BUDGET_LIMIT,
+  listLayers, importMbtiles, exportRasterPackage, TILE_BUDGET_LIMIT,
   type RasterLayer,
 } from '../lib/rasterLayers'
 import { downloadBlob } from '../lib/dataExchange'
 import { useManagedLayers } from '../components/map/useManagedLayers'
-import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
-import { LayerRowControls } from '../components/map/LayerRowControls'
 
 /* ------------------------------- Offline maps ------------------------------ */
 
@@ -42,17 +40,14 @@ export function OfflineMaps() {
   const toast = useToast()
   const guard = useGuardedAction()
   const managed = useManagedLayers()
-  const [layersOpen, setLayersOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const [basemaps, setBasemaps] = useState<StoredBasemap[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [removing, setRemoving] = useState<StoredBasemap | null>(null)
   const rasterFileRef = useRef<HTMLInputElement>(null)
   const [rasterLayers, setRasterLayers] = useState<RasterLayer[]>([])
   const [rasterActiveId, setRasterActiveId] = useState<string | null>(() => getActiveRasterId())
   const [rasterBusy, setRasterBusy] = useState(false)
-  const [removingRaster, setRemovingRaster] = useState<RasterLayer | null>(null)
   const [downloadOpen, setDownloadOpen] = useState(false)
   const [dl, setDl] = useState({ name: '', preset: 'custom', west: '34.268009', south: '29.497084', east: '35.900936', north: '33.364033', zMin: 0, zMax: 6, satelliteUrl: '', terrainUrl: '', satelliteAttribution: '', terrainAttribution: '', averageTileKiB: '', rightsConfirmed: false })
   const [downloading, setDownloading] = useState<{ done: number; total: number } | null>(null)
@@ -197,7 +192,6 @@ export function OfflineMaps() {
         description={t('maps.descriptionReal', 'The built-in vector map works fully offline. Import any GeoJSON / TopoJSON basemap to swap it in — stored on this device, active immediately.')}
         actions={
           <>
-            <Button variant="secondary" icon="layers" onClick={() => setLayersOpen(true)}>{t('overlays.layersButton', 'Layers')}</Button>
             <Button variant="secondary" icon="download" onClick={downloadBundled}>{t('maps.downloadBundled', 'Download built-in map')}</Button>
             <Button variant="primary" icon="upload" loading={busy} onClick={() => guard('maps.import', () => fileRef.current?.click())}>
               {t('maps.importMap', 'Import map…')}
@@ -251,7 +245,7 @@ export function OfflineMaps() {
           <ul className="t-xs t-muted" style={{ lineHeight: 1.7, paddingInlineStart: '1.1em', display: 'grid', gap: 4 }}>
             <li>{t('maps.how1', 'The built-in map is bundled with the app — no download, works with no connection.')}</li>
             <li>{t('maps.how2', 'Import any GeoJSON / TopoJSON file (countries, regions, administrative boundaries).')}</li>
-            <li>{t('maps.how3', 'Imported maps stay on this device and can be activated or removed at any time.')}</li>
+            <li>{t('maps.how3', 'Imported maps stay on this device.')}</li>
           </ul>
         </Card>
       </div>
@@ -262,7 +256,6 @@ export function OfflineMaps() {
           <p>{t('maps.formatsRaster', 'Import MBTiles accepts raster MBTiles containing 256-pixel JPEG, PNG or WebP tiles in Web Mercator; vector MBTiles are not supported.')}</p>
           <p>{t('maps.formatsUnsupported', 'GeoPackage, shapefile, KMZ, geographic CSV, OSM PBF, GeoTIFF, georeferenced images, MVT and PMTiles cannot currently be imported as map layers. Convert suitable data to a supported format in GIS software first; keep your original and check the result and license.')}</p>
           <p>{t('maps.formatsLimits', 'Current import limits: 20 × 1,048,576 text code units for vector files and 150 MiB for MBTiles. Files are processed in memory; downloads are limited to 1,500 tiles. Large or resumable imports are not yet supported.')}</p>
-          <p>{t('maps.vectorPreviewNote', 'Use this map selects the default vector map for other app previews. On the main Map screen, enable imported layers separately in Map overlays.')}</p>
         </div>
       </Card>
 
@@ -281,8 +274,6 @@ export function OfflineMaps() {
           <div>
             {basemaps.map((b) => {
               const active = activeId === b.id
-              const stack = managed.layout.items.find((item) => item.key === `vector:${b.id}`)
-              const overlay = managed.vector.overlays.find((item) => item.id === b.id)
               return (
                 <div key={b.id} className="basemap-row">
                   <span className="basemap-row__icon"><Icon name="map" size={18} /></span>
@@ -294,23 +285,7 @@ export function OfflineMaps() {
                   </div>
                   <div className="basemap-row__actions">
                     {b.original && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => downloadBlob(b.original!, b.originalName || 'map'))}>{t('maps.exportOriginal', 'Export original')}</Button>}
-                    {!active && (
-                      <Button size="sm" variant="secondary" icon="check" onClick={() => setActiveBasemapId(b.id)}>
-                        {t('maps.activate', 'Use this map')}
-                      </Button>
-                    )}
-                    {active && (
-                      <Button size="sm" variant="ghost" icon="check" onClick={() => setActiveBasemapId(null)}>
-                        {t('maps.useBundled', 'Use the built-in map')}
-                      </Button>
-                    )}
-                    <LayerRowControls name={b.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
-                      onVisible={(visible) => managed.vector.update(b.id, { visible })}
-                      onRemove={() => stack && managed.layout.patch(stack.key, { inStack: false })}
-                      onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
-                    <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${b.name}`} onClick={() => guard('maps.delete', () => setRemoving(b))}>
-                      {t('action.remove')}
-                    </Button>
+
                   </div>
                 </div>
               )
@@ -331,8 +306,6 @@ export function OfflineMaps() {
       >
         {rasterLayers.map((l) => {
           const active = rasterActiveId === l.id
-          const stack = managed.layout.items.find((item) => item.key === `raster:${l.id}`)
-          const overlay = managed.raster.overlays.find((item) => item.layer.id === l.id)
           return (
             <div key={l.id} className="basemap-row">
               <span className="basemap-row__icon"><Icon name={l.kind === 'terrain' ? 'layers' : 'image'} size={18} /></span>
@@ -350,21 +323,7 @@ export function OfflineMaps() {
                 <div className="t-2xs t-subtle" style={{ marginTop: 2 }}>{l.attribution}</div>
               </div>
               <div className="basemap-row__actions">
-                {!active ? (
-                  <Button size="sm" variant="secondary" icon="check" onClick={() => managed.activateRaster(l.id)}>{t('maps.activate', 'Use this map')}</Button>
-                ) : (
-                  <Button size="sm" variant="ghost" icon="check" onClick={() => setActiveRasterId(null)}>{t('raster.useVector', 'Use vector map')}</Button>
-                )}
-                <LayerRowControls name={l.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
-                  onVisible={(visible) => managed.raster.update(l.id, { visible })}
-                  onRemove={() => stack && managed.layout.patch(stack.key, { inStack: false })}
-                  onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
-                {!l.builtin && (
-                  <>
-                    <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => void exportRaster(l))}>{t('raster.pair.export', 'Export package')}</Button>
-                    <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${l.name}`} onClick={() => guard('maps.delete', () => setRemovingRaster(l))}>{t('action.remove')}</Button>
-                  </>
-                )}
+                {!l.builtin && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => void exportRaster(l))}>{t('raster.pair.export', 'Export package')}</Button>}
               </div>
             </div>
           )
@@ -387,47 +346,13 @@ export function OfflineMaps() {
 
       <Card title={t('maps.storageNoteTitle', 'Storage')} actions={<Button size="sm" variant="ghost" onClick={refreshStorage}>{t('maps.storageRefresh', 'Refresh')}</Button>}>
         <p className="t-xs t-muted" style={{ lineHeight: 1.65 }}>
-          {t('maps.storageNote', 'Basemaps are stored on this device only (browser storage) and can be removed at any time. Nothing is uploaded anywhere.')}
+          {t('maps.storageNote', 'Imported maps are stored on this device in browser storage. Nothing is uploaded anywhere.')}
         </p>
         {storageEstimate ? <p className="t-xs t-subtle">{t('maps.storageEstimate', 'Browser storage: {used} used of approximately {quota}; {remaining} estimated remaining.')
           .replace('{used}', formatBytes(storageEstimate.usage)).replace('{quota}', formatBytes(storageEstimate.quota)).replace('{remaining}', formatBytes(Math.max(0, storageEstimate.quota - storageEstimate.usage)))}</p>
           : <p className="t-xs t-subtle">{t('maps.storageUnavailable', 'Browser storage estimates are unavailable on this device.')}</p>}
         <p className="t-2xs t-subtle">{t('maps.storageCaveat', 'Estimates include all data for this site and may change; they are not a guarantee of free disk space or persistent storage.')}</p>
       </Card>
-
-      <LayerManagerDialog state={managed} open={layersOpen} onClose={() => setLayersOpen(false)} onImport={() => { setLayersOpen(false); guard('maps.import', () => fileRef.current?.click()) }} />
-      {removing && (
-        <ConfirmDialog
-          open
-          title={t('maps.removeTitle', 'Remove this map?')}
-          body={t('maps.removeBody', '“{name}” will be deleted from this device. The built-in map stays available.').replace('{name}', removing.name)}
-          confirmLabel={t('action.remove')}
-          tone="danger"
-          onConfirm={() => guard('maps.delete', () => {
-            const id = removing.id
-            setRemoving(null)
-            void removeBasemap(id).then(() => toast(t('maps.removedMap', 'Map removed'), 'warning'))
-              .catch(() => toast(t('raster.pair.removeFailed', 'Could not remove the map package'), 'error'))
-          })}
-          onCancel={() => setRemoving(null)}
-        />
-      )}
-      {removingRaster && (
-        <ConfirmDialog
-          open
-          title={t('raster.removeTitle', 'Remove this layer?')}
-          body={(removingRaster.packageId ? t('raster.pair.removeBody', '“{name}” and its paired view will be deleted from this device.') : t('raster.removeBody', '“{name}” will be deleted from this device. The bundled demos and the vector map stay available.')).replace('{name}', removingRaster.name)}
-          confirmLabel={t('action.remove')}
-          tone="danger"
-          onConfirm={() => {
-            const id = removingRaster.id
-            setRemovingRaster(null)
-            void removeLayer(id).then(() => toast(t('raster.removed', 'Layer removed'), 'warning'))
-              .catch(() => toast(t('raster.pair.removeFailed', 'Could not remove the map package'), 'error'))
-          }}
-          onCancel={() => setRemovingRaster(null)}
-        />
-      )}
 
       {downloadOpen && (
         <Modal

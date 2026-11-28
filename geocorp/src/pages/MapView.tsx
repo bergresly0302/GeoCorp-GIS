@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Badge, Button, Card, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
+  Badge, Button, Card, EmptyState, IconButton, PageHeader, useDebounced, useToast,
 } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
 import { TileMap } from '../components/map/TileMap'
-import { setActiveRasterId } from '../lib/rasterLayers'
 import { useManagedLayers } from '../components/map/useManagedLayers'
-import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
-import { RasterVisibilityControls } from '../components/map/RasterVisibilityControls'
 import { DetailsPanel } from '../components/map/DetailsPanel'
 import { CompanyForm } from '../components/CompanyForm'
 import { markerColor } from '../components/map/geo'
@@ -56,9 +53,8 @@ export function MapView() {
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Company | null>(null)
   const [gcpOpen, setGcpOpen] = useState(false)
-  const [overlaysOpen, setOverlaysOpen] = useState(false)
   const managed = useManagedLayers()
-  const { rasterLayers, activeLayer, activeId: activeRasterId, drawingStack, displayedRasters, displayedVectors, worldBaseVisible } = managed
+  const { activeLayer, activeId: activeRasterId, drawingStack, displayedRasters, displayedVectors, worldBaseVisible } = managed
   const referenceRaster = activeLayer ?? displayedRasters.find((entry) => entry.visible && entry.opacity > 0)?.layer ?? null
   const [gcps, setGcps] = useState<ControlPoint[]>(() => loadControlPoints())
   const [gcpCrs, setGcpCrs] = useState<string>(() => loadControlPointCrs())
@@ -140,11 +136,9 @@ export function MapView() {
     }
   }, [companies, selectedId])
 
-  /* In-map display controls, rendered inside the engines' top-right control stack
-     right after the reset-view target button: Satellite and Terrain visibility, Markers, Labels. */
+  /* Marker and label controls in the map viewer. */
   const viewerControls = (
     <div className="map-hud" role="toolbar" aria-label={t('map.displayControls', 'Map display controls')}>
-      <RasterVisibilityControls state={managed} />
       <button
         className="map-hud__pill"
         data-on={markersOn}
@@ -238,45 +232,6 @@ export function MapView() {
               {statuses.map((s) => <option key={s.id} value={s.id}>{t(`status.${s.id}`, s.name)}</option>)}
             </select>
             <div className="map-toolbar__row">
-              <Menu
-                trigger={(p) => (
-                  <button className="map-toggle" data-on={Boolean(activeLayer)} {...p} title={t('raster.layers', 'Map layers')}>
-                    <Icon name="layers" size={13} />
-                    <span style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {activeLayer ? activeLayer.name : t('raster.vector', 'Vector — Natural Earth')}
-                    </span>
-                    <Icon name="chevronDown" size={12} />
-                  </button>
-                )}
-              >
-                {(close) => (
-                  <>
-                    <button className="menu__item" onClick={() => { close(); setActiveRasterId(null) }}>
-                      <Icon name="globe" size={14} />
-                      <span style={{ flex: 1, textAlign: 'start' }}>{t('raster.vector', 'Vector — Natural Earth')}</span>
-                      {!activeLayer && <Icon name="check" size={13} />}
-                    </button>
-                    {rasterLayers.map((l) => (
-                      <button key={l.id} className="menu__item" onClick={() => { close(); managed.activateRaster(l.id) }}>
-                        <Icon name={l.kind === 'terrain' ? 'layers' : 'image'} size={14} />
-                        <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
-                          <span className="t-sm" style={{ display: 'block', fontWeight: 540 }}>{l.name}</span>
-                          <span className="t-2xs t-subtle">{t('raster.kind.' + l.kind, l.kind)} · z{l.minZoom}–{l.maxZoom}</span>
-                        </span>
-                        {activeLayer?.id === l.id && <Icon name="check" size={13} />}
-                      </button>
-                    ))}
-                    <div className="menu__sep" />
-                    <button className="menu__item" onClick={() => { close(); navigate('/map-data') }}>
-                      <Icon name="settings" size={14} />
-                      <span style={{ flex: 1, textAlign: 'start' }}>{t('raster.manage', 'Manage offline maps…')}</span>
-                    </button>
-                  </>
-                )}
-              </Menu>
-              <button className="map-toggle" data-on={drawingStack.some((entry) => entry.item.visible)} onClick={() => setOverlaysOpen(true)}>
-                <Icon name="layers" size={13} /> {t('overlays.stackTitle', 'Map overlays')}
-              </button>
               <button
                 className="map-toggle"
                 data-on={gcpOpen}
@@ -458,7 +413,6 @@ export function MapView() {
         </Card>
       )}
 
-      <LayerManagerDialog state={managed} open={overlaysOpen} onClose={() => setOverlaysOpen(false)} onImport={() => { setOverlaysOpen(false); navigate('/map-data') }} />
       <CompanyForm
         open={formOpen}
         company={editing}

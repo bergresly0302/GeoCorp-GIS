@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { Icon } from '../ui/Icon'
 import { MapPopup } from './MapPopup'
 import { initialOf, markerColor } from './geo'
-import { getTileBytes, setActiveRasterId, type RasterLayer } from '../../lib/rasterLayers'
+import { getTileBytes, type RasterLayer } from '../../lib/rasterLayers'
 import { GcpPins } from './GcpPins'
 import { lngLatToWebMercator, type ControlPoint } from '../../lib/georef'
 import type { Category, Company, StatusDef } from '../../lib/types'
@@ -652,12 +652,6 @@ export function TileMap({
           <div className="map-basemap-badge" role="note">
             <Icon name="layers" size={12} />
             <span className="t-xs">{layer.name}</span>
-            <button type="button" className="map-basemap-badge__clear"
-              aria-label={t('map.useBundled', 'Use the built-in map')}
-              title={t('map.useBundled', 'Use the built-in map')}
-              onClick={() => setActiveRasterId(null)}>
-              <Icon name="x" size={11} />
-            </button>
           </div>
 
           </>)}
