@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { NavLink } from 'react-router-dom'
 import clsx from 'clsx'
 import { Icon } from '../ui/Icon'
@@ -6,13 +7,15 @@ import { useStore } from '../../lib/store'
 import { initials } from '../../lib/format'
 import { useT } from '../../lib/i18n'
 import { orderNavigation } from '../../lib/interfaceDesign'
+import { useDialogFocus } from '../ui/useDialogFocus'
 
-function NavRow({ item, pending, conflicts, pendingUsers, collapsed }: {
+function NavRow({ item, pending, conflicts, pendingUsers, collapsed, onNavigate }: {
   item: (typeof navGroups)[number]['items'][number]
   pending: number
   conflicts: number
   pendingUsers: number
   collapsed?: boolean
+  onNavigate?: () => void
 }) {
   const t = useT()
   const badgeValue = item.badge === 'pending' ? pending : item.badge === 'conflict' ? conflicts : item.badge === 'pendingUsers' ? pendingUsers : 0
@@ -22,6 +25,7 @@ function NavRow({ item, pending, conflicts, pendingUsers, collapsed }: {
       to={item.to}
       end={item.to === '/'}
       className="nav-item"
+      onClick={onNavigate}
       title={collapsed ? label : undefined}
     >
       <span className="nav-item__icon">
@@ -41,7 +45,7 @@ export function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () 
     .map((g) => ({ ...g, items: orderNavigation(g.items.filter((i) => !interfaceDesign.hiddenRoutes.includes(i.to) && canAny(i.permissions as never[])), interfaceDesign.navOrder[g.id] ?? []) }))
     .filter((g) => g.items.length > 0)
   return (
-    <nav className="sidebar__nav" aria-label={t('nav.overview', 'Main navigation')} onClick={onNavigate}>
+    <nav className="sidebar__nav" aria-label={t('nav.overview', 'Main navigation')}>
       {groups.map((group) => (
         <div key={group.id} className="nav-group">
           <div className="nav-group__label">{t(group.i18n, group.label)}</div>
@@ -54,6 +58,7 @@ export function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () 
               conflicts={conflictCount}
               pendingUsers={pendingUsers}
               collapsed={collapsed}
+              onNavigate={onNavigate}
             />
           ))}
         </div>
@@ -62,8 +67,8 @@ export function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () 
   )
 }
 
-export function SidebarFooter({ onSignOut }: { onSignOut?: () => void }) {
-  const { sidebarCollapsed, actor, roles } = useStore()
+export function SidebarFooter({ onSignOut, collapsed = false }: { onSignOut?: () => void; collapsed?: boolean }) {
+  const { actor, roles } = useStore()
   const t = useT()
   const roleLabel = roles.find((r) => r.id === actor.roleId)?.name ?? 'Administrator'
   return (
@@ -74,7 +79,7 @@ export function SidebarFooter({ onSignOut }: { onSignOut?: () => void }) {
           <div className="t-sm t-truncate" style={{ fontWeight: 600, color: 'var(--fg)' }}>{actor.name}</div>
           <div className="t-xs t-subtle t-truncate">{t('app.org')} · {t(`role.${actor.roleId}`, roleLabel)}</div>
         </span>
-        {!sidebarCollapsed && <Icon name="logout" size={15} style={{ color: 'var(--fg-subtle)' }} />}
+        {!collapsed && <Icon name="logout" size={15} style={{ color: 'var(--fg-subtle)' }} />}
       </button>
     </div>
   )
@@ -108,18 +113,20 @@ export function Sidebar() {
         </div>
       </div>
       <SidebarNav collapsed={sidebarCollapsed} />
-      <SidebarFooter />
+      <SidebarFooter collapsed={sidebarCollapsed} />
     </aside>
   )
 }
 
 export function MobileDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const t = useT()
+  const ref = useRef<HTMLDivElement>(null)
+  useDialogFocus(ref, open, onClose)
   if (!open) return null
   return (
     <>
       <div className="drawer-scrim" onClick={onClose} aria-hidden="true" />
-      <div className="drawer" role="dialog" aria-modal="true" aria-label={t('nav.openNavigation')}>
+      <div ref={ref} className="drawer" role="dialog" tabIndex={-1} aria-modal="true" aria-label={t('nav.openNavigation')}>
         <div className="sidebar__head">
           <div className="brand">
             <span className="brand__mark">

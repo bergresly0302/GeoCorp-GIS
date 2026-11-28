@@ -17,7 +17,8 @@
     "test:service-worker": "node scripts/test-service-worker.mjs",
     "test:built-offline": "node scripts/test-built-offline.mjs",
     "test:form-design": "node scripts/test-company-form-design.mjs",
-    "test:interface-design": "node scripts/test-interface-design.mjs"
+    "test:interface-design": "node scripts/test-interface-design.mjs",
+    "test:shared-ui": "node scripts/test-shared-ui.mjs"
   },
   "dependencies": {
     "@tmcw/togeojson": "^7.1.4",

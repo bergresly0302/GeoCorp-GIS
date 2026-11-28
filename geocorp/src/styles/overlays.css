@@ -32,9 +32,9 @@
   backdrop-filter: blur(4px); animation: fade-in var(--dur-2) var(--ease);
 }
 .drawer {
-  position: fixed; top: 0; left: 0; bottom: 0; z-index: var(--z-drawer);
+  position: fixed; top: 0; inset-inline-start: 0; bottom: 0; z-index: var(--z-drawer);
   width: min(300px, 86vw); display: flex; flex-direction: column;
-  background: var(--bg-sunken); border-right: 1px solid var(--line);
+  background: var(--bg-sunken); border-inline-end: 1px solid var(--line);
   box-shadow: var(--shadow-lg); animation: slide-in var(--dur-3) var(--ease-out);
 }
 @keyframes slide-in { from { transform: translateX(-12px); opacity: 0.6; } }
