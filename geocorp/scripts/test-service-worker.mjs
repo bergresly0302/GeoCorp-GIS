@@ -8,7 +8,7 @@ const deleted = []
 const writes = []
 const caches = {
   match: async (request) => stored.get(typeof request === 'string' ? request : new URL(request.url).pathname),
-  open: async () => ({ addAll: async () => {}, put: async (request, response) => { writes.push(new URL(request.url).pathname); stored.set(new URL(request.url).pathname, response) } }),
+  open: async () => ({ addAll: async () => {}, match: async (request) => stored.get(typeof request === 'string' ? request : new URL(request.url).pathname), put: async (request, response) => { writes.push(new URL(request.url).pathname); stored.set(new URL(request.url).pathname, response) } }),
   keys: async () => ['geocorp-shell-v2', 'geocorp-shell-v4', 'unrelated-app-cache'],
   delete: async (key) => { deleted.push(key); return true },
 }

@@ -11,6 +11,7 @@ import { useRasterLayers } from '../components/map/useRasterLayers'
 import { BasemapToggle } from '../components/map/BasemapToggle'
 import { VectorOverlayManager } from '../components/map/VectorOverlayManager'
 import { useVectorOverlays } from '../components/map/useVectorOverlays'
+import { useRasterOverlays } from '../components/map/useRasterOverlays'
 import { DetailsPanel } from '../components/map/DetailsPanel'
 import { CompanyForm } from '../components/CompanyForm'
 import { markerColor } from '../components/map/geo'
@@ -91,6 +92,7 @@ export function MapView() {
   }
 
   const { layers: rasterLayers, activeLayer } = useRasterLayers()
+  const { overlays: rasterOverlays, update: updateRasterOverlay, move: moveRasterOverlay } = useRasterOverlays(rasterLayers)
 
   const selected = companies.find((c) => c.id === selectedId) ?? null
 
@@ -274,8 +276,8 @@ export function MapView() {
                   </>
                 )}
               </Menu>
-              <button className="map-toggle" data-on={overlays.some((layer) => layer.visible)} onClick={() => setOverlaysOpen(true)}>
-                <Icon name="layers" size={13} /> {t('overlays.title', 'Vector overlays')}
+              <button className="map-toggle" data-on={overlays.some((layer) => layer.visible) || rasterOverlays.some((item) => item.visible && item.layer.id !== activeLayer?.id)} onClick={() => setOverlaysOpen(true)}>
+                <Icon name="layers" size={13} /> {t('overlays.stackTitle', 'Map overlays')}
               </button>
               <button
                 className="map-toggle"
@@ -356,6 +358,7 @@ export function MapView() {
             <TileMap
               layer={activeLayer}
               overlays={overlays}
+              rasterOverlays={rasterOverlays}
               companies={filtered}
               categories={categories}
               statuses={statuses}
@@ -459,6 +462,10 @@ export function MapView() {
         overlays={overlays}
         update={updateOverlay}
         move={moveOverlay}
+        rasterOverlays={rasterOverlays}
+        activeRasterId={activeLayer?.id}
+        updateRaster={updateRasterOverlay}
+        moveRaster={moveRasterOverlay}
       />
       <CompanyForm
         open={formOpen}

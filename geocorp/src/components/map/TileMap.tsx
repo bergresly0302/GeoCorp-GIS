@@ -11,6 +11,8 @@ import { useT } from '../../lib/i18n'
 import { categoryLabel } from '../../lib/categoryLabels'
 import { drawVectorOverlays, type VectorOverlay } from '../../lib/vectorOverlays'
 import { rasterZoomBounds } from '../../lib/mapZoom'
+import type { RasterOverlay } from './useRasterOverlays'
+import { rasterTileWindow } from '../../lib/rasterStack'
 
 /**
  * Google-Maps-style offline raster engine.
@@ -79,6 +81,8 @@ interface Props {
   controls?: React.ReactNode
   /** Imported WGS84 vector maps composited above the raster basemap. */
   overlays?: VectorOverlay[]
+  /** Other raster sources stacked over the selected base, from bottom to top. */
+  rasterOverlays?: RasterOverlay[]
   /** A single location pin (e.g. the form's chosen coordinate), screen-projected. */
   pin?: { lat: number; lng: number } | null
   /** Control points captured on the canvas (persisted by the caller). */
@@ -92,7 +96,7 @@ export function TileMap({
   layer, companies, categories, statuses, selectedId, onSelect, labels,
   showMarkers = true, height = 560, variant = 'full', focusToken = 0,
   suppressPopup = false, onDetails, onEdit, canEdit = true,
-  controlPoints = [], captureMode = false, onCapture, pin = null, controls, overlays,
+  controlPoints = [], captureMode = false, onCapture, pin = null, controls, overlays, rasterOverlays,
 }: Props) {
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
@@ -107,7 +111,8 @@ export function TileMap({
   const pinch = useRef<{ dist: number; mid: { x: number; y: number }; zoom: number; camX: number; camY: number } | null>(null)
   const tileCache = useRef(new Map<string, HTMLImageElement>())
   const tileQueue = useRef(new Set<string>())
-  const layerIdRef = useRef(layer.id)
+  const tileMissing = useRef(new Set<string>())
+  const generation = useRef(0)
 
   /* Fresh camera + caches when the layer *changes* (by id — a mere object-identity
      refresh from the layer list must not clobber the user's pan/zoom). */
@@ -115,9 +120,10 @@ export function TileMap({
      the layer actually changed, so the re-run can't clobber a focus request. */
   const appliedLayerRef = useRef<{ id: string; packageId?: string } | null>(null)
   useEffect(() => {
-    layerIdRef.current = layer.id
+    generation.current += 1
     tileCache.current.clear()
     tileQueue.current.clear()
+    tileMissing.current.clear()
     if (appliedLayerRef.current?.id !== layer.id) {
       const samePackage = Boolean(layer.packageId && appliedLayerRef.current?.packageId === layer.packageId)
       appliedLayerRef.current = { id: layer.id, packageId: layer.packageId }
@@ -141,7 +147,8 @@ export function TileMap({
   }, [height])
 
   // Source zooms above 21 remain reachable, subject to numeric safety.
-  const zoomBounds = useMemo(() => rasterZoomBounds(layer.minZoom, layer.maxZoom), [layer.maxZoom, layer.minZoom])
+  const visibleRasters = useMemo(() => (rasterOverlays ?? []).filter((item) => item.visible && item.opacity > 0 && item.layer.id !== layer.id), [rasterOverlays, layer.id])
+  const zoomBounds = useMemo(() => rasterZoomBounds(layer.minZoom, Math.max(layer.maxZoom, ...visibleRasters.map((item) => item.layer.maxZoom))), [layer.maxZoom, layer.minZoom, visibleRasters])
 
   const toScreen = useCallback(
     (lng: number, lat: number, v: View = view): [number, number] => {
@@ -193,62 +200,73 @@ export function TileMap({
       ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1)
     }
 
-    /* Tiles — fetched for the nearest discrete zoom, overscaled smoothly */
-    const tileZoom = clamp(Math.round(view.zoom), layer.minZoom, layer.maxZoom)
-    const tileScale = Math.pow(2, view.zoom - tileZoom)
-    const tilePx = TILE * tileScale
-    const n = Math.pow(2, tileZoom)
-    const tx0 = Math.floor(left / tilePx)
-    const tx1 = Math.floor((left + size.w - 1) / tilePx)
-    const ty0 = Math.floor(top / tilePx)
-    const ty1 = Math.floor((top + size.h - 1) / tilePx)
-
-    for (let ty = ty0; ty <= ty1; ty++) {
-      for (let tx = tx0; tx <= tx1; tx++) {
-        if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue
-        const key = `${layer.id}:${tileZoom}/${tx}/${ty}`
-        const img = tileCache.current.get(key)
-        const dx = tx * tilePx - left
-        const dy = ty * tilePx - top
-        if (img) {
-          tileCache.current.delete(key)
-          tileCache.current.set(key, img) /* LRU touch */
-          ctx.imageSmoothingEnabled = true
-          ctx.imageSmoothingQuality = 'high'
-          ctx.drawImage(img, dx, dy, tilePx, tilePx)
-        } else {
-          /* Shimmer placeholder */
-          ctx.fillStyle = '#16202c'
-          ctx.fillRect(dx, dy, tilePx, tilePx)
-          if (!tileQueue.current.has(key)) {
-            tileQueue.current.add(key)
-            void getTileBytes(layer, tileZoom, tx, ty).then((bytes) => {
-              tileQueue.current.delete(key)
-              if (!bytes || layerIdRef.current !== layer.id) return
-              const isPng = bytes.length > 3 && bytes[0] === 0x89 && bytes[1] === 0x50
-              const isWebp = bytes.length > 11 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45
-              const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: isPng ? 'image/png' : isWebp ? 'image/webp' : 'image/jpeg' })
-              const url = URL.createObjectURL(blob)
-              const image = new Image()
-              image.onload = () => {
-                URL.revokeObjectURL(url)
-                const cache = tileCache.current
-                cache.set(key, image)
-                /* Bound the cache: drop oldest beyond 420 tiles */
-                while (cache.size > 420) cache.delete(cache.keys().next().value as string)
-                setTilesVersion((v) => v + 1)
-              }
-              image.src = url
-            })
+    /* Every source uses its own native tile zoom on the shared Mercator grid.
+       Missing overlay tiles stay transparent, never covering lower layers. */
+    const drawRaster = (source: RasterLayer, opacity: number, isBase: boolean) => {
+      // A high-minzoom source has no overview tiles. Avoid enumerating its
+      // potentially enormous number of tiles when zoomed out below that level.
+      const window = rasterTileWindow(source, view.zoom, left, top, size.w, size.h)
+      if (!window) return
+      const { zoom: tileZoom, pixelSize: tilePx, minX: tx0, maxX: tx1, minY: ty0, maxY: ty1 } = window
+      ctx.save()
+      ctx.globalAlpha = opacity
+      for (let ty = ty0; ty <= ty1; ty++) {
+        for (let tx = tx0; tx <= tx1; tx++) {
+          const key = `${source.id}:${tileZoom}/${tx}/${ty}`
+          const img = tileCache.current.get(key)
+          const dx = tx * tilePx - left
+          const dy = ty * tilePx - top
+          if (img) {
+            tileCache.current.delete(key)
+            tileCache.current.set(key, img)
+            ctx.imageSmoothingEnabled = true
+            ctx.imageSmoothingQuality = 'high'
+            ctx.drawImage(img, dx, dy, tilePx, tilePx)
+          } else {
+            if (isBase) { ctx.fillStyle = '#16202c'; ctx.fillRect(dx, dy, tilePx, tilePx) }
+            if (!tileQueue.current.has(key) && !tileMissing.current.has(key)) {
+              tileQueue.current.add(key)
+              const requestedGeneration = generation.current
+              void getTileBytes(source, tileZoom, tx, ty).then((bytes) => {
+                if (requestedGeneration !== generation.current) return
+                if (!bytes) {
+                  tileQueue.current.delete(key)
+                  tileMissing.current.add(key)
+                  if (tileMissing.current.size > 5000) tileMissing.current.delete(tileMissing.current.values().next().value as string)
+                  return
+                }
+                const isPng = bytes.length > 3 && bytes[0] === 0x89 && bytes[1] === 0x50
+                const isWebp = bytes.length > 11 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45
+                const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: isPng ? 'image/png' : isWebp ? 'image/webp' : 'image/jpeg' })
+                const url = URL.createObjectURL(blob)
+                const image = new Image()
+                image.onload = () => {
+                  URL.revokeObjectURL(url)
+                  if (requestedGeneration !== generation.current) return
+                  tileQueue.current.delete(key)
+                  const cache = tileCache.current
+                  cache.set(key, image)
+                  while (cache.size > 420) cache.delete(cache.keys().next().value as string)
+                  setTilesVersion((v) => v + 1)
+                }
+                image.onerror = () => { URL.revokeObjectURL(url); if (requestedGeneration === generation.current) { tileQueue.current.delete(key); tileMissing.current.add(key) } }
+                image.src = url
+              }).catch(() => {
+                if (requestedGeneration === generation.current) { tileQueue.current.delete(key); tileMissing.current.add(key) }
+              })
+            }
           }
         }
       }
+      ctx.restore()
     }
+    drawRaster(layer, 1, true)
+    visibleRasters.forEach(({ layer: source, opacity }) => drawRaster(source, opacity, false))
     if (overlays?.length) {
       drawVectorOverlays(ctx, overlays, (lng, lat) => [lngToWorldX(lng, view.zoom) - left, latToWorldY(lat, view.zoom) - top], worldSize(view.zoom))
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [size, view, layer, tilesVersion, overlays])
+  }, [size, view, layer, tilesVersion, overlays, visibleRasters])
 
   /* ------------------------------ Markers ------------------------------- */
   const located = useMemo(
@@ -627,7 +645,7 @@ export function TileMap({
           </div>
 
           </>)}
-          <div className="map-attribution">{layer.attribution}</div>
+          <div className="map-attribution">{[...new Set([layer.attribution, ...visibleRasters.map((item) => item.layer.attribution)].filter(Boolean))].join(' · ')}</div>
         </>
       )}
     </div>

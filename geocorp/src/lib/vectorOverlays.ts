@@ -23,6 +23,25 @@ export const mergeOverlaySettings = (settings: OverlaySetting[], ids: string[]):
   return [...current, ...ids.filter((id) => !seen.has(id)).map((id) => ({ id, visible: false, opacity: 0.8, labels: false }))]
 }
 
+/** Keep unavailable IDs in place while layer metadata is still loading. */
+export const mergeRetainedOverlaySettings = (settings: OverlaySetting[], ids: string[]): OverlaySetting[] => {
+  const current = normalizeOverlaySettings(settings)
+  const seen = new Set(current.map((item) => item.id))
+  return [...current, ...ids.filter((id) => !seen.has(id)).map((id) => ({ id, visible: false, opacity: 0.8, labels: false }))]
+}
+
+/** Move among available layers without swapping with a temporarily missing ID. */
+export const moveAvailableOverlaySetting = (settings: OverlaySetting[], ids: string[], id: string, delta: -1 | 1): OverlaySetting[] => {
+  const available = new Set(ids)
+  const positions = settings.flatMap((setting, i) => available.has(setting.id) ? [i] : [])
+  const index = positions.findIndex((i) => settings[i].id === id)
+  if (index < 0 || index + delta < 0 || index + delta >= positions.length) return settings
+  const next = [...settings]
+  const first = positions[index], second = positions[index + delta]
+  ;[next[first], next[second]] = [next[second], next[first]]
+  return next
+}
+
 export const moveOverlaySetting = (settings: OverlaySetting[], id: string, delta: -1 | 1): OverlaySetting[] => {
   const i = settings.findIndex((s) => s.id === id)
   const target = i + delta

@@ -1,7 +1,7 @@
 /**
- * Offline shell for the web (PWA) build. The sample raster and SQLite WASM are
- * precached; other app resources are cached as visited. A first launch with no
- * network is not guaranteed: install and open the needed screens while online.
+ * Production builds replace CACHE and SHELL with a content-versioned list of
+ * all shipped assets. Installation succeeds only after all assets are cached.
+ * First installation requires connectivity and sufficient browser storage.
  */
 const CACHE = 'geocorp-shell-v4'
 const SHELL = [
@@ -26,7 +26,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return
   event.respondWith(
-    caches.match(request).then((hit) => {
+    caches.open(CACHE).then((cache) => cache.match(request)).then((hit) => {
       if (hit) return hit
       return fetch(request)
         .then(async (res) => {
@@ -36,7 +36,7 @@ self.addEventListener('fetch', (event) => {
           return res
         })
         .catch(() => request.mode === 'navigate'
-          ? caches.match('/index.html').then((r) => r || Response.error())
+          ? caches.open(CACHE).then((cache) => cache.match('/index.html')).then((r) => r || Response.error())
           : Response.error())
     }),
   )

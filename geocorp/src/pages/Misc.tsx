@@ -95,14 +95,10 @@ export function OfflineMaps() {
   const customActive = activeId ? basemaps.find((b) => b.id === activeId) ?? null : null
 
   const importMap = async (file: File) => {
-    if (!/\.(geojson|topojson|json)$/i.test(file.name)) {
-      toast(t('maps.unsupportedType', 'Use a GeoJSON or TopoJSON file (.geojson, .topojson, .json)'), 'error')
-      return
-    }
     setBusy(true)
     try {
       const text = await file.text()
-      const record = await saveBasemap(file.name.replace(/\.[^.]+$/, ''), text)
+      const record = await saveBasemap(file.name.replace(/\.[^.]+$/, ''), text, file)
       setActiveBasemapId(record.id)
       toast(t('maps.imported', 'Map imported and set as the active basemap'))
     } catch (error) {
@@ -204,7 +200,7 @@ export function OfflineMaps() {
               ref={fileRef}
               type="file"
               hidden
-              accept=".geojson,.topojson,.json,application/geo+json,application/json"
+              accept=".geojson,.topojson,.json,.kml,.gpx,application/geo+json,application/json,application/vnd.google-earth.kml+xml,application/gpx+xml"
               aria-label={t('maps.importMap', 'Import map…')}
               onChange={(e) => {
                 const file = e.target.files?.[0]
@@ -279,6 +275,7 @@ export function OfflineMaps() {
                     </div>
                   </div>
                   <div className="basemap-row__actions">
+                    {b.original && <Button size="sm" variant="ghost" icon="download" onClick={() => downloadBlob(b.original!, b.originalName || 'map')}>{t('maps.exportOriginal', 'Export original')}</Button>}
                     {!active && (
                       <Button size="sm" variant="secondary" icon="check" onClick={() => setActiveBasemapId(b.id)}>
                         {t('maps.activate', 'Use this map')}

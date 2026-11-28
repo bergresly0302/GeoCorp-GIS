@@ -23,6 +23,7 @@ npm run test:offline-sample # two-layer sample integrity and tile lookup
 npm run test:paired-download # paired download, byte preservation and lifecycle
 npm run test:vector-overlays # overlay ordering, projection and zoom checks
 npm run test:service-worker # cache isolation and offline fallback
+npm run test:built-offline # simulate offline access to the last production build
 npm run test:form-design # company form presentation/merge checks
 npm run test:interface-design # interface configuration and navigation checks
 ```
@@ -90,11 +91,12 @@ To use it, open **Offline maps** (`/map-data`) and select **Use this map** on
 **NASA Blue Marble — Tel Aviv overview**, then open the map. For offline use,
 serve/install the production application on each device while online, open the
 Offline maps and map screens, select the sample and allow its imagery to load,
-then confirm the service worker is active. The service worker precaches the
-sample and SQLite WASM; application chunks are cached as visited. Test with
-network disabled and reload on each device. A fresh device's very first offline
-launch or unvisited screens are not guaranteed, and browser data may be cleared
-or evicted. The single MBTiles file can also be imported with the MBTiles
+then confirm the service worker is active. Production builds precache all
+shipped app chunks, assets, samples and SQLite WASM before installation finishes.
+An automated simulation tests offline access to the build, but a real-browser
+cold restart has not yet been verified. Test with network disabled and reload
+on each device. The first install requires connectivity and sufficient quota;
+browser data may still be cleared or evicted. The single MBTiles file can also be imported with the MBTiles
 import button; imports are stored separately in the browser's IndexedDB.
 
 ### Eilat satellite and terrain sample
@@ -168,25 +170,31 @@ file or import that file on another device, subject to provider licensing.
 GeoCorp reads its additional terrain table; ordinary MBTiles applications may
 show only the satellite table. Removing either view removes the entire paired
 package. Browser storage is quota-limited and can be cleared or evicted; retain
-an authorized export and test offline startup after installing and opening the
-needed app screens online. No first-launch offline guarantee or background
-resume is provided.
+an authorized export and test offline startup after installation. A first-ever
+offline installation or background download resume is not supported.
 
-## Imported vector overlays
+## Map overlays and vector imports
 
-On the main **Map** screen, choose a raster layer and open **Vector overlays**.
-Previously imported WGS84 GeoJSON/TopoJSON maps appear as independently toggled
-overlays, with opacity, ordering and optional `name` labels. Import roads,
-building footprints or boundaries as vector maps in **Offline maps**; the
-application does not supply detailed road/building datasets automatically.
-Layer visibility and order are saved on this device. Lines, polygons and points
-use a common default style, drawn above raster tiles and below company markers.
-The current vector import is not a large-file streaming or vector-tile renderer;
-its existing size and memory limits still apply. Only WGS84 GeoJSON/TopoJSON is
-supported here; files explicitly declaring a different CRS are rejected rather
-than silently misaligned. Coordinates outside Web Mercator are not displayed.
-More complex styles, independent raster layers, non-GeoJSON formats and full
-GIS reprojection remain future work.
+On the main **Map** screen, choose a raster base and open **Map overlays**.
+Other available raster sources can be independently enabled, reordered and
+assigned opacity, and are drawn above the base. Imported vector maps are drawn
+above the raster stack with independent visibility, ordering, opacity and
+optional `name` labels. Attribution for visible rasters appears on the map.
+Layer settings are device-local. Lines, polygons and points use a common default
+style and appear below company markers. The base itself is selected separately,
+and vector and raster layers cannot currently be interleaved.
+
+The vector importer accepts GeoJSON, TopoJSON, KML and GPX by content (not just
+extension). It retains each newly imported original file for export, alongside a
+converted WGS84 feature collection. The converter supports common KML/GPX
+geometries and properties but not every extension or style; consult the original
+for anything not represented. Explicitly declared EPSG:3857/900913 GeoJSON or
+TopoJSON coordinates are reprojected to WGS84; unknown CRSs are rejected.
+Coordinates outside Web Mercator are not displayed. Import roads, building
+footprints or boundaries in **Offline maps**; detailed data is not provided.
+The importer is not a large-file streaming or vector-tile renderer and its
+existing size and memory limits still apply. Other formats, comprehensive CRS
+support and advanced styling remain future work.
 
 The raster viewer displays the map zoom and the layer's maximum tile zoom;
 zoom beyond that value is magnification rather than additional source detail.
