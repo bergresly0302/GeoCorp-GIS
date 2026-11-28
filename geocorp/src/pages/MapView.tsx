@@ -359,7 +359,7 @@ export function MapView() {
               overlays={displayedVectors}
               rasterOverlays={displayedRasters}
               drawingStack={drawingStack}
-              baseInStack={drawingStack.some((entry) => entry.kind === 'raster' && entry.item.layer.id === activeRasterId)}
+              baseInStack={managed.layout.items.some((entry) => entry.kind === 'raster' && entry.id === activeRasterId && entry.inStack)}
               companies={filtered}
               categories={categories}
               statuses={statuses}

@@ -7,7 +7,6 @@ import { I18nProvider } from '../src/lib/i18n'
 import { VectorOverlayManager } from '../src/components/map/VectorOverlayManager'
 import { useRasterOverlays } from '../src/components/map/useRasterOverlays'
 import { useStackLayout } from '../src/components/map/useStackLayout'
-import { useMapTargets, matchesTargets, withRasterDefaults } from '../src/components/map/useMapTargets'
 import { LayerRowControls } from '../src/components/map/LayerRowControls'
 import { RasterVisibilityControls } from '../src/components/map/RasterVisibilityControls'
 import type { ManagedLayers } from '../src/components/map/useManagedLayers'
@@ -25,11 +24,10 @@ function Harness() {
   const [vectors, setVectors] = useState([vector])
   const { overlays, update } = useRasterOverlays(layers, active)
   const layout = useStackLayout(layers.map((item) => item.id), vectors.map((item) => item.id))
-  const targets = useMapTargets()
   return <><button onClick={() => setActive('terrain')}>Select terrain base</button><VectorOverlayManager open onClose={() => {}} onImport={() => {}} rasterActive worldBaseVisible updateWorldBase={() => {}} overlays={vectors}
     update={(id, patch) => setVectors((old) => old.map((v) => v.id === id ? { ...v, ...patch } : v))}
     rasterOverlays={overlays} activeRasterId={active} updateRaster={update} activateRaster={setActive} layout={layout.items} patchLayout={layout.patch} moveLayout={layout.move}
-    removeRaster={(item) => removed.push(item.layer.id)} removeVector={(id) => removed.push(id)} targets={targets.settings} assignTarget={targets.assign} sourceFor={(target) => layers.find((item) => item.id === targets.settings.sources[target]) ?? null} chooseSource={targets.setSource} /></>
+    removeRaster={(item) => removed.push(item.layer.id)} removeVector={(id) => removed.push(id)} /></>
 }
 function row(name: string): HTMLElement { const element = document.querySelector(`section[aria-label="${name}"]`); assert.ok(element); return element as HTMLElement }
 function box(name: string): HTMLInputElement { const input = row(name).querySelector('input[type="checkbox"]'); assert.ok(input); return input as HTMLInputElement }
@@ -38,14 +36,6 @@ const root = createRoot(host)
 await act(async () => root.render(<I18nProvider><Harness /></I18nProvider>))
 assert.equal(box('Base').checked, true, 'new selected base starts enabled')
 assert.equal(box('Base').disabled, false, 'base can be hidden')
-const terrainAssignment = row('Roads').querySelector('input[aria-label="Show in Terrain — Roads"]') as HTMLInputElement
-assert.equal(terrainAssignment.checked, true)
-await act(async () => terrainAssignment.click())
-assert.equal(terrainAssignment.checked, false, 'each layer can be excluded from terrain')
-const sourceSelect = Array.from(document.querySelectorAll('select')).find((element) => element.parentElement?.textContent?.includes('Satellite source'))!
-await act(async () => { sourceSelect.value = 'street'; Simulate.change(sourceSelect) })
-assert.equal(sourceSelect.value, 'street', 'a specific installed raster source can be selected')
-
 await act(async () => box('Base').click())
 await act(async () => box('Terrain').click())
 await act(async () => box('Street').click())
@@ -79,8 +69,6 @@ await act(async () => root2.render(<I18nProvider><Harness /></I18nProvider>))
 assert.equal(box('Base').checked, false, 'base visibility survives reload')
 assert.equal(box('Terrain').checked, true)
 assert.equal(box('Street').checked, true)
-assert.equal((row('Roads').querySelector('input[aria-label="Show in Terrain — Roads"]') as HTMLInputElement).checked, false, 'layer target persists after reload')
-assert.equal((Array.from(document.querySelectorAll('select')).find((element) => element.parentElement?.textContent?.includes('Satellite source')) as HTMLSelectElement).value, 'street', 'source choice persists after reload')
 const persistedOrder = Array.from(document.querySelectorAll('section[aria-label]')).map((node) => node.getAttribute('aria-label'))
 assert.ok(persistedOrder.indexOf('Roads') < persistedOrder.indexOf('Street'), 'mixed layer ordering survives reload')
 assert.equal((row('Roads').querySelector('input[type="color"]') as HTMLInputElement).value, '#ff0000')
@@ -112,38 +100,35 @@ const imageryLayers: RasterLayer[] = [
   { ...meta, id: 'sat', name: 'Satellite sample', kind: 'satellite', packageId: 'pair' },
   { ...meta, id: 'terrain', name: 'Terrain sample', kind: 'terrain', packageId: 'pair' },
 ]
-const filtered = withRasterDefaults({ enabled: { satellite: true, terrain: false }, sources: { satellite: null, terrain: null }, assignments: {} }, imageryLayers)
-assert.equal(matchesTargets('raster:sat', filtered), true)
-assert.equal(matchesTargets('raster:terrain', filtered), false, 'terrain source defaults to the terrain target')
-assert.equal(matchesTargets('vector:roads', filtered), true, 'vectors default to both targets')
 function QuickHarness() {
-  const targets = useMapTargets()
-  const state = { targets, sourceFor: (target: string) => imageryLayers.find((l) => l.id === (target === 'satellite' ? 'sat' : 'terrain')) } as unknown as ManagedLayers
-  return <><RasterVisibilityControls state={state} /><output data-testid="roads">{String(matchesTargets('vector:roads', targets.settings))}</output>
-    <button onClick={() => targets.assign('vector:roads', 'terrain', false)}>Satellite only</button>
-    <button onClick={() => targets.assign('vector:roads', 'satellite', false)}>Neither</button>
-    <button onClick={() => targets.assign('vector:roads', 'terrain', true)}>Terrain also</button></>
+  const raster = useRasterOverlays(imageryLayers, 'sat')
+  const layout = useStackLayout(imageryLayers.map((v) => v.id), [])
+  const state = { activeLayer: imageryLayers[0], rasterLayers: imageryLayers, raster, layout } as unknown as ManagedLayers
+  return <><RasterVisibilityControls state={state} /><button onClick={() => layout.patch('raster:terrain', { inStack: false })}>Remove terrain from stack</button></>
 }
-const quick = (name: string) => document.querySelector(`button[aria-label="${name}"]`) as HTMLButtonElement
-const shown = () => document.querySelector('[data-testid="roads"]')!.textContent
 const quickRoot = createRoot(host)
 await act(async () => quickRoot.render(<I18nProvider><QuickHarness /></I18nProvider>))
-assert.equal(quick('Satellite').getAttribute('aria-pressed'), 'true')
-assert.equal(quick('Terrain').getAttribute('aria-pressed'), 'true')
-await act(async () => buttonByText('Satellite only').click())
-await act(async () => quick('Satellite').click())
-assert.equal(shown(), 'false', 'terrain view does not show a satellite-only layer')
-assert.equal(quick('Terrain').getAttribute('aria-pressed'), 'true')
-await act(async () => quick('Satellite').click())
-assert.equal(shown(), 'true')
-await act(async () => { buttonByText('Neither').click(); buttonByText('Terrain also').click() })
-assert.equal(shown(), 'true', 'batched assignment changes are retained')
+const quick = (name: string) => document.querySelector(`button[aria-label="${name}"]`) as HTMLButtonElement
+const satellite = 'Satellite — Satellite sample', terrain = 'Terrain — Terrain sample'
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'true')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'false')
+await act(async () => quick(terrain).click())
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'true', 'terrain toggle must not disable satellite')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'true')
+await act(async () => quick(satellite).click())
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'false')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'true', 'satellite toggle must not disable terrain')
+await act(async () => Array.from(document.querySelectorAll('button')).find((v) => v.textContent === 'Remove terrain from stack')!.click())
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'false')
+await act(async () => quick(terrain).click())
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'true', 'toggle restores an unstacked source')
 await act(async () => quickRoot.unmount())
 const quickRoot2 = createRoot(host)
 await act(async () => quickRoot2.render(<I18nProvider><QuickHarness /></I18nProvider>))
-assert.equal(shown(), 'true', 'assignments persist after reload')
-await act(async () => quick('Terrain').click())
-assert.equal(shown(), 'false', 'only the terrain-assigned layer is filtered')
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'false')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'true')
+await act(async () => { quick(satellite).click(); quick(terrain).click() })
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'true', 'batched updates retain the satellite change')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'false', 'batched updates retain the terrain change')
 await act(async () => quickRoot2.unmount())
-function buttonByText(label: string) { return Array.from(document.querySelectorAll('button')).find((b) => b.textContent === label)! }
-console.log('Layer manager, inline rows and map-target assignment passed (jsdom).')
+console.log('Layer manager, inline row and independent satellite/terrain controls passed (jsdom).')

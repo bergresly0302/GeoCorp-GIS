@@ -1277,11 +1277,3 @@
 .vector-overlay-row__order { display: flex; flex: none; }
 .vector-overlay-row__opacity { display: grid; gap: var(--sp-1); font-size: var(--fs-xs); }
 .vector-overlay-row__opacity input { width: 100%; }
-
-/* Map-target assignment and source selection inside the shared layer manager. */
-.layer-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); padding: var(--sp-4); background: var(--bg-inset); border: 1px solid var(--line-subtle); border-radius: var(--r-md); }
-.layer-targets { display: flex; flex-wrap: wrap; gap: var(--sp-4); min-width: 0; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line-subtle); border-radius: var(--r-sm); color: var(--fg-muted); font-size: var(--fs-xs); }
-.layer-targets legend { padding-inline: var(--sp-2); }
-.layer-targets label { display: inline-flex; align-items: center; gap: var(--sp-2); }
-.layer-targets input { accent-color: var(--accent); }
-@media (max-width: 520px) { .layer-sources { grid-template-columns: minmax(0, 1fr); } }

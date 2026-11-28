@@ -188,17 +188,12 @@ layers. The selected raster base is below the ordered overlays; overlay labels
 are drawn above their geometry and company markers above the map. Visibility,
 order and color persist on this device.
 
-In **Map overlays**, select an installed raster source for each of the
-**Satellite source** and **Terrain source** controls. Choosing a source enables
-it, adds it to the stack and makes it the raster base. Each stacked layer also
-has **Show in: Satellite / Terrain** checkboxes. Imported vector and custom
-raster layers default to both; satellite and terrain raster layers default to
-their respective view. The main map's Satellite and Terrain buttons are
-independent view filters: a visible layer is drawn when at least one of its
-assigned views is enabled. Turning a view off does not change the layer's own
-Visible setting. If both views are on, the union of their layers is shown; opaque
-layers can cover each other, so adjust ordering or opacity. The map's compact
-previews use the selected raster source, but do not compose the full stack.
+In the main interactive map, **Satellite** and **Terrain** independently toggle
+the currently relevant satellite and terrain sources rather than switching off
+one another. They prefer the selected package and its paired view when available;
+their tooltips identify the affected sources. Other installed packs remain
+independently selectable through the layer manager. Opaque layers can cover
+other visible layers; adjust their order or opacity to see both.
 
 Use ✕ to remove a layer from the stack without deleting its data, then use
 **Add to stack** to restore it. Use the trash button to permanently delete an

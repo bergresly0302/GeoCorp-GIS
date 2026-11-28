@@ -18,7 +18,6 @@ export function LayerManagerDialog({ state, open, onClose, onImport }: { state: 
       overlays={state.vector.overlays} update={state.vector.update} rasterOverlays={state.raster.overlays} activeRasterId={state.activeLayer?.id}
       updateRaster={(id, patch) => { state.raster.update(id, patch); if (!state.activeId && patch.visible) setActiveRasterId(id) }}
       activateRaster={state.activateRaster} layout={state.layout.items} patchLayout={state.layout.patch} moveLayout={state.layout.move}
-      targets={state.targets.settings} assignTarget={state.targets.assign} sourceFor={state.sourceFor} chooseSource={state.chooseSource}
       removeVector={(id, name) => guard('maps.delete', () => setRemoving({ type: 'vector', id, name }))}
       removeRaster={({ layer }) => guard('maps.delete', () => setRemoving({ type: 'raster', layer }))} />
     {removing && <ConfirmDialog open title={t('raster.removeTitle', 'Remove this layer?')}
