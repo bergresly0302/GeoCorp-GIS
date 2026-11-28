@@ -529,6 +529,28 @@ const validateImage = async (bytes: Uint8Array, format: TileFormat): Promise<voi
   }
 }
 
+/** Retry transient failures while the page stays open. Completed tiles remain in
+ * the in-memory package; this is not durable resume after a browser restart. */
+const fetchTileWithRetry = async (url: string, signal?: AbortSignal): Promise<Response> => {
+  for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw new Error('Download cancelled')
+    try {
+      const response = await fetch(url, { signal, credentials: 'omit', redirect: 'error', cache: 'no-store', mode: 'cors' })
+      if (attempt >= 3 || (response.status !== 408 && response.status !== 429 && response.status < 500)) return response
+      await response.body?.cancel().catch(() => {})
+    } catch (error) {
+      if (signal?.aborted) throw new Error('Download cancelled')
+      if (attempt >= 3) throw error
+    }
+    await new Promise<void>((resolve, reject) => {
+      const abort = () => { clearTimeout(timer); reject(new Error('Download cancelled')) }
+      const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve() }, 250 * 2 ** attempt)
+      signal?.addEventListener('abort', abort, { once: true })
+      if (signal?.aborted) abort()
+    })
+  }
+}
+
 export const downloadPairedRegion = async (
   d: PairedDownload,
   onProgress: (done: number, total: number) => void,
@@ -559,7 +581,7 @@ export const downloadPairedRegion = async (
           if (signal?.aborted) throw new Error('Download cancelled')
           const url = template.replaceAll('{z}', String(z)).replaceAll('{x}', String(x)).replaceAll('{y}', String(y))
           // Never send browser cookies or follow redirects to an unexpected origin.
-          const res = await fetch(url, { signal, credentials: 'omit', redirect: 'error', cache: 'no-store', mode: 'cors' })
+          const res = await fetchTileWithRetry(url, signal)
           if (!res.ok) throw new Error(`Tile ${z}/${x}/${y} failed (${res.status}); nothing was saved`)
           const length = Number(res.headers.get('content-length') || 0)
           if (length > MAX_TILE_BYTES) throw new Error('A tile exceeds the per-tile size limit')

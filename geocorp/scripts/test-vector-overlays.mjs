@@ -14,7 +14,15 @@ const compile = (path) => ts.transpileModule(readFileSync(path, 'utf8'), { compi
 const moduleFrom = (source) => import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 const { normalizeOverlaySettings, mergeOverlaySettings, mergeRetainedOverlaySettings, moveAvailableOverlaySetting, moveOverlaySetting, drawVectorOverlays } = await moduleFrom(compile('src/lib/vectorOverlays.ts'))
 const { rasterZoomBounds } = await moduleFrom(compile('src/lib/mapZoom.ts'))
-const { rasterTileWindow } = await moduleFrom(compile('src/lib/rasterStack.ts'))
+const { rasterTileWindow, paintLayerStack } = await moduleFrom(compile('src/lib/rasterStack.ts'))
+const painted = []
+paintLayerStack([
+  { kind: 'raster', item: { layer: { id: 'base' }, visible: true, opacity: 1 } },
+  { kind: 'vector', item: { id: 'roads', visible: true, opacity: 0.8 } },
+  { kind: 'raster', item: { layer: { id: 'terrain' }, visible: true, opacity: 0.5 } },
+  { kind: 'vector', item: { id: 'hidden', visible: false, opacity: 1 } },
+], 'base', (v) => painted.push(v.layer.id), (v) => painted.push(v.id), (vs) => painted.push(`labels:${vs.map((v) => v.id).join(',')}`))
+assert.deepEqual(painted, ['roads', 'terrain', 'labels:roads'], 'mixed geometries are painted in stack order, labels last, hidden and base excluded')
 const lower = rasterTileWindow({ minZoom: 0, maxZoom: 2 }, 4, 1024, 1024, 500, 500)
 const upper = rasterTileWindow({ minZoom: 0, maxZoom: 4 }, 4, 1024, 1024, 500, 500)
 assert.equal(lower.minX * lower.pixelSize, upper.minX * upper.pixelSize, 'different source zooms align on shared world coordinates')
@@ -45,6 +53,16 @@ assert.ok(calls.some((c) => c[0] === 'line' && c[1] === 181), 'antimeridian line
 assert.ok(calls.some((c) => c[0] === 'fill' && c[1] === 'evenodd'))
 assert.ok(calls.some((c) => c[0] === 'fillText' && c[1] === 'Main road'))
 assert.ok(!calls.some((c) => c[1] === 'Hidden'))
+const geometryCalls = []
+const geometryCtx = { ...ctx, strokeText: (text) => geometryCalls.push(['text', text]), fillText: (text) => geometryCalls.push(['text', text]), stroke: () => geometryCalls.push(['geometry']) }
+drawVectorOverlays(geometryCtx, layers, (lng, lat) => [lng, lat], 360, 'geometry')
+assert.ok(geometryCalls.some((call) => call[0] === 'geometry'))
+assert.ok(!geometryCalls.some((call) => call[0] === 'text'), 'labels are deferred until after all overlay geometries')
+const labelCalls = []
+const labelCtx = { ...ctx, strokeText: (text) => labelCalls.push(['text', text]), fillText: (text) => labelCalls.push(['text', text]), stroke: () => labelCalls.push(['geometry']) }
+drawVectorOverlays(labelCtx, layers, (lng, lat) => [lng, lat], 360, 'labels')
+assert.ok(labelCalls.some((call) => call[0] === 'text'))
+assert.ok(!labelCalls.some((call) => call[0] === 'geometry'))
 const before = calls.length
 drawVectorOverlays(ctx, [{ ...layers[1], data: { type: 'FeatureCollection', features: [feature({ type: 'Point', coordinates: [35, 89] })] } }], (x, y) => [x, y], 360)
 assert.equal(calls.slice(before).some((c) => c[0] === 'point'), false, 'invalid Mercator latitude is not silently clamped')

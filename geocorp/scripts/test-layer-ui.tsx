@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import React, { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Simulate } from 'react-dom/test-utils'
 import { I18nProvider } from '../src/lib/i18n'
 import { VectorOverlayManager } from '../src/components/map/VectorOverlayManager'
 import { useRasterOverlays } from '../src/components/map/useRasterOverlays'
+import { useStackLayout } from '../src/components/map/useStackLayout'
 import type { RasterLayer } from '../src/lib/rasterLayers'
 import type { VectorOverlay } from '../src/lib/vectorOverlays'
 
@@ -17,10 +19,11 @@ const removed: string[] = []
 function Harness() {
   const [active, setActive] = useState('base')
   const [vectors, setVectors] = useState([vector])
-  const { overlays, update, move } = useRasterOverlays(layers, active)
+  const { overlays, update } = useRasterOverlays(layers, active)
+  const layout = useStackLayout(layers.map((item) => item.id), vectors.map((item) => item.id))
   return <><button onClick={() => setActive('terrain')}>Select terrain base</button><VectorOverlayManager open onClose={() => {}} onImport={() => {}} rasterActive worldBaseVisible updateWorldBase={() => {}} overlays={vectors}
-    update={(id, patch) => setVectors((old) => old.map((v) => v.id === id ? { ...v, ...patch } : v))} move={() => {}}
-    rasterOverlays={overlays} activeRasterId={active} updateRaster={update} moveRaster={move}
+    update={(id, patch) => setVectors((old) => old.map((v) => v.id === id ? { ...v, ...patch } : v))}
+    rasterOverlays={overlays} activeRasterId={active} updateRaster={update} activateRaster={setActive} layout={layout.items} patchLayout={layout.patch} moveLayout={layout.move}
     removeRaster={(item) => removed.push(item.layer.id)} removeVector={(id) => removed.push(id)} /></>
 }
 function row(name: string): HTMLElement { const element = document.querySelector(`section[aria-label="${name}"]`); assert.ok(element); return element as HTMLElement }
@@ -38,13 +41,24 @@ assert.equal(box('Base').checked, false)
 assert.equal(box('Terrain').checked, true)
 assert.equal(box('Street').checked, true)
 assert.equal(box('Roads').checked, true)
-assert.equal(row('Base').querySelector('button[aria-label^="Remove"]'), null, 'bundled map is not deletable')
-const up = row('Terrain').querySelector('button[aria-label^="Move layer up"]') as HTMLButtonElement
-await act(async () => up.click())
+assert.equal(row('Base').querySelector('button[aria-label^="Delete layer"]'), null, 'bundled map is not deletable')
+const down = row('Roads').querySelector('button[aria-label^="Move layer down"]') as HTMLButtonElement
+await act(async () => down.click())
 const order = Array.from(document.querySelectorAll('section[aria-label]')).map((node) => node.getAttribute('aria-label'))
-assert.ok(order.indexOf('Street') < order.indexOf('Terrain'), 'raster reorder changes displayed stack')
-await act(async () => (row('Terrain').querySelector('button[aria-label^="Remove"]') as HTMLButtonElement).click())
-await act(async () => (row('Roads').querySelector('button[aria-label^="Remove"]') as HTMLButtonElement).click())
+assert.ok(order.indexOf('Roads') < order.indexOf('Street'), 'vector and raster layers can be interleaved')
+const color = row('Roads').querySelector('input[type="color"]') as HTMLInputElement
+const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!
+await act(async () => { setter.call(color, '#ff0000'); Simulate.change(color) })
+assert.equal(color.value, '#ff0000')
+assert.equal(JSON.parse(localStorage.getItem('geocorp.map.layer-stack.v1')!).find((item: { id: string }) => item.id === 'roads').color, '#ff0000')
+await act(async () => (row('Terrain').querySelector('button[aria-label^="Remove from stack"]') as HTMLButtonElement).click())
+assert.equal(document.querySelector('section[aria-label="Terrain"]'), null)
+assert.equal(removed.length, 0, 'removing from stack must not delete data')
+const add = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes('Add to stack'))!
+await act(async () => add.click())
+assert.equal(box('Terrain').checked, true, 'restored layer keeps visibility')
+await act(async () => (row('Terrain').querySelector('button[aria-label^="Delete layer"]') as HTMLButtonElement).click())
+await act(async () => (row('Roads').querySelector('button[aria-label^="Delete layer"]') as HTMLButtonElement).click())
 assert.deepEqual(removed, ['terrain', 'roads'])
 await act(async () => root.unmount())
 const root2 = createRoot(host)
@@ -52,5 +66,14 @@ await act(async () => root2.render(<I18nProvider><Harness /></I18nProvider>))
 assert.equal(box('Base').checked, false, 'base visibility survives reload')
 assert.equal(box('Terrain').checked, true)
 assert.equal(box('Street').checked, true)
+const persistedOrder = Array.from(document.querySelectorAll('section[aria-label]')).map((node) => node.getAttribute('aria-label'))
+assert.ok(persistedOrder.indexOf('Roads') < persistedOrder.indexOf('Street'), 'mixed layer ordering survives reload')
+assert.equal((row('Roads').querySelector('input[type="color"]') as HTMLInputElement).value, '#ff0000')
+await act(async () => (row('Roads').querySelector('button[aria-label^="Remove from stack"]') as HTMLButtonElement).click())
 await act(async () => root2.unmount())
+const root3 = createRoot(host)
+await act(async () => root3.render(<I18nProvider><Harness /></I18nProvider>))
+assert.equal(document.querySelector('section[aria-label="Roads"]'), null, 'removed stack item remains absent on reload')
+assert.ok(document.body.textContent?.includes('Stored layers not in the stack'))
+await act(async () => root3.unmount())
 console.log('Layer manager UI toggling, composition, order, removal controls and persistence checks passed (jsdom).')

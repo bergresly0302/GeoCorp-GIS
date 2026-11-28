@@ -23,10 +23,12 @@ globalThis.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k,
 globalThis.createImageBitmap = async () => ({ width: 256, height: 256, close() {} })
 let failTerrain = false
 let invalidTile = false
+let transientTerrainFailures = 0
 const seen = []
 globalThis.fetch = async (url, options) => {
   seen.push([url, options])
   if (failTerrain && url.includes('/terrain/')) return new Response('', { status: 403 })
+  if (transientTerrainFailures > 0 && url.includes('/terrain/')) { transientTerrainFailures--; throw new TypeError('network interrupted') }
   if (invalidTile) return new Response('<html>not an image</html>', { status: 200 })
   return new Response(url.includes('/terrain/') ? png : jpg, { status: 200 })
 }
@@ -49,9 +51,11 @@ await assert.rejects(m.downloadPairedRegion({ ...request, satelliteUrl: 'https:/
 await assert.rejects(m.downloadPairedRegion({ ...request, satelliteUrl: 'https://maps.googleapis.com/{z}/{x}/{y}' }, () => {}), /restricted/)
 await assert.rejects(m.downloadPairedRegion({ ...request, bounds: [-180, -85, 180, 85], zMax: 7 }, () => {}), /limit/)
 const progress = []
+transientTerrainFailures = 1
 const satellite = await m.downloadPairedRegion(request, (done, total) => progress.push([done, total]))
 assert.deepEqual(progress, [[1, 2], [2, 2]])
-assert.equal(seen.length, 2)
+assert.equal(seen.length, 3)
+assert.equal(seen.filter(([url]) => url.includes('/satellite/')).length, 1, 'completed tiles are not re-downloaded during transient retry')
 assert.equal(seen[0][1].credentials, 'omit')
 const layers = await m.listLayers()
 const terrain = layers.find((l) => l.packageId === satellite.packageId && l.kind === 'terrain')

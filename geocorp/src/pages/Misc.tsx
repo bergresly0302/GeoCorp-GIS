@@ -20,6 +20,8 @@ import {
   type RasterLayer,
 } from '../lib/rasterLayers'
 import { downloadBlob } from '../lib/dataExchange'
+import { useManagedLayers } from '../components/map/useManagedLayers'
+import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
 
 /* ------------------------------- Offline maps ------------------------------ */
 
@@ -38,6 +40,8 @@ export function OfflineMaps() {
   const t = useT()
   const toast = useToast()
   const guard = useGuardedAction()
+  const managed = useManagedLayers()
+  const [layersOpen, setLayersOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const [basemaps, setBasemaps] = useState<StoredBasemap[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -127,7 +131,7 @@ export function OfflineMaps() {
     setRasterBusy(true)
     try {
       const layer = await importMbtiles(file)
-      setActiveRasterId(layer.id)
+      managed.activateRaster(layer.id)
       toast(t('raster.imported', 'Raster layer imported and set active'))
     } catch (error) {
       toast(error instanceof Error ? error.message : t('raster.importFailed', 'The MBTiles archive could not be read'), 'error')
@@ -161,7 +165,7 @@ export function OfflineMaps() {
         satelliteAttribution: dl.satelliteAttribution.trim(), terrainAttribution: dl.terrainAttribution.trim(),
         rightsConfirmed: dl.rightsConfirmed,
       }, (done, total) => setDownloading({ done, total }), controller.signal)
-      setActiveRasterId(layer.id)
+      managed.activateRaster(layer.id)
       toast(t('raster.downloadComplete', '{n} tiles saved for offline use').replace('{n}', String(estimate)))
       setDownloadOpen(false)
       // Tokens in templates stay only in the form while it is open.
@@ -192,6 +196,7 @@ export function OfflineMaps() {
         description={t('maps.descriptionReal', 'The built-in vector map works fully offline. Import any GeoJSON / TopoJSON basemap to swap it in — stored on this device, active immediately.')}
         actions={
           <>
+            <Button variant="secondary" icon="layers" onClick={() => setLayersOpen(true)}>{t('overlays.layersButton', 'Layers')}</Button>
             <Button variant="secondary" icon="download" onClick={downloadBundled}>{t('maps.downloadBundled', 'Download built-in map')}</Button>
             <Button variant="primary" icon="upload" loading={busy} onClick={() => guard('maps.import', () => fileRef.current?.click())}>
               {t('maps.importMap', 'Import map…')}
@@ -337,7 +342,7 @@ export function OfflineMaps() {
               </div>
               <div className="basemap-row__actions">
                 {!active ? (
-                  <Button size="sm" variant="secondary" icon="check" onClick={() => setActiveRasterId(l.id)}>{t('maps.activate', 'Use this map')}</Button>
+                  <Button size="sm" variant="secondary" icon="check" onClick={() => managed.activateRaster(l.id)}>{t('maps.activate', 'Use this map')}</Button>
                 ) : (
                   <Button size="sm" variant="ghost" icon="check" onClick={() => setActiveRasterId(null)}>{t('raster.useVector', 'Use vector map')}</Button>
                 )}
@@ -377,6 +382,7 @@ export function OfflineMaps() {
         <p className="t-2xs t-subtle">{t('maps.storageCaveat', 'Estimates include all data for this site and may change; they are not a guarantee of free disk space or persistent storage.')}</p>
       </Card>
 
+      <LayerManagerDialog state={managed} open={layersOpen} onClose={() => setLayersOpen(false)} onImport={() => { setLayersOpen(false); guard('maps.import', () => fileRef.current?.click()) }} />
       {removing && (
         <ConfirmDialog
           open
@@ -489,6 +495,7 @@ export function OfflineMaps() {
               <p className="t-xs t-subtle">{t('raster.pair.transferEstimate', 'Estimated image transfer: {size}. This excludes storage overhead and depends on your supplied average.').replace('{size}', formatBytes(estimate * Number(dl.averageTileKiB) * 1024))}</p>
             ) : null}
             <p className="t-2xs t-subtle" style={{ margin: 0, lineHeight: 1.6 }}>{t('raster.pair.limitNote', 'Limit: 1,500 tiles total and 120 MiB of tile data. JPEG, PNG or WebP 256-pixel XYZ tiles are stored byte-for-byte; source resolution and coverage determine detail. Large or worldwide high-zoom areas must be split.')}</p>
+            <p className="t-2xs t-subtle" style={{ margin: 0 }}>{t('raster.pair.resumeNotice', 'Transient network errors are retried while this page stays open. Downloads cannot yet resume after closing or reloading the app.')}</p>
             <label className="t-xs" style={{ display: 'flex', alignItems: 'start', gap: 8 }}>
               <input type="checkbox" checked={dl.rightsConfirmed} onChange={(e) => setDl({ ...dl, rightsConfirmed: e.target.checked })} disabled={Boolean(downloading)} />
               <span>{t('raster.pair.rights', 'I confirm both providers permit this bulk download, offline storage, and my intended distribution, and I will provide the required attribution.')}</span>

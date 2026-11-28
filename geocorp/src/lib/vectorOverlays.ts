@@ -2,7 +2,7 @@ import type { Feature, FeatureCollection, Geometry, Position } from 'geojson'
 
 /** Device-local presentation for an imported WGS84 GeoJSON/TopoJSON map. */
 export interface OverlaySetting { id: string; visible: boolean; opacity: number; labels: boolean }
-export interface VectorOverlay extends OverlaySetting { name: string; data: FeatureCollection<Geometry> }
+export interface VectorOverlay extends OverlaySetting { name: string; data: FeatureCollection<Geometry>; color?: string }
 
 export const normalizeOverlaySettings = (raw: unknown): OverlaySetting[] => {
   if (!Array.isArray(raw)) return []
@@ -60,7 +60,7 @@ const validPosition = (p: Position): boolean => Array.isArray(p) && p.length >= 
  * avoid a line stretching across the entire map. Features outside Web Mercator
  * or with invalid coordinates are skipped, not silently clamped.
  */
-export function drawVectorOverlays(ctx: CanvasRenderingContext2D, layers: VectorOverlay[], project: Project, worldWidth: number): void {
+export function drawVectorOverlays(ctx: CanvasRenderingContext2D, layers: VectorOverlay[], project: Project, worldWidth: number, mode: 'both' | 'geometry' | 'labels' = 'both'): void {
   if (!Number.isFinite(worldWidth) || worldWidth <= 0) return
   const trace = (points: Position[], shift: number, close: boolean): Position | null => {
     if (!Array.isArray(points)) return null
@@ -116,12 +116,13 @@ export function drawVectorOverlays(ctx: CanvasRenderingContext2D, layers: Vector
     if (!layer.visible || layer.opacity <= 0) continue
     ctx.save()
     ctx.globalAlpha = Math.max(0, Math.min(1, layer.opacity))
-    ctx.strokeStyle = '#ffd465'; ctx.fillStyle = 'rgba(69, 181, 158, 0.28)'; ctx.lineWidth = 1.5
+    const color = layer.color && /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : '#ffd465'
+    ctx.strokeStyle = color; ctx.fillStyle = `${color}47`; ctx.lineWidth = 1.5
     ctx.lineJoin = 'round'; ctx.lineCap = 'round'
     for (const feature of layer.data.features as Feature<Geometry>[]) {
       if (!feature.geometry) continue
-      for (const shift of [-worldWidth, 0, worldWidth]) drawGeometry(feature.geometry, shift)
-      if (layer.labels && typeof feature.properties?.name === 'string') {
+      if (mode !== 'labels') for (const shift of [-worldWidth, 0, worldWidth]) drawGeometry(feature.geometry, shift)
+      if (mode !== 'geometry' && layer.labels && typeof feature.properties?.name === 'string') {
         const p = firstPosition(feature.geometry)
         if (p && validPosition(p)) {
           const [x, y] = project(p[0], p[1])

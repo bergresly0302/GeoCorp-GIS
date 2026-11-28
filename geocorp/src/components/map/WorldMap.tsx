@@ -360,21 +360,24 @@ export function WorldMap({
           {showBaseMap && <>
             <path d={graticule} fill="none" stroke="var(--line-subtle)" strokeWidth={0.5 / view.k} />
             <path className="map-land" d={land} strokeWidth={0.7 / view.k} strokeLinejoin="round" />
-            <path className="map-borders" d={borders} strokeWidth={0.4 / view.k} />
           </>}
           {overlays?.filter((overlay) => overlay.visible && overlay.opacity > 0).map((overlay) => {
             const path = geoPath(basemapProjection).pointRadius(3 / view.k)
             return <g key={overlay.id} opacity={overlay.opacity} pointerEvents="none">
               {overlay.data.features.map((item, index) => {
                 const d = path(item)
-                const name = overlay.labels && typeof item.properties?.name === 'string' ? item.properties.name : null
-                const center = name ? path.centroid(item) : null
-                return <g key={index}>
-                  {d && <path d={d} fill="rgba(69,181,158,0.28)" stroke="#ffd465" strokeWidth={1.5 / view.k} fillRule="evenodd" />}
-                  {name && center && center.every(Number.isFinite) && <text x={center[0] + 4 / view.k} y={center[1] - 4 / view.k} fontSize={12 / view.k} fill="#fff" stroke="#192022" strokeWidth={3 / view.k} paintOrder="stroke">{name}</text>}
-                </g>
+                return d ? <path key={index} d={d} fill={overlay.color ?? '#ffd465'} fillOpacity={0.28} stroke={overlay.color ?? '#ffd465'} strokeWidth={1.5 / view.k} fillRule="evenodd" /> : null
               })}
             </g>
+          })}
+          {showBaseMap && <path className="map-borders" d={borders} strokeWidth={0.4 / view.k} />}
+          {overlays?.filter((overlay) => overlay.visible && overlay.opacity > 0 && overlay.labels).map((overlay) => {
+            const path = geoPath(basemapProjection)
+            return <g key={`labels:${overlay.id}`} opacity={overlay.opacity} pointerEvents="none">{overlay.data.features.map((item, index) => {
+              const name = typeof item.properties?.name === 'string' ? item.properties.name : null
+              const center = name ? path.centroid(item) : null
+              return name && center && center.every(Number.isFinite) ? <text key={index} x={center[0] + 4 / view.k} y={center[1] - 4 / view.k} fontSize={12 / view.k} fill="#fff" stroke="#192022" strokeWidth={3 / view.k} paintOrder="stroke">{name}</text> : null
+            })}</g>
           })}
           <g className="map-country-labels" pointerEvents="none">
             {showBaseMap && countryLabels.map((l) => (

@@ -14,7 +14,7 @@ import { useRasterLayers } from './useRasterLayers'
  * offline maps). Rendering the toggle does NOT force a choice — viewers keep
  * whatever basemap is active; the toggle simply drives it.
  */
-export function BasemapToggle({ className }: { className?: string }) {
+export function BasemapToggle({ className, onSelect }: { className?: string; onSelect?: (id: string) => void }) {
   const t = useT()
   const { layers, activeLayer } = useRasterLayers()
   const satellite = pickLayerForKind(layers, 'satellite', activeLayer)
@@ -23,7 +23,7 @@ export function BasemapToggle({ className }: { className?: string }) {
 
   const pick = (target: 'satellite' | 'terrain') => {
     const layer = target === 'satellite' ? satellite : terrain
-    if (layer) setActiveRasterId(layer.id)
+    if (layer) onSelect ? onSelect(layer.id) : setActiveRasterId(layer.id)
   }
 
   const btn = (target: 'satellite' | 'terrain', icon: 'image' | 'layers', label: string, layer: typeof satellite) => (

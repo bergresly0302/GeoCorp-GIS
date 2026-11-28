@@ -171,28 +171,30 @@ file or import that file on another device, subject to provider licensing.
 GeoCorp reads its additional terrain table; ordinary MBTiles applications may
 show only the satellite table. Removing either view removes the entire paired
 package. Browser storage is quota-limited and can be cleared or evicted; retain
-an authorized export and test offline startup after installation. A first-ever
-offline installation or background download resume is not supported.
+an authorized export and test offline startup after installation. Transient
+network/HTTP 408, 429 and 5xx failures are retried up to three times while the
+page remains open, without re-fetching completed tiles. Jobs are still built in
+memory: cancellation, reload, closing the app or exhausting retries loses partial
+progress. Durable/background automatic resume is not supported.
 
 ## Map overlays and vector imports
 
-On the main **Map** screen, open **Map overlays**. Check multiple layers to
-composite them; uncheck any layer (including the current base) to hide it without
-removing its data. Adjust opacity and move overlay layers up or down. Rasters
-are drawn above the selected base and vectors above rasters; raster and vector
-layers cannot currently be interleaved. In vector mode, vector layers appear
-above the Natural Earth base, which can also be hidden. Enabling a raster while
-in vector mode switches to the raster viewer. Changing the selected base enables
-that source. Visibility, order and opacity are saved on the device.
+Open **Offline maps → Layers** or **Map → Map overlays** to manage the same
+device-local stack. Check multiple layers to composite them; uncheck one to hide
+it without changing another. Adjust opacity, choose a vector color and move
+rasters or vectors up or down together. The selected raster base is below the
+ordered overlays; overlay labels are drawn above their geometry and company
+markers above the map. Visibility, order and color persist on this device.
 
-Use the trash button to remove an imported layer after confirmation (requires
-map deletion permission). Removing one view of a paired raster package deletes
-both views. Bundled maps can be hidden but not deleted. Layer composition is a
-visual overlay, not a merged exported GIS dataset. Visible raster attribution
-appears on the map. Vector lines, polygons and points use a common default
-style and appear below company markers. **Use this map** on the Offline Maps
-page selects a vector basemap for other app previews; on the main Map screen,
-enable imported vector maps individually through Map overlays.
+Use ✕ to remove a layer from the stack without deleting its data, then use
+**Add to stack** to restore it. Use the trash button to permanently delete an
+imported layer after confirmation (requires map deletion permission). Removing
+one view of a paired raster package deletes both views. Bundled maps can be
+hidden or removed from the stack but not deleted. Layer composition is visual,
+not a merged exported GIS dataset. Vector mode shows Natural Earth boundaries;
+there is no separate reference-boundary layer in the raster renderer. **Use
+this map** on Offline Maps selects a vector basemap for other app previews; on
+the main Map screen enable imported vector maps in the layer manager.
 
 The vector importer accepts GeoJSON, TopoJSON, KML and GPX by content (not just
 extension). It retains each newly imported original file for export, alongside a
@@ -216,8 +218,8 @@ support and advanced styling remain future work.
    validation of every tile. A GeoCorp paired package exposes two views, but is
    not a standard two-layer MBTiles package. Original imported vector files and
    raster packages can be exported from Offline maps where available.
-3. On **Map**, choose a raster base if desired and open **Map overlays** to
-   activate, combine, order, hide or remove layers. Check coverage, alignment,
+3. Open **Offline maps → Layers** (or **Map → Map overlays**) to activate,
+   combine, order, hide or remove layers. Check coverage, alignment,
    attribution and data licensing before relying on or redistributing a map.
 
 | Format | Direct map-layer import today | Practical route |

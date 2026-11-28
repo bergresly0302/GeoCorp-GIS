@@ -1,18 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
+  Badge, Button, Card, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
 } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
 import { TileMap } from '../components/map/TileMap'
-import { getActiveRasterId, removeLayer, setActiveRasterId, type RasterLayer } from '../lib/rasterLayers'
-import { removeBasemap } from '../lib/basemap'
-import { useRasterLayers } from '../components/map/useRasterLayers'
+import { setActiveRasterId } from '../lib/rasterLayers'
+import { useManagedLayers } from '../components/map/useManagedLayers'
+import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
 import { BasemapToggle } from '../components/map/BasemapToggle'
-import { VectorOverlayManager } from '../components/map/VectorOverlayManager'
-import { useVectorOverlays } from '../components/map/useVectorOverlays'
-import { useRasterOverlays } from '../components/map/useRasterOverlays'
 import { DetailsPanel } from '../components/map/DetailsPanel'
 import { CompanyForm } from '../components/CompanyForm'
 import { markerColor } from '../components/map/geo'
@@ -60,12 +57,9 @@ export function MapView() {
   const [editing, setEditing] = useState<Company | null>(null)
   const [gcpOpen, setGcpOpen] = useState(false)
   const [overlaysOpen, setOverlaysOpen] = useState(false)
-  const [worldBaseVisible, setWorldBaseVisible] = useState(() => {
-    try { return localStorage.getItem('geocorp.map.world-base-visible.v1') !== 'false' } catch { return true }
-  })
-  useEffect(() => { try { localStorage.setItem('geocorp.map.world-base-visible.v1', String(worldBaseVisible)) } catch { /* memory only */ } }, [worldBaseVisible])
-  const [removingLayer, setRemovingLayer] = useState<{ type: 'vector'; id: string; name: string } | { type: 'raster'; layer: RasterLayer } | null>(null)
-  const { overlays, update: updateOverlay, move: moveOverlay } = useVectorOverlays()
+  const managed = useManagedLayers()
+  const { rasterLayers, activeLayer, activeId: activeRasterId, drawingStack, displayedRasters, displayedVectors, worldBaseVisible } = managed
+  const referenceRaster = activeLayer ?? displayedRasters.find((entry) => entry.visible && entry.opacity > 0)?.layer ?? null
   const [gcps, setGcps] = useState<ControlPoint[]>(() => loadControlPoints())
   const [gcpCrs, setGcpCrs] = useState<string>(() => loadControlPointCrs())
   const [captureMode, setCaptureMode] = useState(false)
@@ -97,8 +91,6 @@ export function MapView() {
     gcpReprojectAll(crs)
   }
 
-  const { layers: rasterLayers, activeLayer, activeId: activeRasterId } = useRasterLayers()
-  const { overlays: rasterOverlays, update: updateRasterOverlay, move: moveRasterOverlay } = useRasterOverlays(rasterLayers, activeRasterId)
 
   const selected = companies.find((c) => c.id === selectedId) ?? null
 
@@ -152,7 +144,7 @@ export function MapView() {
      right after the reset-view target button: Satellite ⇄ Terrain, Markers, Labels. */
   const viewerControls = (
     <div className="map-hud" role="toolbar" aria-label={t('map.displayControls', 'Map display controls')}>
-      <BasemapToggle />
+      <BasemapToggle onSelect={managed.activateRaster} />
       <button
         className="map-hud__pill"
         data-on={markersOn}
@@ -265,7 +257,7 @@ export function MapView() {
                       {!activeLayer && <Icon name="check" size={13} />}
                     </button>
                     {rasterLayers.map((l) => (
-                      <button key={l.id} className="menu__item" onClick={() => { close(); setActiveRasterId(l.id) }}>
+                      <button key={l.id} className="menu__item" onClick={() => { close(); managed.activateRaster(l.id) }}>
                         <Icon name={l.kind === 'terrain' ? 'layers' : 'image'} size={14} />
                         <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
                           <span className="t-sm" style={{ display: 'block', fontWeight: 540 }}>{l.name}</span>
@@ -282,7 +274,7 @@ export function MapView() {
                   </>
                 )}
               </Menu>
-              <button className="map-toggle" data-on={overlays.some((layer) => layer.visible) || rasterOverlays.some((item) => item.visible && item.layer.id !== activeLayer?.id)} onClick={() => setOverlaysOpen(true)}>
+              <button className="map-toggle" data-on={drawingStack.some((entry) => entry.item.visible)} onClick={() => setOverlaysOpen(true)}>
                 <Icon name="layers" size={13} /> {t('overlays.stackTitle', 'Map overlays')}
               </button>
               <button
@@ -360,11 +352,14 @@ export function MapView() {
           {/* The map is contained on its own: if a record breaks rendering, the
               toolbar, list and details panel stay usable around it. */}
           <ErrorBoundary scope="boundary.map" onReset={() => setSelectedId(null)}>
-          {activeLayer ? (
+          {referenceRaster ? (
             <TileMap
-              layer={activeLayer}
-              overlays={overlays}
-              rasterOverlays={rasterOverlays}
+              layer={referenceRaster}
+              anchorIsBase={Boolean(activeLayer)}
+              overlays={displayedVectors}
+              rasterOverlays={displayedRasters}
+              drawingStack={drawingStack}
+              baseInStack={managed.layout.items.some((entry) => entry.kind === 'raster' && entry.id === activeRasterId && entry.inStack)}
               companies={filtered}
               categories={categories}
               statuses={statuses}
@@ -384,7 +379,7 @@ export function MapView() {
             />
           ) : (
           <WorldMap
-            overlays={overlays}
+            overlays={displayedVectors}
             showBaseMap={worldBaseVisible}
             useCustomBasemap={false}
             companies={filtered}
@@ -463,51 +458,7 @@ export function MapView() {
         </Card>
       )}
 
-      <VectorOverlayManager
-        open={overlaysOpen && !removingLayer}
-        onClose={() => setOverlaysOpen(false)}
-        onImport={() => { setOverlaysOpen(false); navigate('/map-data') }}
-        rasterActive={Boolean(activeLayer)}
-        worldBaseVisible={worldBaseVisible}
-        updateWorldBase={setWorldBaseVisible}
-        overlays={overlays}
-        update={updateOverlay}
-        move={moveOverlay}
-        rasterOverlays={rasterOverlays}
-        activeRasterId={activeLayer?.id}
-        updateRaster={(id, patch) => {
-          updateRasterOverlay(id, patch)
-          if (!activeRasterId && patch.visible) setActiveRasterId(id)
-        }}
-        moveRaster={moveRasterOverlay}
-        removeVector={(id, name) => guard('maps.delete', () => setRemovingLayer({ type: 'vector', id, name }))}
-        removeRaster={({ layer }) => guard('maps.delete', () => setRemovingLayer({ type: 'raster', layer }))}
-      />
-      {removingLayer && <ConfirmDialog
-        open
-        title={t('raster.removeTitle', 'Remove this layer?')}
-        body={(removingLayer.type === 'vector'
-          ? t('maps.removeBody', '“{name}” will be deleted from this device. The built-in map stays available.').replace('{name}', removingLayer.name)
-          : (removingLayer.layer.packageId
-            ? t('raster.pair.removeBody', '“{name}” and its paired view will be deleted from this device.')
-            : t('raster.removeBody', '“{name}” will be deleted from this device. The bundled demos and the vector map stay available.')).replace('{name}', removingLayer.layer.name))}
-        confirmLabel={t('action.remove')}
-        onCancel={() => setRemovingLayer(null)}
-        onConfirm={() => guard('maps.delete', () => {
-          const item = removingLayer
-          const removedActive = item.type === 'raster' && Boolean(activeLayer && (activeLayer.id === item.layer.id || (item.layer.packageId && activeLayer.packageId === item.layer.packageId)))
-          const replacement = item.type === 'raster' && removedActive
-            ? rasterOverlays.find((entry) => entry.visible && entry.layer.id !== item.layer.id && (!item.layer.packageId || entry.layer.packageId !== item.layer.packageId))?.layer
-            : undefined
-          setRemovingLayer(null)
-          void (item.type === 'vector' ? removeBasemap(item.id) : removeLayer(item.layer.id))
-            .then(() => {
-              if (replacement && !getActiveRasterId()) setActiveRasterId(replacement.id)
-              toast(t('raster.removed', 'Layer removed'), 'warning')
-            })
-            .catch(() => toast(t('raster.pair.removeFailed', 'Could not remove the map package'), 'error'))
-        })}
-      />}
+      <LayerManagerDialog state={managed} open={overlaysOpen} onClose={() => setOverlaysOpen(false)} onImport={() => { setOverlaysOpen(false); navigate('/map-data') }} />
       <CompanyForm
         open={formOpen}
         company={editing}

@@ -1,4 +1,19 @@
 import type { RasterLayer } from './rasterLayers'
+import type { VectorOverlay } from './vectorOverlays'
+import type { RasterOverlay } from '../components/map/useRasterOverlays'
+
+export type DrawingLayer = { kind: 'raster'; item: RasterOverlay } | { kind: 'vector'; item: VectorOverlay }
+
+/** Paint geometries in stack order, then all overlay labels above the stack. */
+export function paintLayerStack(stack: DrawingLayer[], baseId: string | null, drawRaster: (item: RasterOverlay) => void, drawVector: (item: VectorOverlay) => void, drawLabels: (items: VectorOverlay[]) => void): void {
+  const vectors: VectorOverlay[] = []
+  for (const entry of stack) {
+    if (!entry.item.visible || entry.item.opacity <= 0) continue
+    if (entry.kind === 'raster') { if (entry.item.layer.id !== baseId) drawRaster(entry.item) }
+    else { drawVector(entry.item); vectors.push(entry.item) }
+  }
+  drawLabels(vectors)
+}
 
 export interface RasterTileWindow {
   zoom: number

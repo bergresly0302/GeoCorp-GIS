@@ -12,7 +12,7 @@ import { categoryLabel } from '../../lib/categoryLabels'
 import { drawVectorOverlays, type VectorOverlay } from '../../lib/vectorOverlays'
 import { rasterZoomBounds } from '../../lib/mapZoom'
 import type { RasterOverlay } from './useRasterOverlays'
-import { rasterTileWindow } from '../../lib/rasterStack'
+import { paintLayerStack, rasterTileWindow, type DrawingLayer } from '../../lib/rasterStack'
 
 /**
  * Google-Maps-style offline raster engine.
@@ -83,6 +83,10 @@ interface Props {
   overlays?: VectorOverlay[]
   /** Other raster sources stacked over the selected base, from bottom to top. */
   rasterOverlays?: RasterOverlay[]
+  drawingStack?: DrawingLayer[]
+  baseInStack?: boolean
+  /** False when a raster is used only to establish a shared coordinate grid. */
+  anchorIsBase?: boolean
   /** A single location pin (e.g. the form's chosen coordinate), screen-projected. */
   pin?: { lat: number; lng: number } | null
   /** Control points captured on the canvas (persisted by the caller). */
@@ -96,7 +100,7 @@ export function TileMap({
   layer, companies, categories, statuses, selectedId, onSelect, labels,
   showMarkers = true, height = 560, variant = 'full', focusToken = 0,
   suppressPopup = false, onDetails, onEdit, canEdit = true,
-  controlPoints = [], captureMode = false, onCapture, pin = null, controls, overlays, rasterOverlays,
+  controlPoints = [], captureMode = false, onCapture, pin = null, controls, overlays, rasterOverlays, drawingStack, baseInStack = true, anchorIsBase = true,
 }: Props) {
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
@@ -148,9 +152,9 @@ export function TileMap({
 
   // Source zooms above 21 remain reachable, subject to numeric safety.
   const baseSetting = rasterOverlays?.find((item) => item.layer.id === layer.id)
-  const baseVisible = baseSetting?.visible ?? true
+  const baseVisible = anchorIsBase && baseInStack && (baseSetting?.visible ?? true)
   const baseOpacity = baseSetting?.opacity ?? 1
-  const visibleRasters = useMemo(() => (rasterOverlays ?? []).filter((item) => item.visible && item.opacity > 0 && item.layer.id !== layer.id), [rasterOverlays, layer.id])
+  const visibleRasters = useMemo(() => (rasterOverlays ?? []).filter((item) => item.visible && item.opacity > 0 && (!anchorIsBase || item.layer.id !== layer.id)), [rasterOverlays, layer.id, anchorIsBase])
   const zoomBounds = useMemo(() => {
     const shown = [...(baseVisible && baseOpacity > 0 ? [layer] : []), ...visibleRasters.map((item) => item.layer)]
     return rasterZoomBounds(shown.length ? Math.min(...shown.map((item) => item.minZoom)) : 0, shown.length ? Math.max(...shown.map((item) => item.maxZoom)) : layer.maxZoom)
@@ -267,12 +271,18 @@ export function TileMap({
       ctx.restore()
     }
     if (baseVisible && baseOpacity > 0) drawRaster(layer, baseOpacity, true)
-    visibleRasters.forEach(({ layer: source, opacity }) => drawRaster(source, opacity, false))
-    if (overlays?.length) {
-      drawVectorOverlays(ctx, overlays, (lng, lat) => [lngToWorldX(lng, view.zoom) - left, latToWorldY(lat, view.zoom) - top], worldSize(view.zoom))
+    const projectOverlay = (lng: number, lat: number): [number, number] => [lngToWorldX(lng, view.zoom) - left, latToWorldY(lat, view.zoom) - top]
+    if (drawingStack) {
+      paintLayerStack(drawingStack, anchorIsBase ? layer.id : null,
+        (item) => drawRaster(item.layer, item.opacity, false),
+        (item) => drawVectorOverlays(ctx, [item], projectOverlay, worldSize(view.zoom), 'geometry'),
+        (items) => drawVectorOverlays(ctx, items, projectOverlay, worldSize(view.zoom), 'labels'))
+    } else {
+      visibleRasters.forEach(({ layer: source, opacity }) => drawRaster(source, opacity, false))
+      if (overlays?.length) drawVectorOverlays(ctx, overlays, projectOverlay, worldSize(view.zoom))
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [size, view, layer, tilesVersion, overlays, visibleRasters, baseVisible, baseOpacity])
+  }, [size, view, layer, tilesVersion, overlays, visibleRasters, baseVisible, baseOpacity, drawingStack, anchorIsBase])
 
   /* ------------------------------ Markers ------------------------------- */
   const located = useMemo(
