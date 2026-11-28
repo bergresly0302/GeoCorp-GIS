@@ -304,6 +304,7 @@ export function OfflineMaps() {
                         {t('maps.useBundled', 'Use the built-in map')}
                       </Button>
                     )}
+                    <Button size="sm" variant="secondary" icon="layers" onClick={() => setLayersOpen(true)} aria-label={`${t('overlays.layersButton', 'Layers')} — ${b.name}`}>{t('overlays.layersButton', 'Layers')}</Button>
                     <LayerRowControls name={b.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
                       onVisible={(visible) => managed.vector.update(b.id, { visible })}
                       onRemove={() => stack && managed.layout.patch(stack.key, { inStack: false })}
@@ -355,6 +356,7 @@ export function OfflineMaps() {
                 ) : (
                   <Button size="sm" variant="ghost" icon="check" onClick={() => setActiveRasterId(null)}>{t('raster.useVector', 'Use vector map')}</Button>
                 )}
+                <Button size="sm" variant="secondary" icon="layers" onClick={() => setLayersOpen(true)} aria-label={`${t('overlays.layersButton', 'Layers')} — ${l.name}`}>{t('overlays.layersButton', 'Layers')}</Button>
                 <LayerRowControls name={l.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
                   onVisible={(visible) => managed.raster.update(l.id, { visible })}
                   onRemove={() => stack && managed.layout.patch(stack.key, { inStack: false })}

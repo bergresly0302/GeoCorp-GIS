@@ -3,6 +3,9 @@ import { Icon } from '../ui/Icon'
 import { useT } from '../../lib/i18n'
 import { pickLayerForKind, setActiveRasterId } from '../../lib/rasterLayers'
 import { useRasterLayers } from './useRasterLayers'
+import { useMapTargets } from './useMapTargets'
+import { useRasterOverlays } from './useRasterOverlays'
+import { useStackLayout } from './useStackLayout'
 
 /**
  * Satellite ⇄ Terrain quick switch, overlaid on every map viewer.
@@ -16,14 +19,25 @@ import { useRasterLayers } from './useRasterLayers'
  */
 export function BasemapToggle({ className, onSelect }: { className?: string; onSelect?: (id: string) => void }) {
   const t = useT()
-  const { layers, activeLayer } = useRasterLayers()
-  const satellite = pickLayerForKind(layers, 'satellite', activeLayer)
-  const terrain = pickLayerForKind(layers, 'terrain', activeLayer)
-  const kind = activeLayer?.kind === 'terrain' || activeLayer?.kind === 'satellite' ? activeLayer.kind : null
+  const { layers, activeLayer, activeId } = useRasterLayers()
+  const { settings, setEnabled, assign } = useMapTargets()
+  const raster = useRasterOverlays(layers, activeId)
+  const layout = useStackLayout(layers.map((layer) => layer.id), [])
+  const satellite = layers.find((layer) => layer.id === settings.sources.satellite) ?? pickLayerForKind(layers, 'satellite', activeLayer)
+  const terrain = layers.find((layer) => layer.id === settings.sources.terrain) ?? pickLayerForKind(layers, 'terrain', activeLayer)
+  const kind = activeLayer?.id === satellite?.id ? 'satellite' : activeLayer?.id === terrain?.id ? 'terrain' : activeLayer?.kind === 'terrain' || activeLayer?.kind === 'satellite' ? activeLayer.kind : null
 
   const pick = (target: 'satellite' | 'terrain') => {
     const layer = target === 'satellite' ? satellite : terrain
-    if (layer) onSelect ? onSelect(layer.id) : setActiveRasterId(layer.id)
+    if (layer) {
+      setEnabled(target, true)
+      assign(`raster:${layer.id}`, target, true, layer.kind === 'satellite' || layer.kind === 'terrain' ? { satellite: layer.kind === 'satellite', terrain: layer.kind === 'terrain' } : undefined)
+      const entry = layout.items.find((item) => item.key === `raster:${layer.id}`)
+      if (entry && !entry.inStack) layout.patch(entry.key, { inStack: true })
+      const current = raster.overlays.find((item) => item.layer.id === layer.id)
+      raster.update(layer.id, { visible: true, ...(current?.opacity === 0 ? { opacity: 1 } : {}) })
+      onSelect ? onSelect(layer.id) : setActiveRasterId(layer.id)
+    }
   }
 
   const btn = (target: 'satellite' | 'terrain', icon: 'image' | 'layers', label: string, layer: typeof satellite) => (

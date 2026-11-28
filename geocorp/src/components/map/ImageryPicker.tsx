@@ -5,6 +5,7 @@ import { CoordinatePicker } from './CoordinatePicker'
 import { TileMap } from './TileMap'
 import { BasemapToggle } from './BasemapToggle'
 import { useRasterLayers } from './useRasterLayers'
+import { useMapTargets } from './useMapTargets'
 
 /**
  * Imagery location picker for the company form — the same offline Satellite /
@@ -26,9 +27,10 @@ export function ImageryPicker({
 }) {
   const t = useT()
   const { layers, activeLayer } = useRasterLayers()
-  const satellite = pickLayerForKind(layers, 'satellite', activeLayer)
-  const terrain = pickLayerForKind(layers, 'terrain', activeLayer)
-  const imagery = layers.find((l) => l.id === activeLayer?.id && (l.kind === 'satellite' || l.kind === 'terrain')) ?? satellite ?? terrain
+  const { settings } = useMapTargets()
+  const satellite = layers.find((layer) => layer.id === settings.sources.satellite) ?? pickLayerForKind(layers, 'satellite', activeLayer)
+  const terrain = layers.find((layer) => layer.id === settings.sources.terrain) ?? pickLayerForKind(layers, 'terrain', activeLayer)
+  const imagery = activeLayer ?? satellite ?? terrain
 
   const pick = (latV: number, lngV: number) =>
     onChange(Number(Math.max(-90, Math.min(90, latV)).toFixed(6)), Number(Math.max(-180, Math.min(180, lngV)).toFixed(6)))

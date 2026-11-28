@@ -3,6 +3,7 @@ import { useT } from '../../lib/i18n'
 import type { OverlaySetting, VectorOverlay } from '../../lib/vectorOverlays'
 import type { RasterOverlay } from './useRasterOverlays'
 import type { StackLayoutItem } from './useStackLayout'
+import type { MapTarget, TargetSettings } from './useMapTargets'
 
 interface Props {
   open: boolean
@@ -22,9 +23,13 @@ interface Props {
   layout: StackLayoutItem[]
   patchLayout: (key: string, patch: Partial<Pick<StackLayoutItem, 'inStack' | 'color'>>) => void
   moveLayout: (key: string, delta: -1 | 1, available: string[], baseKey?: string) => void
+  targets: TargetSettings
+  assignTarget: (key: string, target: MapTarget, enabled: boolean) => void
+  sourceFor: (target: MapTarget) => { id: string } | null
+  chooseSource: (target: MapTarget, id: string) => void
 }
 
-export function VectorOverlayManager({ open, onClose, onImport, rasterActive, worldBaseVisible, updateWorldBase, overlays, update, rasterOverlays, activeRasterId, updateRaster, activateRaster, removeVector, removeRaster, layout, patchLayout, moveLayout }: Props) {
+export function VectorOverlayManager({ open, onClose, onImport, rasterActive, worldBaseVisible, updateWorldBase, overlays, update, rasterOverlays, activeRasterId, updateRaster, activateRaster, removeVector, removeRaster, layout, patchLayout, moveLayout, targets, assignTarget, sourceFor, chooseSource }: Props) {
   const t = useT()
   const known = layout.flatMap((entry) => {
     const raster = entry.kind === 'raster' ? rasterOverlays.find((v) => v.layer.id === entry.id) : undefined
@@ -40,7 +45,16 @@ export function VectorOverlayManager({ open, onClose, onImport, rasterActive, wo
   return <Modal open={open} onClose={onClose} title={t('overlays.stackTitle', 'Map overlays')}
     footer={<><Button variant="secondary" onClick={onImport}>{t('overlays.import', 'Import a map')}</Button><Button variant="primary" onClick={onClose}>{t('action.done', 'Done')}</Button></>}>
     <div className="stack-3">
-      <p className="t-xs t-subtle" style={{ margin: 0, lineHeight: 1.6 }}>{t('overlays.unifiedHelp', 'Layers are drawn from bottom to top. The selected raster base is below the ordered overlays. Checkboxes change only their own layer. Remove from the stack without deleting, or delete an imported layer permanently.')}</p>
+      <p className="t-xs t-subtle" style={{ margin: 0, lineHeight: 1.6 }}>{t('overlays.targetHelp', 'Choose a raster source for each map control. Assign each layer to Satellite, Terrain, both, or neither. A layer appears only when it is visible and at least one assigned map control is on. Layers are drawn bottom to top; × removes from the stack, while the trash button deletes stored data.')}</p>
+      <div className="layer-sources">
+        {(['satellite', 'terrain'] as const).map((target) => <label key={target} className="field">
+          <span className="field__label">{target === 'satellite' ? t('overlays.satelliteSource', 'Satellite source') : t('overlays.terrainSource', 'Terrain source')}</span>
+          <select className="select" value={rasterOverlays.some(({ layer }) => layer.id === targets.sources[target]) ? targets.sources[target]! : ''} onChange={(e) => { if (e.target.value) chooseSource(target, e.target.value) }}>
+            <option value="" disabled>{sourceFor(target) ? `${t('overlays.automaticSource', 'Automatic')} — ${rasterOverlays.find(({ layer }) => layer.id === sourceFor(target)?.id)?.layer.name ?? ''}` : t('overlays.noSource', 'No source selected')}</option>
+            {rasterOverlays.map(({ layer }) => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
+          </select>
+        </label>)}
+      </div>
       {!rasterActive && <section className="vector-overlay-row"><label className="vector-overlay-row__toggle"><input type="checkbox" checked={worldBaseVisible} onChange={(e) => updateWorldBase(e.target.checked)} /><strong>{t('raster.vector', 'Vector — Natural Earth')}</strong> · {t('overlays.base', 'Base')}</label><span className="t-2xs t-subtle">{t('overlays.bundledNotice', 'Bundled layer: can be hidden but not deleted.')}</span></section>}
       {display.map(({ entry, raster, vector, name }) => {
         const index = movable.findIndex((v) => v.entry.key === entry.key)
@@ -55,6 +69,9 @@ export function VectorOverlayManager({ open, onClose, onImport, rasterActive, wo
               {(!raster || !raster.layer.builtin) && <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${name}`} onClick={() => raster ? removeRaster(raster) : removeVector(entry.id, name)} />}
             </div>
           </div>
+          <fieldset className="layer-targets"><legend>{t('overlays.showIn', 'Show in')}</legend>
+            {(['satellite', 'terrain'] as const).map((target) => <label key={target}><input type="checkbox" checked={targets.assignments[entry.key]?.[target] ?? true} onChange={(e) => assignTarget(entry.key, target, e.target.checked)} aria-label={`${t('overlays.showIn', 'Show in')} ${target === 'satellite' ? t('imagery.satellite', 'Satellite') : t('imagery.terrain', 'Terrain')} — ${name}`} /> {target === 'satellite' ? t('imagery.satellite', 'Satellite') : t('imagery.terrain', 'Terrain')}</label>)}
+          </fieldset>
           {raster && <Button size="sm" variant="ghost" onClick={() => activateRaster(entry.id)}>{t('overlays.activateRaster', 'Use as raster base')}</Button>}
           <label className="vector-overlay-row__opacity"><span>{t('overlays.opacity', 'Opacity')} · {Math.round((raster?.opacity ?? vector?.opacity ?? 1) * 100)}%</span><input type="range" min="0" max="100" value={Math.round((raster?.opacity ?? vector?.opacity ?? 1) * 100)} onChange={(e) => raster ? updateRaster(entry.id, { opacity: Number(e.target.value) / 100 }) : update(entry.id, { opacity: Number(e.target.value) / 100 })} aria-label={`${t('overlays.opacity', 'Opacity')} — ${name}`} /></label>
           {vector && <><label className="vector-overlay-row__toggle">{t('overlays.color', 'Color')} <input type="color" aria-label={`${t('overlays.color', 'Color')} — ${name}`} value={entry.color} onChange={(e) => patchLayout(entry.key, { color: e.target.value })} /></label>
