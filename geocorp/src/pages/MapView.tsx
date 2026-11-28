@@ -9,7 +9,7 @@ import { TileMap } from '../components/map/TileMap'
 import { setActiveRasterId } from '../lib/rasterLayers'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
-import { BasemapToggle } from '../components/map/BasemapToggle'
+import { RasterVisibilityControls } from '../components/map/RasterVisibilityControls'
 import { DetailsPanel } from '../components/map/DetailsPanel'
 import { CompanyForm } from '../components/CompanyForm'
 import { markerColor } from '../components/map/geo'
@@ -141,10 +141,10 @@ export function MapView() {
   }, [companies, selectedId])
 
   /* In-map display controls, rendered inside the engines' top-right control stack
-     right after the reset-view target button: Satellite ⇄ Terrain, Markers, Labels. */
+     right after the reset-view target button: Satellite and Terrain visibility, Markers, Labels. */
   const viewerControls = (
     <div className="map-hud" role="toolbar" aria-label={t('map.displayControls', 'Map display controls')}>
-      <BasemapToggle onSelect={managed.activateRaster} />
+      <RasterVisibilityControls state={managed} />
       <button
         className="map-hud__pill"
         data-on={markersOn}

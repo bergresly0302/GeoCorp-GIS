@@ -22,6 +22,7 @@ import {
 import { downloadBlob } from '../lib/dataExchange'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
+import { LayerRowControls } from '../components/map/LayerRowControls'
 
 /* ------------------------------- Offline maps ------------------------------ */
 
@@ -280,6 +281,8 @@ export function OfflineMaps() {
           <div>
             {basemaps.map((b) => {
               const active = activeId === b.id
+              const stack = managed.layout.items.find((item) => item.key === `vector:${b.id}`)
+              const overlay = managed.vector.overlays.find((item) => item.id === b.id)
               return (
                 <div key={b.id} className="basemap-row">
                   <span className="basemap-row__icon"><Icon name="map" size={18} /></span>
@@ -301,7 +304,11 @@ export function OfflineMaps() {
                         {t('maps.useBundled', 'Use the built-in map')}
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" icon="trash" aria-label={t('maps.removeMap', 'Remove map')} onClick={() => guard('maps.delete', () => setRemoving(b))}>
+                    <LayerRowControls name={b.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
+                      onVisible={(visible) => managed.vector.update(b.id, { visible })}
+                      onRemove={() => stack && managed.layout.patch(stack.key, { inStack: false })}
+                      onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
+                    <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${b.name}`} onClick={() => guard('maps.delete', () => setRemoving(b))}>
                       {t('action.remove')}
                     </Button>
                   </div>
@@ -324,6 +331,8 @@ export function OfflineMaps() {
       >
         {rasterLayers.map((l) => {
           const active = rasterActiveId === l.id
+          const stack = managed.layout.items.find((item) => item.key === `raster:${l.id}`)
+          const overlay = managed.raster.overlays.find((item) => item.layer.id === l.id)
           return (
             <div key={l.id} className="basemap-row">
               <span className="basemap-row__icon"><Icon name={l.kind === 'terrain' ? 'layers' : 'image'} size={18} /></span>
@@ -346,10 +355,14 @@ export function OfflineMaps() {
                 ) : (
                   <Button size="sm" variant="ghost" icon="check" onClick={() => setActiveRasterId(null)}>{t('raster.useVector', 'Use vector map')}</Button>
                 )}
+                <LayerRowControls name={l.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
+                  onVisible={(visible) => managed.raster.update(l.id, { visible })}
+                  onRemove={() => stack && managed.layout.patch(stack.key, { inStack: false })}
+                  onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
                 {!l.builtin && (
                   <>
                     <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => void exportRaster(l))}>{t('raster.pair.export', 'Export package')}</Button>
-                    <Button size="sm" variant="ghost" icon="trash" aria-label={t('action.remove')} onClick={() => guard('maps.delete', () => setRemovingRaster(l))}>{t('action.remove')}</Button>
+                    <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${l.name}`} onClick={() => guard('maps.delete', () => setRemovingRaster(l))}>{t('action.remove')}</Button>
                   </>
                 )}
               </div>

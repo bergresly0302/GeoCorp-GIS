@@ -25,8 +25,8 @@ export function useRasterOverlays(layers: RasterLayer[], activeId: string | null
     return layer ? [{ layer, visible: setting.visible, opacity: setting.opacity }] : []
   }), [layers, merged])
   const update = useCallback((id: string, patch: Partial<Pick<OverlaySetting, 'visible' | 'opacity'>>) => {
-    setSettings(normalizeOverlaySettings(mergeRetainedOverlaySettings(merged, [id]).map((item) => item.id === id ? { ...item, ...patch } : item)))
-  }, [merged])
+    setSettings((old) => normalizeOverlaySettings(mergeRetainedOverlaySettings(old, [...layers.map((layer) => layer.id), id]).map((item) => item.id === id ? { ...item, ...patch } : item)))
+  }, [layers])
   const move = useCallback((id: string, delta: -1 | 1) => setSettings(moveAvailableOverlaySetting(merged, layers.filter((layer) => layer.id !== activeId).map((layer) => layer.id), id, delta)), [merged, layers, activeId])
   return { overlays, update, move }
 }

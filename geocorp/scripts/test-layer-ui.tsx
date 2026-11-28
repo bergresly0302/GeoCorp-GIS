@@ -7,6 +7,9 @@ import { I18nProvider } from '../src/lib/i18n'
 import { VectorOverlayManager } from '../src/components/map/VectorOverlayManager'
 import { useRasterOverlays } from '../src/components/map/useRasterOverlays'
 import { useStackLayout } from '../src/components/map/useStackLayout'
+import { LayerRowControls } from '../src/components/map/LayerRowControls'
+import { RasterVisibilityControls } from '../src/components/map/RasterVisibilityControls'
+import type { ManagedLayers } from '../src/components/map/useManagedLayers'
 import type { RasterLayer } from '../src/lib/rasterLayers'
 import type { VectorOverlay } from '../src/lib/vectorOverlays'
 
@@ -76,4 +79,56 @@ await act(async () => root3.render(<I18nProvider><Harness /></I18nProvider>))
 assert.equal(document.querySelector('section[aria-label="Roads"]'), null, 'removed stack item remains absent on reload')
 assert.ok(document.body.textContent?.includes('Stored layers not in the stack'))
 await act(async () => root3.unmount())
-console.log('Layer manager UI toggling, composition, order, removal controls and persistence checks passed (jsdom).')
+function RowHarness() {
+  const [inStack, setInStack] = useState(true)
+  const [visible, setVisible] = useState(false)
+  return <LayerRowControls name="Roads row" inStack={inStack} visible={visible} onVisible={setVisible} onRemove={() => setInStack(false)} onAdd={() => setInStack(true)} />
+}
+const rowRoot = createRoot(host)
+await act(async () => rowRoot.render(<I18nProvider><RowHarness /></I18nProvider>))
+const rowBox = () => document.querySelector('input[aria-label="Show layer — Roads row"]') as HTMLInputElement
+await act(async () => rowBox().click())
+assert.equal(rowBox().checked, true)
+await act(async () => (document.querySelector('button[aria-label="Remove from stack — Roads row"]') as HTMLButtonElement).click())
+assert.equal(rowBox().disabled, true)
+await act(async () => Array.from(document.querySelectorAll('button')).find((v) => v.textContent?.includes('Add to stack'))!.click())
+assert.equal(rowBox().checked, true, 'restoring an inline row preserves visibility')
+await act(async () => rowRoot.unmount())
+
+localStorage.clear()
+const imageryLayers: RasterLayer[] = [
+  { ...meta, id: 'sat', name: 'Satellite sample', kind: 'satellite', packageId: 'pair' },
+  { ...meta, id: 'terrain', name: 'Terrain sample', kind: 'terrain', packageId: 'pair' },
+]
+function QuickHarness() {
+  const raster = useRasterOverlays(imageryLayers, 'sat')
+  const layout = useStackLayout(imageryLayers.map((v) => v.id), [])
+  const state = { activeLayer: imageryLayers[0], rasterLayers: imageryLayers, raster, layout } as unknown as ManagedLayers
+  return <><RasterVisibilityControls state={state} /><button onClick={() => layout.patch('raster:terrain', { inStack: false })}>Remove terrain from stack</button></>
+}
+const quickRoot = createRoot(host)
+await act(async () => quickRoot.render(<I18nProvider><QuickHarness /></I18nProvider>))
+const quick = (name: string) => document.querySelector(`button[aria-label="${name}"]`) as HTMLButtonElement
+const satellite = 'Satellite — Satellite sample', terrain = 'Terrain — Terrain sample'
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'true')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'false')
+await act(async () => quick(terrain).click())
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'true', 'terrain toggle must not disable satellite')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'true')
+await act(async () => quick(satellite).click())
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'false')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'true', 'satellite toggle must not disable terrain')
+await act(async () => Array.from(document.querySelectorAll('button')).find((v) => v.textContent === 'Remove terrain from stack')!.click())
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'false')
+await act(async () => quick(terrain).click())
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'true', 'toggle restores an unstacked source')
+await act(async () => quickRoot.unmount())
+const quickRoot2 = createRoot(host)
+await act(async () => quickRoot2.render(<I18nProvider><QuickHarness /></I18nProvider>))
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'false')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'true')
+await act(async () => { quick(satellite).click(); quick(terrain).click() })
+assert.equal(quick(satellite).getAttribute('aria-pressed'), 'true', 'batched updates retain the satellite change')
+assert.equal(quick(terrain).getAttribute('aria-pressed'), 'false', 'batched updates retain the terrain change')
+await act(async () => quickRoot2.unmount())
+console.log('Layer manager, inline row and independent satellite/terrain controls passed (jsdom).')

@@ -820,7 +820,7 @@
 [dir='rtl'] .map-basemap-badge { left: auto; right: 50%; transform: translateX(50%); }
 
 /* Basemap manager rows (Offline maps page) */
-.basemap-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4); }
+.basemap-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); padding: var(--sp-4); }
 .basemap-row + .basemap-row { border-top: 1px solid var(--line-subtle); }
 .basemap-row__icon {
   flex: 0 0 auto; width: 40px; height: 40px; border-radius: var(--r-sm);
@@ -828,9 +828,11 @@
   background: var(--accent-soft, rgba(45,212,191,.12)); color: var(--accent);
   border: 1px solid var(--accent-line, transparent);
 }
-.basemap-row__meta { min-width: 0; flex: 1; }
-.basemap-row__actions { display: flex; gap: var(--sp-2); align-items: center; flex: 0 0 auto; }
-@media (max-width: 640px) { .basemap-row { flex-wrap: wrap; } .basemap-row__actions { width: 100%; justify-content: flex-end; } }
+.basemap-row__meta { min-width: min(180px, 100%); flex: 1; overflow-wrap: anywhere; }
+.basemap-row__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; flex: 0 1 auto; max-width: 100%; }
+.basemap-row__layer-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.basemap-row__visible { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--fg-muted); white-space: nowrap; }
+@media (max-width: 640px) { .basemap-row__actions { width: 100%; justify-content: flex-start; } }
 
 /* Raster (MBTiles) engine — canvas replaces the SVG base when a raster layer is active */
 .map-canvas-raster {

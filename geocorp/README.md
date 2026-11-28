@@ -164,9 +164,9 @@ resolution, projection accuracy, date and available map features. A terrain
 image is not a numeric elevation dataset and may not include contours, roads or
 labels. Zooming beyond available source detail cannot increase precision.
 
-After download, the satellite view becomes active. The map's Satellite/Terrain
-switch selects the corresponding view from the same package and preserves the
-camera position. From **Offline maps**, export either view as one `.mbtiles`
+After download, the satellite view becomes active. The main map's Satellite and
+Terrain buttons independently show or hide the matching views from the active
+package without resetting the camera. From **Offline maps**, export either view as one `.mbtiles`
 file or import that file on another device, subject to provider licensing.
 GeoCorp reads its additional terrain table; ordinary MBTiles applications may
 show only the satellite table. Removing either view removes the entire paired
@@ -179,12 +179,21 @@ progress. Durable/background automatic resume is not supported.
 
 ## Map overlays and vector imports
 
-Open **Offline maps → Layers** or **Map → Map overlays** to manage the same
-device-local stack. Check multiple layers to composite them; uncheck one to hide
-it without changing another. Adjust opacity, choose a vector color and move
-rasters or vectors up or down together. The selected raster base is below the
-ordered overlays; overlay labels are drawn above their geometry and company
-markers above the map. Visibility, order and color persist on this device.
+On **Offline maps**, each vector and raster row has a **Visible** checkbox,
+✕ to remove it from the stack, and (for imported layers) a trash button beside
+**Use this map**. Select multiple checkboxes to compose those layers. Open
+**Offline maps → Layers** or **Map → Map overlays** for the same device-local
+stack, including opacity, vector color and ordering across raster and vector
+layers. The selected raster base is below the ordered overlays; overlay labels
+are drawn above their geometry and company markers above the map. Visibility,
+order and color persist on this device.
+
+In the main interactive map, **Satellite** and **Terrain** independently toggle
+the currently relevant satellite and terrain sources rather than switching off
+one another. They prefer the selected package and its paired view when available;
+their tooltips identify the affected sources. Other installed packs remain
+independently selectable through the layer manager. Opaque layers can cover
+other visible layers; adjust their order or opacity to see both.
 
 Use ✕ to remove a layer from the stack without deleting its data, then use
 **Add to stack** to restore it. Use the trash button to permanently delete an
