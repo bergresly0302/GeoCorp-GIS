@@ -10,7 +10,7 @@ import {
   BASE, MAX_K, MIN_K, clusterPoints, defaultView, fitView, fittedProjection, initialOf, markerColor,
   metresPerPixel, project, projectionFor, scaleBar, setBaseProjection, unproject, zoomLevel, type Frame, type View,
 } from './geo'
-import { BASEMAP_EVENT, getActiveBasemap } from '../../lib/basemap'
+import { BASEMAP_EVENT, getActiveBasemap, setActiveBasemapId } from '../../lib/basemap'
 import { GcpPins } from './GcpPins'
 import { lngLatToWebMercator, type ControlPoint } from '../../lib/georef'
 import type { Category, Company, StatusDef } from '../../lib/types'
@@ -568,6 +568,12 @@ export function WorldMap({
             <div className="map-basemap-badge" role="note">
               <Icon name="layers" size={12} />
               <span className="t-xs">{t('map.customBasemap', 'Custom map: {name}').replace('{name}', customName)}</span>
+              <button type="button" className="map-basemap-badge__clear"
+                aria-label={t('map.useBundled', 'Use the built-in map')}
+                title={t('map.useBundled', 'Use the built-in map')}
+                onClick={() => { setActiveBasemapId(null) }}>
+                <Icon name="x" size={11} />
+              </button>
             </div>
           )}
 

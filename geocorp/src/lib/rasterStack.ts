@@ -15,6 +15,13 @@ export function paintLayerStack(stack: DrawingLayer[], baseId: string | null, dr
   drawLabels(vectors)
 }
 
+/** The background is independent: every enabled overlay keeps its own order,
+ * opacity and visibility even when the background source changes. */
+export function paintIndependentMap(background: RasterLayer, stack: DrawingLayer[], drawBackground: (layer: RasterLayer) => void, drawRaster: (item: RasterOverlay) => void, drawVector: (item: VectorOverlay) => void, drawLabels: (items: VectorOverlay[]) => void): void {
+  drawBackground(background)
+  paintLayerStack(stack, null, drawRaster, drawVector, drawLabels)
+}
+
 export interface RasterTileWindow {
   zoom: number
   pixelSize: number

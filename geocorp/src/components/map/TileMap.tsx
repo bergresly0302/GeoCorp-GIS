@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { Icon } from '../ui/Icon'
 import { MapPopup } from './MapPopup'
 import { initialOf, markerColor } from './geo'
-import { getTileBytes, type RasterLayer } from '../../lib/rasterLayers'
+import { getTileBytes, setActiveRasterId, type RasterLayer } from '../../lib/rasterLayers'
 import { GcpPins } from './GcpPins'
 import { lngLatToWebMercator, type ControlPoint } from '../../lib/georef'
 import type { Category, Company, StatusDef } from '../../lib/types'
@@ -12,7 +12,7 @@ import { categoryLabel } from '../../lib/categoryLabels'
 import { drawVectorOverlays, type VectorOverlay } from '../../lib/vectorOverlays'
 import { rasterZoomBounds } from '../../lib/mapZoom'
 import type { RasterOverlay } from './useRasterOverlays'
-import { paintLayerStack, rasterTileWindow, type DrawingLayer } from '../../lib/rasterStack'
+import { paintIndependentMap, paintLayerStack, rasterTileWindow, type DrawingLayer } from '../../lib/rasterStack'
 
 /**
  * Google-Maps-style offline raster engine.
@@ -87,6 +87,10 @@ interface Props {
   baseInStack?: boolean
   /** False when a raster is used only to establish a shared coordinate grid. */
   anchorIsBase?: boolean
+  /** Draw the selected background separately from all enabled overlays. */
+  independentBackground?: boolean
+  /** Keep the same center and zoom when the background changes. */
+  preserveViewOnLayerChange?: boolean
   /** A single location pin (e.g. the form's chosen coordinate), screen-projected. */
   pin?: { lat: number; lng: number } | null
   /** Control points captured on the canvas (persisted by the caller). */
@@ -101,6 +105,7 @@ export function TileMap({
   showMarkers = true, height = 560, variant = 'full', focusToken = 0,
   suppressPopup = false, onDetails, onEdit, canEdit = true,
   controlPoints = [], captureMode = false, onCapture, pin = null, controls, overlays, rasterOverlays, drawingStack, baseInStack = true, anchorIsBase = true,
+  independentBackground = false, preserveViewOnLayerChange = false,
 }: Props) {
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
@@ -129,9 +134,10 @@ export function TileMap({
     tileQueue.current.clear()
     tileMissing.current.clear()
     if (appliedLayerRef.current?.id !== layer.id) {
-      const samePackage = Boolean(layer.packageId && appliedLayerRef.current?.packageId === layer.packageId)
+      const previousLayer = appliedLayerRef.current
+      const samePackage = Boolean(layer.packageId && previousLayer?.packageId === layer.packageId)
       appliedLayerRef.current = { id: layer.id, packageId: layer.packageId }
-      if (!samePackage) setView(viewFor(layer))
+      if (!samePackage && (!preserveViewOnLayerChange || !previousLayer)) setView(viewFor(layer))
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [layer.id])
@@ -152,9 +158,9 @@ export function TileMap({
 
   // Source zooms above 21 remain reachable, subject to numeric safety.
   const baseSetting = rasterOverlays?.find((item) => item.layer.id === layer.id)
-  const baseVisible = anchorIsBase && baseInStack && (baseSetting?.visible ?? true)
-  const baseOpacity = baseSetting?.opacity ?? 1
-  const visibleRasters = useMemo(() => (rasterOverlays ?? []).filter((item) => item.visible && item.opacity > 0 && (!anchorIsBase || item.layer.id !== layer.id)), [rasterOverlays, layer.id, anchorIsBase])
+  const baseVisible = anchorIsBase && (independentBackground || (baseInStack && (baseSetting?.visible ?? true)))
+  const baseOpacity = independentBackground ? 1 : baseSetting?.opacity ?? 1
+  const visibleRasters = useMemo(() => (rasterOverlays ?? []).filter((item) => item.visible && item.opacity > 0 && (independentBackground || !anchorIsBase || item.layer.id !== layer.id)), [rasterOverlays, layer.id, anchorIsBase, independentBackground])
   const zoomBounds = useMemo(() => {
     const shown = [...(baseVisible && baseOpacity > 0 ? [layer] : []), ...visibleRasters.map((item) => item.layer)]
     return rasterZoomBounds(shown.length ? Math.min(...shown.map((item) => item.minZoom)) : 0, shown.length ? Math.max(...shown.map((item) => item.maxZoom)) : layer.maxZoom)
@@ -270,19 +276,22 @@ export function TileMap({
       }
       ctx.restore()
     }
-    if (baseVisible && baseOpacity > 0) drawRaster(layer, baseOpacity, true)
     const projectOverlay = (lng: number, lat: number): [number, number] => [lngToWorldX(lng, view.zoom) - left, latToWorldY(lat, view.zoom) - top]
-    if (drawingStack) {
-      paintLayerStack(drawingStack, anchorIsBase ? layer.id : null,
-        (item) => drawRaster(item.layer, item.opacity, false),
-        (item) => drawVectorOverlays(ctx, [item], projectOverlay, worldSize(view.zoom), 'geometry'),
-        (items) => drawVectorOverlays(ctx, items, projectOverlay, worldSize(view.zoom), 'labels'))
+    const paintRaster = (item: RasterOverlay) => drawRaster(item.layer, item.opacity, false)
+    const paintVector = (item: VectorOverlay) => drawVectorOverlays(ctx, [item], projectOverlay, worldSize(view.zoom), 'geometry')
+    const paintLabels = (items: VectorOverlay[]) => drawVectorOverlays(ctx, items, projectOverlay, worldSize(view.zoom), 'labels')
+    if (drawingStack && independentBackground && baseVisible) {
+      paintIndependentMap(layer, drawingStack, (background) => drawRaster(background, 1, true), paintRaster, paintVector, paintLabels)
+    } else if (drawingStack) {
+      if (baseVisible && baseOpacity > 0) drawRaster(layer, baseOpacity, true)
+      paintLayerStack(drawingStack, anchorIsBase ? layer.id : null, paintRaster, paintVector, paintLabels)
     } else {
+      if (baseVisible && baseOpacity > 0) drawRaster(layer, baseOpacity, true)
       visibleRasters.forEach(({ layer: source, opacity }) => drawRaster(source, opacity, false))
       if (overlays?.length) drawVectorOverlays(ctx, overlays, projectOverlay, worldSize(view.zoom))
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [size, view, layer, tilesVersion, overlays, visibleRasters, baseVisible, baseOpacity, drawingStack, anchorIsBase])
+  }, [size, view, layer, tilesVersion, overlays, visibleRasters, baseVisible, baseOpacity, drawingStack, anchorIsBase, independentBackground])
 
   /* ------------------------------ Markers ------------------------------- */
   const located = useMemo(
@@ -652,6 +661,12 @@ export function TileMap({
           <div className="map-basemap-badge" role="note">
             <Icon name="layers" size={12} />
             <span className="t-xs">{layer.name}</span>
+            <button type="button" className="map-basemap-badge__clear"
+              aria-label={t('map.useBundled', 'Use the built-in map')}
+              title={t('map.useBundled', 'Use the built-in map')}
+              onClick={() => setActiveRasterId(null)}>
+              <Icon name="x" size={11} />
+            </button>
           </div>
 
           </>)}

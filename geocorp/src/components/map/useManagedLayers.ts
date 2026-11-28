@@ -27,13 +27,8 @@ export function useManagedLayers() {
   }), [layout.items, raster.overlays, vector.overlays])
   const displayedRasters = drawingStack.flatMap((v) => v.kind === 'raster' ? [v.item] : [])
   const displayedVectors = drawingStack.flatMap((v) => v.kind === 'vector' ? [v.item] : [])
-  const activateRaster = useCallback((id: string) => {
-    const entry = layout.items.find((v) => v.kind === 'raster' && v.id === id)
-    if (entry && !entry.inStack) layout.patch(entry.key, { inStack: true })
-    const current = raster.overlays.find((entry) => entry.layer.id === id)
-    raster.update(id, { visible: true, ...(current?.opacity === 0 ? { opacity: 1 } : {}) })
-    setActiveRasterId(id)
-  }, [layout.items, layout.patch, raster.update, raster.overlays])
+  // Choosing a background never changes any layer's visibility or stack settings.
+  const activateRaster = useCallback((id: string) => setActiveRasterId(id), [])
   return { rasterLayers, activeLayer, activeId, raster, vector, layout, drawingStack, displayedRasters, displayedVectors, worldBaseVisible, setWorldBaseVisible, activateRaster }
 }
 export type ManagedLayers = ReturnType<typeof useManagedLayers>

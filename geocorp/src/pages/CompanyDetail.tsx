@@ -8,6 +8,7 @@ import { HealthRing } from '../components/ui/charts'
 import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
 import { TileMap } from '../components/map/TileMap'
+import { BasemapToggle } from '../components/map/BasemapToggle'
 import { useRasterLayers } from '../components/map/useRasterLayers'
 import { PhotoGallery } from '../components/map/PhotoGallery'
 import { useStore } from '../lib/store'
@@ -239,7 +240,7 @@ export function CompanyDetail() {
                         suppressPopup
                       />
                     )}
-
+                    <BasemapToggle className="basemap-toggle--overlay" />
                   </div>
                   <div className="detail-grid" style={{ padding: 'var(--sp-5)' }}>
                     {detailRow(t('detail.coordinates'), coord(company.lat, company.lng))}

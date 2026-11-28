@@ -11,9 +11,10 @@ export function useRasterOverlays(layers: RasterLayer[], activeId: string | null
     try {
       const current = localStorage.getItem(KEY)
       if (current !== null) return normalizeOverlaySettings(JSON.parse(current))
-      const old = normalizeOverlaySettings(JSON.parse(localStorage.getItem(OLD_KEY) || '[]'))
-      // The previously selected base was always visible regardless of v1 settings.
-      if (!activeId) return old
+      const previous = localStorage.getItem(OLD_KEY)
+      const old = normalizeOverlaySettings(JSON.parse(previous || '[]'))
+      // Only migrate an existing v1 base; a new background is not implicitly an overlay.
+      if (!activeId || previous === null) return old
       const migrated = mergeRetainedOverlaySettings(old, [activeId])
       return migrated.map((item) => item.id === activeId ? { ...item, visible: true, opacity: 1 } : item)
     } catch { return [] }

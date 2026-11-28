@@ -22,7 +22,7 @@ npm run test:i18n  # dictionary parity, interpolation and literal-key checks
 npm run test:offline-sample # two-layer sample integrity and tile lookup
 npm run test:paired-download # paired download, byte preservation and lifecycle
 npm run test:vector-overlays # overlay ordering, projection and zoom checks
-npm run test:layer-ui      # checks that removed layer controls stay out of the UI
+npm run test:layer-ui      # jsdom layer controls, order and persistence
 npm run test:service-worker # cache isolation and offline fallback
 npm run test:built-offline # simulate offline access to the last production build
 npm run test:form-design # company form presentation/merge checks
@@ -164,10 +164,12 @@ resolution, projection accuracy, date and available map features. A terrain
 image is not a numeric elevation dataset and may not include contours, roads or
 labels. Zooming beyond available source detail cannot increase precision.
 
-After download, the satellite view becomes active. From **Offline maps**, export
-an imported package as one `.mbtiles` file or import it on another device,
-subject to provider licensing. GeoCorp reads its additional terrain table;
-ordinary MBTiles applications may show only the satellite table.
+After download, the satellite background becomes active. Use Satellite or
+Terrain in the main map to switch backgrounds; enabled overlays keep their
+visibility, order and opacity. From **Offline maps**, export either view as one
+`.mbtiles` file or import it on another device, subject to provider licensing.
+GeoCorp reads its additional terrain table; ordinary MBTiles applications may
+show only the satellite table. Deleting either view removes the paired package.
 Browser storage is quota-limited and can be cleared or evicted; retain
 an authorized export and test offline startup after installation. Transient
 network/HTTP 408, 429 and 5xx failures are retried up to three times while the
@@ -177,13 +179,26 @@ progress. Durable/background automatic resume is not supported.
 
 ## Map overlays and vector imports
 
-Layer-management controls, including visibility, source selection, stacking and
-deletion, are not exposed in the interface. Existing stored map data and display
-preferences are not deleted or reset by this change. Map imports, downloads and
-exports remain available; imports can change the active map automatically.
-The main map may still render previously saved overlay preferences. Vector mode
-shows Natural Earth boundaries; there is no separate reference-boundary layer
-in the raster renderer. Layer composition is visual, not a merged GIS dataset.
+Choose **Manage layers** beside **Use this map** on Offline Maps, or in the
+interactive map toolbar. Each imported or bundled layer has its own visibility
+checkbox, opacity and reversible ✕ removal from the display stack. Multiple
+raster and vector overlays can be enabled together and ordered. Stored layers
+removed with ✕ can be added back with their settings intact. Imported layers
+also have a trash action, which asks for confirmation and then deletes the stored
+map data (requires map deletion permission). Paired raster views are stored in
+one package and are deleted together. Bundled demo data and the Natural Earth
+base are part of the app and cannot currently be permanently deleted.
+
+The Satellite and Terrain controls choose the background, separately from the
+layer stack. Switching background leaves enabled layers, styling and camera
+position unchanged. When the same raster is selected as both a background and
+an overlay, its overlay toggle controls only the overlay; changing the background
+is separate. An opaque overlay can cover the background or another layer, so
+adjust opacity or ordering when needed. The main map draws overlay labels above
+geometries and company markers above the map. Composition is visual, not a
+merged GIS export. The raster renderer does not provide a separate reference
+boundary layer. **Use this map** on Offline Maps selects a vector basemap for
+other previews; enable imported vectors in **Manage layers** for the main map.
 
 The vector importer accepts GeoJSON, TopoJSON, KML and GPX by content (not just
 extension). It retains each newly imported original file for export, alongside a
@@ -201,14 +216,15 @@ support and advanced styling remain future work.
 
 1. Open **Offline maps**. Use **Import map** for supported GeoJSON, TopoJSON,
    KML or GPX. Each file becomes one vector overlay, even when it contains many
-   features.
+   features. Reimport separate files if independent layer controls are needed.
 2. Use **Import MBTiles** for raster MBTiles with Web Mercator 256 × 256
    JPEG/PNG/WebP tiles. The importer checks a sample tile; this is not complete
    validation of every tile. A GeoCorp paired package exposes two views, but is
    not a standard two-layer MBTiles package. Original imported vector files and
    raster packages can be exported from Offline maps where available.
-3. Check coverage, alignment, attribution and data licensing before relying on
-   or redistributing a map. Layer-management controls are not currently shown.
+3. Open **Offline maps → Manage layers** (or **Map → Manage layers**) to activate,
+   combine, order, hide or remove layers. Check coverage, alignment,
+   attribution and data licensing before relying on or redistributing a map.
 
 | Format | Direct map-layer import today | Practical route |
 | --- | --- | --- |

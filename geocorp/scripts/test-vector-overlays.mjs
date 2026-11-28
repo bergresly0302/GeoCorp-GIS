@@ -14,7 +14,7 @@ const compile = (path) => ts.transpileModule(readFileSync(path, 'utf8'), { compi
 const moduleFrom = (source) => import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 const { normalizeOverlaySettings, mergeOverlaySettings, mergeRetainedOverlaySettings, moveAvailableOverlaySetting, moveOverlaySetting, drawVectorOverlays } = await moduleFrom(compile('src/lib/vectorOverlays.ts'))
 const { rasterZoomBounds } = await moduleFrom(compile('src/lib/mapZoom.ts'))
-const { rasterTileWindow, paintLayerStack } = await moduleFrom(compile('src/lib/rasterStack.ts'))
+const { rasterTileWindow, paintLayerStack, paintIndependentMap } = await moduleFrom(compile('src/lib/rasterStack.ts'))
 const painted = []
 paintLayerStack([
   { kind: 'raster', item: { layer: { id: 'base' }, visible: true, opacity: 1 } },
@@ -23,6 +23,15 @@ paintLayerStack([
   { kind: 'vector', item: { id: 'hidden', visible: false, opacity: 1 } },
 ], 'base', (v) => painted.push(v.layer.id), (v) => painted.push(v.id), (vs) => painted.push(`labels:${vs.map((v) => v.id).join(',')}`))
 assert.deepEqual(painted, ['roads', 'terrain', 'labels:roads'], 'mixed geometries are painted in stack order, labels last, hidden and base excluded')
+const overlays = [
+  { kind: 'raster', item: { layer: { id: 'imagery' }, visible: true, opacity: 0.4 } },
+  { kind: 'vector', item: { id: 'roads', visible: true, opacity: 0.7 } },
+  { kind: 'vector', item: { id: 'disabled', visible: false, opacity: 1 } },
+]
+const paintMode = (id) => { const calls = []; paintIndependentMap({ id }, overlays, (v) => calls.push(`background:${v.id}`), (v) => calls.push(`${v.layer.id}:${v.opacity}`), (v) => calls.push(`${v.id}:${v.opacity}`), (vs) => calls.push(`labels:${vs.map((v) => v.id).join(',')}`)); return calls }
+assert.deepEqual(paintMode('satellite'), ['background:satellite', 'imagery:0.4', 'roads:0.7', 'labels:roads'])
+assert.deepEqual(paintMode('terrain'), ['background:terrain', 'imagery:0.4', 'roads:0.7', 'labels:roads'], 'background switches preserve actual overlay paint order and appearance')
+
 const lower = rasterTileWindow({ minZoom: 0, maxZoom: 2 }, 4, 1024, 1024, 500, 500)
 const upper = rasterTileWindow({ minZoom: 0, maxZoom: 4 }, 4, 1024, 1024, 500, 500)
 assert.equal(lower.minX * lower.pixelSize, upper.minX * upper.pixelSize, 'different source zooms align on shared world coordinates')

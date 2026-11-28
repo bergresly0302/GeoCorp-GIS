@@ -3,13 +3,16 @@ import { useT } from '../../lib/i18n'
 import { pickLayerForKind } from '../../lib/rasterLayers'
 import { CoordinatePicker } from './CoordinatePicker'
 import { TileMap } from './TileMap'
+import { BasemapToggle } from './BasemapToggle'
 import { useRasterLayers } from './useRasterLayers'
 
 /**
  * Imagery location picker for the company form — the same offline Satellite /
  * Terrain map used everywhere else, with click-to-place semantics.
  *
- * Clicking (or dragging) drops the WGS 84 pin on the shared raster engine.
+ * Clicking (or dragging) drops the WGS 84 pin; the tile pyramid, projection and
+ * the Satellite ⇄ Terrain switch all come from the shared raster engine, so
+ * what the user sees here matches /map, the dashboard and the detail page.
  * Falls back to the plain vector picker when no MBTiles/raster pack is
  * installed on this device.
  */
@@ -51,7 +54,7 @@ export function ImageryPicker({
           onCapture={(lngV, latV) => pick(latV, lngV)}
           pin={lat !== null && lng !== null ? { lat, lng } : null}
         />
-
+        <BasemapToggle className="basemap-toggle--overlay" />
         <div className="picker__hint">
           <Icon name="pin" size={11} />
           {lat !== null && lng !== null
