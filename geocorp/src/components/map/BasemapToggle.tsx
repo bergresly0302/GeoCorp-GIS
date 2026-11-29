@@ -1,15 +1,15 @@
 import clsx from 'clsx'
 import { Icon } from '../ui/Icon'
 import { useT } from '../../lib/i18n'
-import { pickLayerForKind, setActiveRasterId } from '../../lib/rasterLayers'
+import { getActiveBackgroundKind, pickLayerForKind, setActiveRasterId } from '../../lib/rasterLayers'
 import { useRasterLayers } from './useRasterLayers'
 
 /**
  * Satellite ⇄ Terrain quick switch, overlaid on every map viewer.
  *
  * One shared choice for the whole app (the active raster layer id, device-local):
- * tapping a segment prefers the matching view in the active paired package;
- * otherwise it falls back to another installed layer of the selected kind.
+ * tapping a segment uses its explicitly assigned source if present; otherwise
+ * it prefers the matching view in the active paired package or a default.
  * A kind with no installed pack stays disabled until one is imported (Manage
  * offline maps). Rendering the toggle does NOT force a choice — viewers keep
  * whatever basemap is active; the toggle simply drives it.
@@ -19,11 +19,14 @@ export function BasemapToggle({ className, onSelect }: { className?: string; onS
   const { layers, activeLayer } = useRasterLayers()
   const satellite = pickLayerForKind(layers, 'satellite', activeLayer)
   const terrain = pickLayerForKind(layers, 'terrain', activeLayer)
-  const kind = activeLayer?.kind === 'terrain' || activeLayer?.kind === 'satellite' ? activeLayer.kind : null
+  const kind = getActiveBackgroundKind(activeLayer?.id ?? null)
+    ?? (activeLayer?.id === satellite?.id && activeLayer?.id !== terrain?.id ? 'satellite'
+      : activeLayer?.id === terrain?.id && activeLayer?.id !== satellite?.id ? 'terrain'
+        : activeLayer?.kind === 'terrain' || activeLayer?.kind === 'satellite' ? activeLayer.kind : null)
 
   const pick = (target: 'satellite' | 'terrain') => {
     const layer = target === 'satellite' ? satellite : terrain
-    if (layer) onSelect ? onSelect(layer.id) : setActiveRasterId(layer.id)
+    if (layer) onSelect ? onSelect(layer.id) : setActiveRasterId(layer.id, target)
   }
 
   const btn = (target: 'satellite' | 'terrain', icon: 'image' | 'layers', label: string, layer: typeof satellite) => (
@@ -32,7 +35,7 @@ export function BasemapToggle({ className, onSelect }: { className?: string; onS
       className={clsx('basemap-toggle__btn', kind === target && 'basemap-toggle__btn--on')}
       aria-pressed={kind === target}
       disabled={!layer}
-      title={layer ? label : t('imagery.unavailable', 'No offline pack installed — import one from Offline maps')}
+      title={layer ? `${label} — ${layer.name}` : t('imagery.unavailable', 'No offline pack installed — import one from Offline maps')}
       onClick={() => pick(target)}
     >
       <Icon name={icon} size={13} />

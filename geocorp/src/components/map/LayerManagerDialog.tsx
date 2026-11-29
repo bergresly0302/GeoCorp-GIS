@@ -5,6 +5,7 @@ import { useT } from '../../lib/i18n'
 import { removeBasemap } from '../../lib/basemap'
 import { removeLayer, type RasterLayer } from '../../lib/rasterLayers'
 import { LayerRowControls } from './LayerRowControls'
+import { BackgroundSourceSelectors } from './BackgroundSourceSelectors'
 import type { ManagedLayers } from './useManagedLayers'
 
 /** A simple list of independent layer actions, available directly on the map. */
@@ -18,6 +19,7 @@ export function LayerManagerDialog({ state, open, onClose, onImport, onZoom }: {
     <Modal open={open && !removing} onClose={onClose} title={t('overlays.layersButton', 'Layers')}
       footer={<><Button variant="secondary" onClick={onImport}>{t('overlays.import', 'Import a map')}</Button><Button variant="primary" onClick={onClose}>{t('action.done', 'Done')}</Button></>}>
       <div className="stack-3">
+        <BackgroundSourceSelectors layers={state.rasterLayers} />
         <p className="t-xs t-subtle">{t('overlays.simpleHelp', 'Use each map independently. Background selection is separate; an opaque layer may cover layers below it.')}</p>
         {state.layout.items.map((entry) => {
           const raster = entry.kind === 'raster' ? state.raster.overlays.find((v) => v.layer.id === entry.id) : undefined

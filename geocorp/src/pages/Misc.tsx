@@ -22,6 +22,7 @@ import {
 import { downloadBlob } from '../lib/dataExchange'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerRowControls } from '../components/map/LayerRowControls'
+import { BackgroundSourceSelectors } from '../components/map/BackgroundSourceSelectors'
 
 /* ------------------------------- Offline maps ------------------------------ */
 
@@ -306,6 +307,10 @@ export function OfflineMaps() {
             })}
           </div>
         )}
+      </Card>
+
+      <Card title={t('raster.backgroundSources', 'Satellite and Terrain sources')}>
+        <BackgroundSourceSelectors layers={rasterLayers} />
       </Card>
 
       <Card

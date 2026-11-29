@@ -198,6 +198,15 @@ remain cached. Its other bundled views are unaffected. Clearing site storage
 restores the default bundled list. Natural Earth is an app background and cannot
 be permanently deleted through the browser.
 
+To use an imported raster as a Satellite or Terrain background, open **Offline
+maps → Satellite and Terrain sources** (or **Map → Layers**), and select the
+raster for each source. Then choose **Satellite** or **Terrain** on the map.
+The two choices are device-local; **Automatic** restores the paired/bundled
+fallback. Assigning a layer does not change its data or make terrain from a
+satellite image. Vector imports remain independent overlays, not raster
+backgrounds. Removing an assigned raster clears that assignment. Paired imported
+views are selectable individually but share a package for deletion.
+
 Satellite and Terrain choose a background separately from overlay actions.
 Switching backgrounds preserves layer settings and camera position. If a raster
 is both the background and an overlay, turning off the overlay does not hide the

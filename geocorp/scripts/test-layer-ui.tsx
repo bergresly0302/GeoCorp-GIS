@@ -8,7 +8,9 @@ import { useRasterOverlays } from '../src/components/map/useRasterOverlays'
 import { useStackLayout } from '../src/components/map/useStackLayout'
 import { LayerRowControls } from '../src/components/map/LayerRowControls'
 import { BasemapToggle } from '../src/components/map/BasemapToggle'
-import { bundledLayers, getActiveRasterId, listLayers, setActiveRasterId } from '../src/lib/rasterLayers'
+import { BackgroundSourceSelectors } from '../src/components/map/BackgroundSourceSelectors'
+import { useRasterLayers } from '../src/components/map/useRasterLayers'
+import { bundledLayers, getActiveRasterId, getBackgroundSources, listLayers, removeLayer, setActiveRasterId } from '../src/lib/rasterLayers'
 import { indexedDB } from 'fake-indexeddb'
 import { LayerManagerDialog } from '../src/components/map/LayerManagerDialog'
 import { useManagedLayers } from '../src/components/map/useManagedLayers'
@@ -60,7 +62,54 @@ assert.equal(localStorage.getItem('geocorp.map.vector-overlays.v1'), savedVector
 await act(async () => { quick('Satellite').click(); await new Promise((resolve) => setTimeout(resolve, 20)) })
 assert.equal(getActiveRasterId(), 'bundled-eilat-satellite')
 await act(async () => quickRoot.unmount())
-console.log('Layer manager, inline row and background switching passed (jsdom).')
+
+// Exercise real selectors and toggle against two already-imported custom records.
+const db = await new Promise<IDBDatabase>((resolve, reject) => { const req = indexedDB.open('geocorp-raster', 1); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error) })
+await new Promise<void>((resolve, reject) => {
+  const tx = db.transaction('layers', 'readwrite')
+  const store = tx.objectStore('layers')
+  for (const [id, name] of [['custom-satellite', 'My satellite'], ['custom-terrain', 'My terrain']]) store.put({ ...meta, id, name, data: new Blob(['map']) })
+  tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error)
+})
+db.close()
+function SourceHarness() {
+  const { layers } = useRasterLayers()
+  return <><BackgroundSourceSelectors layers={layers} /><BasemapToggle /></>
+}
+const sourcesRoot = createRoot(host)
+await act(async () => sourcesRoot.render(<I18nProvider><SourceHarness /></I18nProvider>))
+await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)) })
+const source = (label: string) => document.querySelector(`select[aria-label="${label} source"]`) as HTMLSelectElement
+const selectSource = async (label: string, value: string) => act(async () => { const element = source(label); element.value = value; Simulate.change(element); await new Promise((resolve) => setTimeout(resolve, 20)) })
+const oldActive = getActiveRasterId()
+await selectSource('Satellite', 'custom-satellite')
+await selectSource('Terrain', 'custom-terrain')
+assert.equal(getActiveRasterId(), oldActive, 'source assignment does not switch the background')
+assert.deepEqual(getBackgroundSources(), { satellite: 'custom-satellite', terrain: 'custom-terrain' })
+await act(async () => { quick('Satellite').click(); await new Promise((resolve) => setTimeout(resolve, 20)) })
+assert.equal(getActiveRasterId(), 'custom-satellite', 'satellite button uses an imported custom layer')
+assert.equal(quick('Satellite').getAttribute('aria-pressed'), 'true')
+await act(async () => { quick('Terrain').click(); await new Promise((resolve) => setTimeout(resolve, 20)) })
+assert.equal(getActiveRasterId(), 'custom-terrain', 'terrain button uses its assigned imported custom layer')
+assert.equal(quick('Terrain').getAttribute('aria-pressed'), 'true')
+assert.equal(localStorage.getItem('geocorp.map.raster-overlays.v2'), savedRaster, 'source choices and background switches preserve overlays')
+assert.equal(localStorage.getItem('geocorp.map.vector-overlays.v1'), savedVector)
+await act(async () => sourcesRoot.unmount())
+const restoredSourcesRoot = createRoot(host)
+await act(async () => restoredSourcesRoot.render(<I18nProvider><SourceHarness /></I18nProvider>))
+await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)) })
+assert.equal(source('Satellite').value, 'custom-satellite', 'assignments survive a remount')
+assert.equal(source('Terrain').value, 'custom-terrain')
+await selectSource('Satellite', 'custom-terrain')
+await act(async () => { quick('Satellite').click(); await new Promise((resolve) => setTimeout(resolve, 20)) })
+assert.equal(quick('Satellite').getAttribute('aria-pressed'), 'true', 'same source in both slots still highlights the selected button')
+assert.equal(quick('Terrain').getAttribute('aria-pressed'), 'false')
+await act(async () => { await removeLayer('custom-terrain'); await new Promise((resolve) => setTimeout(resolve, 30)) })
+assert.deepEqual(getBackgroundSources(), {}, 'deletion clears all references to the removed source')
+assert.equal(source('Satellite').value, '')
+await act(async () => restoredSourcesRoot.unmount())
+await removeLayer('custom-satellite')
+console.log('Layer actions, imported background source assignments, and background switching passed (jsdom + IndexedDB).')
 
 // Exercise the real confirmation flow against IndexedDB, not just callbacks.
 

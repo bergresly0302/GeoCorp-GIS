@@ -28,7 +28,8 @@ export function ImageryPicker({
   const { layers, activeLayer } = useRasterLayers()
   const satellite = pickLayerForKind(layers, 'satellite', activeLayer)
   const terrain = pickLayerForKind(layers, 'terrain', activeLayer)
-  const imagery = layers.find((l) => l.id === activeLayer?.id && (l.kind === 'satellite' || l.kind === 'terrain')) ?? satellite ?? terrain
+  // An explicitly assigned source can have the original "custom" kind.
+  const imagery = activeLayer ?? satellite ?? terrain
 
   const pick = (latV: number, lngV: number) =>
     onChange(Number(Math.max(-90, Math.min(90, latV)).toFixed(6)), Number(Math.max(-180, Math.min(180, lngV)).toFixed(6)))

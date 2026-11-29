@@ -37,6 +37,10 @@ export interface RasterLayer {
 const IDB_NAME = 'geocorp-raster'
 const IDB_STORE = 'layers'
 const ACTIVE_KEY = 'geocorp.raster.active.v1'
+const SOURCE_KEY = 'geocorp.raster.background-sources.v1'
+const ACTIVE_KIND_KEY = 'geocorp.raster.active-background-kind.v1'
+export type BackgroundKind = 'satellite' | 'terrain'
+export type BackgroundSources = Partial<Record<BackgroundKind, string>>
 const REMOVED_BUNDLED_KEY = 'geocorp.raster.removed-bundled.v1'
 /** Set the first time the active raster id is set/cleared explicitly — stops the imagery default from re-applying. */
 const IMAGERY_AUTO_KEY = 'geocorp.imagery.auto.v1'
@@ -110,13 +114,50 @@ export const bundledLayers = (): RasterLayer[] => {
 export const getActiveRasterId = (): string | null => {
   try { return localStorage.getItem(ACTIVE_KEY) || null } catch { return null }
 }
-export const setActiveRasterId = (id: string | null) => {
+export const setActiveRasterId = (id: string | null, kind?: BackgroundKind) => {
   try {
     if (id) localStorage.setItem(ACTIVE_KEY, id)
     else localStorage.removeItem(ACTIVE_KEY)
+    if (id && kind) localStorage.setItem(ACTIVE_KIND_KEY, JSON.stringify({ id, kind }))
+    else localStorage.removeItem(ACTIVE_KIND_KEY)
     localStorage.setItem(IMAGERY_AUTO_KEY, '1')
   } catch { /* private mode */ }
   announceRaster()
+}
+
+/** Explicit device-local source choices; assigning a source does not switch the map. */
+export const getBackgroundSources = (): BackgroundSources => {
+  try {
+    const value = JSON.parse(localStorage.getItem(SOURCE_KEY) || '{}')
+    return {
+      ...(typeof value?.satellite === 'string' && value.satellite ? { satellite: value.satellite } : {}),
+      ...(typeof value?.terrain === 'string' && value.terrain ? { terrain: value.terrain } : {}),
+    }
+  } catch { return {} }
+}
+export const setBackgroundSource = (kind: BackgroundKind, id: string | null): void => {
+  const next = getBackgroundSources()
+  if (id) next[kind] = id
+  else delete next[kind]
+  // Do not silently claim an assignment succeeded if storage is unavailable.
+  localStorage.setItem(SOURCE_KEY, JSON.stringify(next))
+  announceRaster()
+}
+export const getActiveBackgroundKind = (id: string | null): BackgroundKind | null => {
+  try {
+    const value = JSON.parse(localStorage.getItem(ACTIVE_KIND_KEY) || 'null')
+    return id && value?.id === id && (value.kind === 'satellite' || value.kind === 'terrain') ? value.kind : null
+  } catch { return null }
+}
+const clearRemovedBackgroundSources = (ids: string[]) => {
+  try {
+    const sources = getBackgroundSources()
+    let changed = false
+    for (const kind of ['satellite', 'terrain'] as const) {
+      if (sources[kind] && ids.includes(sources[kind]!)) { delete sources[kind]; changed = true }
+    }
+    if (changed) localStorage.setItem(SOURCE_KEY, JSON.stringify(sources))
+  } catch { /* missing IDs are safely ignored when selecting sources */ }
 }
 
 /**
@@ -137,9 +178,10 @@ export const ensureImageryDefault = async () => {
   } catch { /* private mode / storage unavailable — viewers keep the vector basemap */ }
 }
 
-/** Prefer the matching view of the current package before unrelated layers. */
-export const pickLayerForKind = (layers: RasterLayer[], kind: RasterKind, active?: RasterLayer | null): RasterLayer | null =>
-  (active?.packageId ? layers.find((l) => l.packageId === active.packageId && l.kind === kind) : undefined)
+/** Explicit assignment wins; otherwise prefer a matching paired view, then defaults. */
+export const pickLayerForKind = (layers: RasterLayer[], kind: RasterKind, active?: RasterLayer | null, sources: BackgroundSources = getBackgroundSources()): RasterLayer | null =>
+  ((kind === 'satellite' || kind === 'terrain') && sources[kind] ? layers.find((l) => l.id === sources[kind]) : undefined)
+  ?? (active?.packageId ? layers.find((l) => l.packageId === active.packageId && l.kind === kind) : undefined)
   ?? layers.find((l) => l.kind === kind && l.builtin) ?? layers.find((l) => l.kind === kind) ?? null
 
 /* --------------------------- IndexedDB --------------------------------- */
@@ -276,12 +318,14 @@ export const removeLayer = async (id: string) => {
     // App assets cannot be deleted from the server by a browser. Persist removal
     // of this one entry without affecting other views that share its file.
     localStorage.setItem(REMOVED_BUNDLED_KEY, JSON.stringify([...new Set([...removedBundled(), id])]))
+    clearRemovedBackgroundSources([id])
     if (getActiveRasterId() === id) setActiveRasterId(null)
     announceRaster()
     return
   }
   const recordId = layer.packageId ?? id
   await idbDelete(recordId)
+  clearRemovedBackgroundSources([recordId, `${recordId}:terrain`])
   const db = dbCache.get(recordId)
   dbCache.delete(recordId)
   if (db) void db.then((opened) => opened.close()).catch(() => {})
