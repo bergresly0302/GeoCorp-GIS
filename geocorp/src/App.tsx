@@ -22,6 +22,8 @@ const Archive = lazy(() => import('./pages/Users').then((m) => ({ default: m.Arc
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const OfflineMaps = lazy(() => import('./pages/Misc').then((m) => ({ default: m.OfflineMaps })))
 const Backup = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Backup })))
+const SocialAdmin = lazy(() => import('./pages/SocialAdmin').then((m) => ({ default: m.SocialAdmin })))
+const Profile = lazy(() => import('./pages/Profile').then((m) => ({ default: m.Profile })))
 const Messages = lazy(() => import('./pages/Messages').then((m) => ({ default: m.Messages })))
 const Notifications = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Notifications })))
 const Help = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Help })))
@@ -148,6 +150,8 @@ export function App() {
         <Route path="audit" element={guard('/audit', <AuditHistory />)} />
         <Route path="reports" element={guard('/reports', <Reports />)} />
         <Route path="archive" element={guard('/archive', <Archive />)} />
+        <Route path="social-admin" element={session?.roleId === 'admin' ? <SocialAdmin /> : <AdministratorOnly />} />
+        <Route path="profile" element={<Profile />} />
         <Route path="messages" element={<Messages />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="settings" element={guard('/settings', <Settings />)} />

@@ -204,23 +204,36 @@ changing those passwords does not make this client-only demo secure.
 
 ## Local profile photos and messages
 
-Choose **Profile photo** from the account menu to upload, replace or remove your
-own JPEG, PNG or WebP photo (up to 2 MiB). It appears in your account avatar and
-is stored in this browser. Storage errors are reported instead of silently
-showing an unsaved photo.
+Use **My profile** or **Profile photo** from the account menu to upload a JPEG,
+PNG or WebP up to 2 MiB. Adjust the square crop using the zoom and position
+sliders, then save, or cancel without replacing the existing photo. The saved
+photo can be replaced or deleted. Photo visibility defaults to **Only me**;
+selecting **Other local users** allows active accounts in this browser to see it
+in messaging. Visibility changes save immediately. This display setting is not
+security: anyone with access to browser storage can inspect the image.
 
-**Messages** in the sidebar supports one-to-one text conversations with active
-local accounts. Sign in as the recipient in this same browser to read and reply;
-messages persist across reloads and update other open tabs. A minimal directory
-of active account names is shown to select a recipient. Suspended or removed
-accounts cannot receive new messages, but existing conversations remain visible
-to their other participants. Demo-only invitation rows are not accounts.
+The local **Messages** section provides inbox, sent, unread, archived and
+contacts views, search, one-to-one text, forwarding, blocking, reporting and one
+JPEG/PNG/WebP/PDF/text attachment up to 512 KiB per message. Only active local
+accounts appear as recipients. Messages and attachment writes can fail when
+browser storage is full. An in-app unread badge updates across tabs; recipients
+mark a conversation read explicitly. "Saved locally" is not a delivery receipt.
+There are no remote notifications, cross-device sync or message requests.
 
-Photos and messages are **local demonstrations**, not private or encrypted:
-anyone with access to this browser's storage can read or modify them. They do
-not synchronize across devices, trigger remote notifications, or survive
-clearing site data. Removing an account does not erase its stored messages or
-photo; clear site data to remove these remnants. Browser storage limits apply.
+Archiving is per account. Deleting a conversation hides its existing messages
+from that account's inbox; it does **not** erase them from storage or the other
+participant's inbox. Blocking is enforced only by the local app. Reports include
+the message text, attachment name and reason, and can be reviewed and resolved
+by local administrators under **Message administration**. Administrators can
+remove local profile photos and use **Users & roles** to suspend accounts. They
+are not offered a view of unreported conversations. Removing an account does
+not erase existing messages, reports or photo remnants; clearing site data does.
+
+**These are local demonstrations, not private, encrypted or secure services.**
+All content and privacy settings can be read or changed by anyone with access
+to browser storage. A backend with authenticated authorization and protected
+storage is necessary for real privacy, delivery and cross-device messaging.
+Browser quotas and eviction apply, and clearing site data removes local content.
 
 ## Map overlays and vector imports
 

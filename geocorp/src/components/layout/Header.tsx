@@ -8,6 +8,7 @@ import { relative } from '../../lib/format'
 import { LANGS, useI18n } from '../../lib/i18n'
 import { endSession } from '../../lib/auth'
 import { OwnAvatar, ProfilePhotoDialog } from '../ProfilePhoto'
+import { useUnreadMessages } from '../../lib/useUnreadMessages'
 import { ChangeOwnPasswordDialog } from '../ChangeOwnPasswordDialog'
 
 export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
@@ -28,6 +29,7 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
     () => notifications.filter((n) => (n.audience !== 'admin' && n.action?.kind !== 'account-approval') || actor.roleId === 'admin'),
     [notifications, actor.roleId],
   )
+  const unreadMessages = useUnreadMessages()
   const unread = visibleNotifications.filter((n) => !n.read).length
 
   /* "/" focuses global search unless the user is typing */
@@ -211,6 +213,9 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         )}
       </Menu>
 
+      <button className="icon-btn pos-rel" type="button" aria-label={t('messages.unreadCount', { count: unreadMessages })} title={t('nav.messages')} onClick={() => navigate('/messages')}>
+        <Icon name="mail" size={17} />{unreadMessages > 0 && <span className="message-header-badge">{unreadMessages}</span>}
+      </button>
       <IconButton name="settings" label={t('nav.settings')} onClick={() => navigate('/settings')} />
 
       <Menu
@@ -233,6 +238,9 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
               </div>
             </div>
             <div className="menu__sep" />
+            <button className="menu__item" onClick={() => { close(); navigate('/profile') }}>
+              <Icon name="user" size={14} /> {t('profile.pageTitle')}
+            </button>
             <button className="menu__item" onClick={() => { close(); setPhotoOpen(true) }}>
               <Icon name="image" size={14} /> {t('profile.title')}
             </button>

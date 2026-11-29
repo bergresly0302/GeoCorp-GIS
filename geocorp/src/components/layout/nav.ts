@@ -6,7 +6,7 @@ export interface NavItem {
   /** Dictionary key for the label (`nav.*`), so navigation follows the language. */
   i18n: string
   icon: IconName
-  badge?: 'pending' | 'conflict' | 'pendingUsers'
+  badge?: 'pending' | 'conflict' | 'pendingUsers' | 'unreadMessages'
   /** Permission codes this destination requires (G-2). */
   permissions: string[]
 }
@@ -50,6 +50,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { to: '/sync', label: 'Sync centre', i18n: 'nav.sync', icon: 'sync', badge: 'pending', permissions: ['sync.manage'] },
       { to: '/users', label: 'Users & roles', i18n: 'nav.users', icon: 'users', badge: 'pendingUsers', permissions: ['settings.users.manage'] },
+      { to: '/social-admin', label: 'Message administration', i18n: 'socialAdmin.title', icon: 'shield', permissions: [] },
       { to: '/reports', label: 'Reports', i18n: 'nav.reports', icon: 'trend', permissions: ['audit.view', 'settings.audit.view'] },
       { to: '/backup', label: 'Backup & restore', i18n: 'nav.backup', icon: 'backup', permissions: ['settings.backup.manage', 'backup.create', 'backup.restore'] },
       { to: '/audit', label: 'Audit history', i18n: 'nav.audit', icon: 'history', permissions: ['audit.view', 'settings.audit.view'] },
@@ -61,7 +62,7 @@ export const navGroups: NavGroup[] = [
     i18n: 'nav.system',
     label: 'System',
     items: [
-      { to: '/messages', label: 'Messages', i18n: 'nav.messages', icon: 'mail', permissions: [] },
+      { to: '/messages', label: 'Messages', i18n: 'nav.messages', icon: 'mail', badge: 'unreadMessages', permissions: [] },
       { to: '/notifications', label: 'Notifications', i18n: 'nav.notifications', icon: 'bell', badge: 'conflict', permissions: [] },
       { to: '/settings', label: 'Settings', i18n: 'nav.settings', icon: 'settings', permissions: ['settings.view', 'settings.organization.manage', 'settings.map.manage', 'settings.sync.manage', 'fields.edit'] },
       { to: '/help', label: 'Help', i18n: 'nav.help', icon: 'help', permissions: [] },

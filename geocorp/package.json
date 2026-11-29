@@ -23,7 +23,7 @@
     "test:form-design": "node scripts/test-company-form-design.mjs",
     "test:interface-design": "node scripts/test-interface-design.mjs",
     "test:shared-ui": "node scripts/test-shared-ui.mjs",
-    "test:social": "node scripts/test-social.mjs"
+    "test:social": "node scripts/test-social.mjs && node scripts/test-social-advanced.mjs"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "2.0.10",

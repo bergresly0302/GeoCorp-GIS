@@ -7,18 +7,20 @@ import { useStore } from '../../lib/store'
 import { OwnAvatar } from '../ProfilePhoto'
 import { useT } from '../../lib/i18n'
 import { orderNavigation } from '../../lib/interfaceDesign'
+import { useUnreadMessages } from '../../lib/useUnreadMessages'
 import { useDialogFocus } from '../ui/useDialogFocus'
 
-function NavRow({ item, pending, conflicts, pendingUsers, collapsed, onNavigate }: {
+function NavRow({ item, pending, conflicts, pendingUsers, unreadMessages, collapsed, onNavigate }: {
   item: (typeof navGroups)[number]['items'][number]
   pending: number
   conflicts: number
   pendingUsers: number
+  unreadMessages: number
   collapsed?: boolean
   onNavigate?: () => void
 }) {
   const t = useT()
-  const badgeValue = item.badge === 'pending' ? pending : item.badge === 'conflict' ? conflicts : item.badge === 'pendingUsers' ? pendingUsers : 0
+  const badgeValue = item.badge === 'pending' ? pending : item.badge === 'conflict' ? conflicts : item.badge === 'pendingUsers' ? pendingUsers : item.badge === 'unreadMessages' ? unreadMessages : 0
   const label = t(item.i18n, item.label)
   return (
     <NavLink
@@ -40,9 +42,10 @@ function NavRow({ item, pending, conflicts, pendingUsers, collapsed, onNavigate 
 export function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
   const { pendingCount, conflictCount, pendingUsers, canAny, interfaceDesign, actor } = useStore()
   const t = useT()
+  const unreadMessages = useUnreadMessages()
   /* Items the signed-in role cannot open are not rendered at all (G-2). */
   const groups = navGroups
-    .map((g) => ({ ...g, items: orderNavigation(g.items.filter((i) => (i.to !== '/users' || actor.roleId === 'admin') && !interfaceDesign.hiddenRoutes.includes(i.to) && canAny(i.permissions as never[])), interfaceDesign.navOrder[g.id] ?? []) }))
+    .map((g) => ({ ...g, items: orderNavigation(g.items.filter((i) => (!['/users', '/social-admin'].includes(i.to) || actor.roleId === 'admin') && !interfaceDesign.hiddenRoutes.includes(i.to) && canAny(i.permissions as never[])), interfaceDesign.navOrder[g.id] ?? []) }))
     .filter((g) => g.items.length > 0)
   return (
     <nav className="sidebar__nav" aria-label={t('nav.overview', 'Main navigation')}>
@@ -57,6 +60,7 @@ export function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () 
               pending={pendingCount}
               conflicts={conflictCount}
               pendingUsers={pendingUsers}
+              unreadMessages={unreadMessages}
               collapsed={collapsed}
               onNavigate={onNavigate}
             />
