@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
 import { Button, EmptyState, Skeleton } from './components/ui/primitives'
@@ -25,8 +25,7 @@ const Backup = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Backu
 const Notifications = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Notifications })))
 const Help = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Help })))
 import { Login } from './pages/Login'
-import { getSession, subscribeAccounts } from './lib/auth'
-import { useStore } from './lib/store'
+import { getSession, subscribeSession } from './lib/auth'
 import { ensureImageryDefault } from './lib/rasterLayers'
 import { ROUTE_PERMISSIONS, type PermissionCode } from './lib/permissions'
 import { useT } from './lib/i18n'
@@ -101,25 +100,18 @@ function NotFound() {
   )
 }
 
+function AdministratorOnly() {
+  const t = useT()
+  return <main className="page"><EmptyState icon="shield" title={t('users.adminOnly', 'Only administrators can manage user accounts.')} text={t('users.adminOnlyHelp', 'Contact an administrator to manage another account.')} /></main>
+}
+
 export function App() {
   useShortcuts()
   useImageryDefault()
   const { pathname } = useLocation()
   const session = getSession()
-  const { applyActor } = useStore()
-  const previousRole = useRef<string | undefined>(undefined)
   const [, refreshSession] = useState(0)
-  useEffect(() => {
-    const refresh = () => refreshSession((n) => n + 1)
-    const onStorage = (event: StorageEvent) => { if (event.key === 'geocorp.session.v1' || event.key === null) refresh() }
-    const unsubscribe = subscribeAccounts(refresh)
-    window.addEventListener('storage', onStorage)
-    return () => { unsubscribe(); window.removeEventListener('storage', onStorage) }
-  }, [])
-  useEffect(() => {
-    if (session && previousRole.current !== session.roleId) applyActor({ name: session.name, email: session.email, roleId: session.roleId })
-    previousRole.current = session?.roleId
-  }, [session?.email, session?.name, session?.roleId, applyActor])
+  useEffect(() => subscribeSession(() => refreshSession((n) => n + 1)), [])
   /* Re-evaluated on every navigation: signing in/out flips the gate at once. */
   void pathname
   return (
@@ -150,7 +142,7 @@ export function App() {
         <Route path="map-data" element={guard('/map-data', <OfflineMaps />)} />
         <Route path="import-export" element={guard('/import-export', <ImportExport />)} />
         <Route path="sync" element={guard('/sync', <Sync />)} />
-        <Route path="users" element={guard('/users', <Users />)} />
+        <Route path="users" element={session?.roleId === 'admin' ? guard('/users', <Users />) : <PermissionGate codes={['settings.users.manage']}><AdministratorOnly /></PermissionGate>} />
         <Route path="backup" element={guard('/backup', <Backup />)} />
         <Route path="audit" element={guard('/audit', <AuditHistory />)} />
         <Route path="reports" element={guard('/reports', <Reports />)} />

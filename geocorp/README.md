@@ -179,20 +179,28 @@ progress. Durable/background automatic resume is not supported.
 
 ## Local user administration
 
-The Users screen lists accounts from the browser's local account store; approved
-registrations and directly added users appear there. Removing an account deletes
-its local login and invalidates its session. **Change password** sets a new
-password on this device and invalidates existing sessions; no reset email is
-sent. Role and suspension changes affect local sign-in. Demo-only rows and
-invitation placeholders are identified separately and do not create sign-in
-accounts or send email. Removing the current account or the last active admin is
-blocked. These actions require the relevant UI permission.
+Only administrators can open the Users screen and manage local accounts, roles,
+password resets and registration approvals. Self-registration requests a viewer
+account; an administrator must approve it before sign-in and can later change its
+role. The role-preview and account-switching controls have been removed.
+
+Every signed-in user can choose **Change your password** in the account menu.
+They must supply the current password, a new password of at least eight
+characters, and confirmation. A successful change invalidates existing local
+sessions and requires signing in again. Sessions are stored per tab; account
+changes are stored locally and apply to sessions on the same browser. No reset
+email is sent. Removing the current account or last active administrator is
+blocked. Invitation and demo-only rows do not create sign-in accounts.
 
 **This is a device-local demonstration, not secure authentication or access
-control.** Its lightweight password hash, client-side guards and role preview
-are unsuitable for real credentials or production use. Do not use real
-passwords. There is no server, shared user directory, email service, or
-cross-device account management. Clearing site storage removes local accounts.
+control.** Browser storage and client-side checks can be inspected and modified;
+the lightweight password hash is not secure. Do not use real passwords or rely
+on this app for account isolation. Real enforcement requires a backend with
+secure password hashing, authenticated sessions and server-side authorization.
+There is no shared user directory, cross-device revocation or email service;
+clearing site storage removes local accounts. A fresh store includes public demo
+credentials (administrator `elena@acme-holding.com`, password `demo1234`);
+changing those passwords does not make this client-only demo secure.
 
 ## Map overlays and vector imports
 

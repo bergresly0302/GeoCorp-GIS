@@ -7,21 +7,23 @@ import { useStore } from '../../lib/store'
 import { initials, relative } from '../../lib/format'
 import { LANGS, useI18n } from '../../lib/i18n'
 import { endSession } from '../../lib/auth'
+import { ChangeOwnPasswordDialog } from '../ChangeOwnPasswordDialog'
 
 export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const navigate = useNavigate()
   const {
     online, setOnline, syncing, lastSyncAt, pendingCount, conflictCount,
     theme, toggleTheme, notifications, markAllRead,
-    actor, roles, setActorRole, permissions,
+    actor, roles, permissions,
   } = useStore()
   const { syncNow } = useStore() as unknown as { syncNow: () => void }
   const { t, lang, setLang } = useI18n()
   const [query, setQuery] = useState('')
+  const [passwordOpen, setPasswordOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   /* Notifications addressed to administrators are hidden from other roles. */
   const visibleNotifications = useMemo(
-    () => notifications.filter((n) => !n.audience || actor.roleId === 'admin'),
+    () => notifications.filter((n) => (n.audience !== 'admin' && n.action?.kind !== 'account-approval') || actor.roleId === 'admin'),
     [notifications, actor.roleId],
   )
   const unread = visibleNotifications.filter((n) => !n.read).length
@@ -122,35 +124,6 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         ))}
       </div>
 
-      {actor.roleId !== 'admin' && (
-        <Menu
-          trigger={(p) => (
-            <button className="status-pill hide-md" data-state="offline" {...p} aria-label={t('header.switchRole')}>
-              <Icon name="shield" size={13} />
-              {t(`role.${actor.roleId}`, roles.find((r) => r.id === actor.roleId)?.name ?? '')}
-              <span className="t-num t-subtle">{permissions.size}</span>
-            </button>
-          )}
-        >
-          {(close) => (
-            <>
-              <div className="menu__label">{t('header.switchRole')}</div>
-              {roles.map((r) => (
-                <button
-                  key={r.id}
-                  className="menu__item"
-                  aria-current={actor.roleId === r.id}
-                  onClick={() => { close(); void setActorRole(r.id) }}
-                >
-                  <Icon name={actor.roleId === r.id ? 'check' : 'shield'} size={14} />
-                  <span style={{ flex: 1 }}>{t(`role.${r.id}`, r.name)}</span>
-                  <span className="t-xs t-subtle t-num">{r.permissions.length}</span>
-                </button>
-              ))}
-            </>
-          )}
-        </Menu>
-      )}
 
       <Menu
         trigger={(p) => (
@@ -258,27 +231,16 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
               </div>
             </div>
             <div className="menu__sep" />
-            <div className="menu__label">{t('header.switchRole')}</div>
-            {roles.map((r) => (
-              <button
-                key={r.id}
-                className="menu__item"
-                aria-current={actor.roleId === r.id}
-                onClick={() => { close(); void setActorRole(r.id) }}
-              >
-                <Icon name={actor.roleId === r.id ? 'check' : 'shield'} size={14} />
-                <span style={{ flex: 1 }}>{t(`role.${r.id}`, r.name)}</span>
-                <span className="t-xs t-subtle t-num">{r.permissions.length}</span>
-              </button>
-            ))}
-            <div className="menu__sep" />
+            <button className="menu__item" onClick={() => { close(); setPasswordOpen(true) }}>
+              <Icon name="shield" size={14} /> {t('users.ownPasswordTitle', 'Change your password')}
+            </button>
             <button className="menu__item" onClick={() => { close(); navigate('/notifications') }}>
               <Icon name="bell" size={14} /> {t('nav.notifications')}
               {unread > 0 && <span className="nav-badge" style={{ marginLeft: 'auto' }}>{unread}</span>}
             </button>
-            <button className="menu__item" onClick={() => { close(); navigate('/users') }}>
-              <Icon name="user" size={14} /> {t('header.profile')}
-            </button>
+            {actor.roleId === 'admin' && <button className="menu__item" onClick={() => { close(); navigate('/users') }}>
+              <Icon name="user" size={14} /> {t('nav.users')}
+            </button>}
             <button className="menu__item" onClick={() => { close(); navigate('/settings') }}>
               <Icon name="settings" size={14} /> {t('nav.settings')}
             </button>
@@ -292,6 +254,8 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           </>
         )}
       </Menu>
+
+      {passwordOpen && <ChangeOwnPasswordDialog onClose={() => setPasswordOpen(false)} />}
 
       {/* The conflict badge is folded into the notifications button below 1180 px,
           so the header never pushes past the viewport. */}

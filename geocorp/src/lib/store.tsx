@@ -25,7 +25,6 @@ import {
   withoutOption,
 } from './customFields'
 import {
-  DEFAULT_ACTOR,
   SEEDED_ROLES,
   canAny,
   permissionsFor,
@@ -37,6 +36,7 @@ import {
   approveAccount,
   countPendingAccounts,
   rejectAccount,
+  getSession, subscribeSession,
   subscribeAccounts,
 } from './auth'
 import { currentLang, translate } from './i18n'
@@ -95,18 +95,10 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
 }
 
 const PREFS_KEY = 'geocorp.prefs.v1'
-const ACTOR_KEY = 'geocorp.actor.v1'
-
-/** The signed-in identity survives reloads, like a real session. */
+/** The actor always comes from the validated signed-in session, never a role preview. */
 function readActor(): Actor {
-  try {
-    const raw = localStorage.getItem(ACTOR_KEY)
-    if (!raw) return DEFAULT_ACTOR
-    const parsed = JSON.parse(raw) as Partial<Actor>
-    return { ...DEFAULT_ACTOR, ...parsed }
-  } catch {
-    return DEFAULT_ACTOR
-  }
+  const session = getSession()
+  return session ? { name: session.name, email: session.email, roleId: session.roleId } : { name: '', email: '', roleId: '' }
 }
 const DATA_KEY = 'geocorp.records.v1'
 const defaultPrefs: Prefs = {
@@ -274,9 +266,6 @@ interface Store {
 
   /* access control */
   actor: Actor
-  /** Apply a signed-in identity (name/email/role) from the auth session. */
-  applyActor: (actor: Actor) => void
-  setActorRole: (roleId: string) => Promise<void>
   roles: RoleDef[]
   setRolePermissions: (roleId: string, permissions: PermissionCode[]) => void
   can: (code: PermissionCode) => boolean
@@ -339,6 +328,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const companiesRef = useRef<Company[]>(companies)
   useEffect(() => { companiesRef.current = companies }, [companies])
   const [actor, setActor] = useState<Actor>(readActor)
+  useEffect(() => subscribeSession(() => setActor(readActor())), [])
   const actorRef = useRef(actor)
   useEffect(() => { actorRef.current = actor }, [actor])
   const [roles, setRoles] = useState<RoleDef[]>(SEEDED_ROLES)
@@ -663,6 +653,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         at: new Date().toISOString(),
         read: false,
+        audience: 'admin',
         title: decision === 'approve'
           ? tx('notif.accountApprovedTitle', 'Account approved')
           : tx('notif.accountRejectedTitle', 'Registration rejected'),
@@ -670,7 +661,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ? tx('notif.accountApprovedBody', '{name} can now sign in.', { name: reviewed.name })
           : tx('notif.accountRejectedBody', '{name} was not granted access.', { name: reviewed.name }),
       },
-      ...prev.map((n) => (n.action?.kind === 'account-approval' && n.action.accountId === accountId ? { ...n, read: true, action: undefined } : n)),
+      ...prev.map((n) => (n.action?.kind === 'account-approval' && n.action.accountId === accountId ? { ...n, audience: 'admin' as const, read: true, action: undefined } : n)),
     ])
     return { ok: true, name: reviewed.name }
   }, [])
@@ -761,36 +752,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const permissions = useMemo(() => permissionsFor(actor, roles), [actor, roles])
 
   const setRolePermissions = useCallback((roleId: string, next: PermissionCode[]) => {
+    if (getSession()?.roleId !== 'admin') return
     setRoles((prev) => prev.map((r) => (r.id === roleId ? { ...r, permissions: next } : r)))
   }, [])
-
-  const applyActor = useCallback((next: Actor) => {
-    setActor(next)
-    try { localStorage.setItem(ACTOR_KEY, JSON.stringify(next)) } catch { /* private mode */ }
-  }, [])
-
-  /**
-   * Switching identity is how the demo proves enforcement: pick a role in the
-   * header, and every screen, button and action re-evaluates against G-2.
-   */
-  const setActorRole = useCallback(async (roleId: string) => {
-    const role = roles.find((r) => r.id === roleId)
-    setActor((prev) => {
-      const nextActor = { ...prev, roleId }
-      try { localStorage.setItem(ACTOR_KEY, JSON.stringify(nextActor)) } catch { /* private mode */ }
-      return nextActor
-    })
-    toast(tx('header.signedInRole', 'Now signed in as {role}', { role: role ? tx(`role.${role.id}`, role.name) : tx('role.admin', 'Administrator') }), 'info')
-    const next = permissionsFor({ ...actor, roleId }, roles)
-    /* Keep records reachable: land on a screen the new role can actually open. */
-    if (!next.has('companies.view') && window.location.pathname !== '/' && window.location.pathname !== '/help') {
-      window.location.assign('/')
-      return
-    }
-    if (!next.has('settings.users.manage') && window.location.pathname === '/users') {
-      window.location.assign('/settings')
-    }
-  }, [actor, roles, toast])
 
   const value = useMemo<Store>(
     () => ({
@@ -847,8 +811,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       reviewAccount,
       syncNow,
       actor,
-      applyActor,
-      setActorRole,
       roles,
       setRolePermissions,
       permissions,
@@ -859,7 +821,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       archiveCompany, restoreCompany, duplicateCompany, pendingCount, conflictCount, form, fieldDefs,
       addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden, applyFieldDesign,
       setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, applyInterfaceDesign, notifications, markAllRead, pushNotification, pendingUsers, reviewAccount, syncNow,
-      actor, applyActor, setActorRole, roles, setRolePermissions, permissions],
+      actor, roles, setRolePermissions, permissions],
   )
 
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>

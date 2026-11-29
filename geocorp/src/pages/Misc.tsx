@@ -640,7 +640,7 @@ export function Notifications() {
   const { notifications, markAllRead, actor } = useStore()
   const [tab, setTab] = useState<'all' | 'unread'>('all')
   /* Administrator-addressed records stay invisible to other roles. */
-  const visible = notifications.filter((n) => !n.audience || actor.roleId === 'admin')
+  const visible = notifications.filter((n) => (n.audience !== 'admin' && n.action?.kind !== 'account-approval') || actor.roleId === 'admin')
   const list = tab === 'unread' ? visible.filter((n) => !n.read) : visible
 
   return (

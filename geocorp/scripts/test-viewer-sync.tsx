@@ -10,6 +10,7 @@ import { Simulate } from 'react-dom/test-utils'
 import { indexedDB } from 'fake-indexeddb'
 import { I18nProvider } from '../src/lib/i18n'
 import { StoreProvider } from '../src/lib/store'
+import { authenticate, startSession } from '../src/lib/auth'
 import { ToastProvider } from '../src/components/ui/primitives'
 import { OfflineMaps } from '../src/pages/Misc'
 import { Dashboard } from '../src/pages/Dashboard'
@@ -20,8 +21,11 @@ import { getActiveRasterId, setActiveRasterId } from '../src/lib/rasterLayers'
 import { configureBlobDatabaseWasm } from '../src/lib/blobDatabase.js'
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://example.test/' })
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true, indexedDB, ResizeObserver: class { observe() {} disconnect() {} } })
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, sessionStorage: dom.window.sessionStorage, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true, indexedDB, ResizeObserver: class { observe() {} disconnect() {} } })
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator })
+const signedIn = authenticate('elena@acme-holding.com', 'demo1234')
+assert.ok(signedIn.ok)
+startSession(signedIn.account)
 window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
 const contexts = new Map<HTMLCanvasElement, { arcs: number; images: number; png: number }>()
 Object.defineProperty(dom.window.HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: function (this: HTMLCanvasElement) {

@@ -63,7 +63,7 @@ export function PermissionDenied({ codes, title }: { codes: PermissionCode[]; ti
           </div>
 
           <p className="perm-denied__foot t-2xs t-subtle">
-            {t('gate.footnote', 'Administrators can grant this on Users & roles → Roles & permissions, or you can switch role from the account menu.')}
+            {t('gate.footnote', 'An administrator can review your permissions in Users & roles.')}
           </p>
         </section>
       </div>

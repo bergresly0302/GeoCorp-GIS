@@ -9,14 +9,16 @@ import { StoreProvider } from '../src/lib/store'
 import { ToastProvider } from '../src/components/ui/primitives'
 import { Users } from '../src/pages/Users'
 import { permissionsFor } from '../src/lib/permissions'
-import { authenticate, changeAccountPassword, createManagedAccount, getSession, readAccounts, removeAccount, startSession, updateAccount } from '../src/lib/auth'
+import { authenticate, changeAccountPassword, changeOwnPassword, createManagedAccount, getSession, readAccounts, removeAccount, startSession, updateAccount } from '../src/lib/auth'
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://example.test/' })
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true })
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, sessionStorage: dom.window.sessionStorage, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true })
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator })
 Object.assign(globalThis, { requestAnimationFrame: (_callback: FrameRequestCallback) => 1, cancelAnimationFrame: (_id: number) => {}, getComputedStyle: dom.window.getComputedStyle.bind(dom.window) })
 window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
-const admin = readAccounts().find((a) => a.roleId === 'admin')!
+const adminResult = authenticate('elena@acme-holding.com', 'demo1234')
+assert.ok(adminResult.ok)
+const admin = adminResult.account
 startSession(admin)
 const created = createManagedAccount({ name: 'Test User', email: 'test@example.test', password: 'oldpass123', roleId: 'viewer' })
 assert.ok(created.ok)
@@ -42,11 +44,16 @@ assert.equal(authenticate('test@example.test', 'oldpass123').ok, false)
 assert.equal(authenticate('test@example.test', 'newpass123').ok, true)
 assert.ok(!localStorage.getItem('geocorp.accounts.v1')!.includes('newpass123'), 'password is not stored verbatim')
 const changed = readAccounts().find((a) => a.id === id)!
-startSession(changed)
+await act(async () => startSession(changed))
 assert.ok(getSession())
-await act(async () => { assert.deepEqual(changeAccountPassword(id, 'anotherpass'), { ok: true }) })
+assert.deepEqual(readAccounts(), [], 'non-admin cannot enumerate accounts via the app API')
+assert.deepEqual(changeAccountPassword(admin.id, 'compromised123'), { ok: false, error: 'unauthorized' })
+assert.deepEqual(removeAccount(admin.id), { ok: false, error: 'unauthorized' })
+assert.deepEqual(updateAccount(admin.id, { roleId: 'viewer' }), { ok: false, error: 'unauthorized' })
+assert.deepEqual(changeOwnPassword('wrong', 'anotherpass'), { ok: false, error: 'current-password' })
+await act(async () => { assert.deepEqual(changeOwnPassword('newpass123', 'anotherpass'), { ok: true }) })
 assert.equal(getSession(), null, 'password change invalidates an existing session')
-startSession(admin)
+await act(async () => startSession(admin))
 await act(async () => { assert.deepEqual(updateAccount(id, { roleId: 'company-editor' }), { ok: true }) })
 assert.equal(readAccounts().find((a) => a.id === id)?.roleId, 'company-editor')
 await act(async () => { assert.deepEqual(updateAccount(id, { status: 'suspended' }), { ok: true }) })
@@ -68,7 +75,7 @@ assert.deepEqual(updateAccount(admin.id, { roleId: 'viewer' }), { ok: false, err
 const oldSet = dom.window.Storage.prototype.setItem
 dom.window.Storage.prototype.setItem = function (key, value) { if (key === 'geocorp.accounts.v1') throw new DOMException('Quota', 'QuotaExceededError'); return oldSet.call(this, key, value) }
 try {
-  assert.deepEqual(changeAccountPassword(admin.id, 'newadmin123'), { ok: false, error: 'storage' })
+  assert.deepEqual(changeOwnPassword('demo1234', 'newadmin123'), { ok: false, error: 'storage' })
   assert.ok(authenticate(admin.email, 'demo1234').ok)
   assert.deepEqual(createManagedAccount({ name: 'Fail', email: 'fail@example.test', password: 'password123', roleId: 'viewer' }), { ok: false, error: 'storage' })
 } finally { dom.window.Storage.prototype.setItem = oldSet }

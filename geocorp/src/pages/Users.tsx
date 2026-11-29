@@ -25,11 +25,18 @@ const readDemoMembers = (): Member[] => {
 }
 
 export function Users() {
+  const { actor } = useStore()
+  const t = useT()
+  if (actor.roleId !== 'admin') return <main className="page"><EmptyState icon="shield" title={t('users.adminOnly', 'Only administrators can manage user accounts.')} text={t('users.adminOnlyHelp', 'Contact an administrator to manage another account.')} /></main>
+  return <UserManagement />
+}
+
+function UserManagement() {
   const t = useT()
   const { role: roleLabel } = useLabels()
   const toast = useToast()
   const guard = useGuardedAction()
-  const { roles, setRolePermissions, actor, setActorRole } = useStore()
+  const { roles, setRolePermissions, actor } = useStore()
   const [demoMembers, setDemoMembers] = useState<Member[]>(readDemoMembers)
   const [pendingTick, setPendingTick] = useState(0)
   useEffect(() => {
@@ -49,7 +56,8 @@ export function Users() {
   }
   const accountError = (result: AccountChangeResult) => {
     if (result.ok) return false
-    const message = result.error === 'self' ? t('users.cannotSelf', 'You cannot remove or suspend your current account.')
+    const message = result.error === 'unauthorized' ? t('users.adminOnly', 'Only administrators can manage user accounts.')
+      : result.error === 'self' ? t('users.cannotSelf', 'You cannot remove or suspend your current account.')
       : result.error === 'last-admin' ? t('users.lastAdmin', 'Keep at least one active administrator.')
         : result.error === 'password' ? t('auth.shortPassword', 'Use at least 8 characters for the password.')
           : result.error === 'not-found' ? t('users.accountMissing', 'This account no longer exists.')
@@ -252,9 +260,6 @@ export function Users() {
                   <Button size="sm" variant="ghost" icon="users" onClick={() => toast(t('users.membersHold', { n: members.filter((m) => m.roleId === r.id).length, role: roleLabel(r.id, r.name) }))}>
                     {t('users.memberCount', { n: members.filter((m) => m.roleId === r.id).length })}
                   </Button>
-                  {!isActor && (
-                    <Button size="sm" variant="ghost" icon="shield" onClick={() => void setActorRole(r.id)}>{t('users.previewAs')}</Button>
-                  )}
                 </div>
 
                 {open && (

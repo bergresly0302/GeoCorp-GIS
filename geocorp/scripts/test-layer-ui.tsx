@@ -18,13 +18,17 @@ import { LayerManagerDialog } from '../src/components/map/LayerManagerDialog'
 import { useManagedLayers } from '../src/components/map/useManagedLayers'
 import { saveBasemap, loadBasemaps } from '../src/lib/basemap'
 import { StoreProvider } from '../src/lib/store'
+import { authenticate, startSession } from '../src/lib/auth'
 import { ToastProvider } from '../src/components/ui/primitives'
 import { TileMap } from '../src/components/map/TileMap'
 import type { RasterLayer } from '../src/lib/rasterLayers'
 import type { VectorOverlay } from '../src/lib/vectorOverlays'
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://example.test/' })
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true, indexedDB })
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, sessionStorage: dom.window.sessionStorage, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true, indexedDB })
+const signedIn = authenticate('elena@acme-holding.com', 'demo1234')
+assert.ok(signedIn.ok)
+startSession(signedIn.account)
 const meta = { source: 'mbtiles', kind: 'custom', attribution: '', minZoom: 0, maxZoom: 8, size: 1, createdAt: '2026', builtin: false } as const
 const layers: RasterLayer[] = [{ ...meta, id: 'base', name: 'Base', builtin: true }, { ...meta, id: 'terrain', name: 'Terrain' }, { ...meta, id: 'street', name: 'Street' }]
 const host = document.getElementById('root')!

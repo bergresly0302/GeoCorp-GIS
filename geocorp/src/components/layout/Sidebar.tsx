@@ -38,11 +38,11 @@ function NavRow({ item, pending, conflicts, pendingUsers, collapsed, onNavigate 
 }
 
 export function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
-  const { pendingCount, conflictCount, pendingUsers, canAny, interfaceDesign } = useStore()
+  const { pendingCount, conflictCount, pendingUsers, canAny, interfaceDesign, actor } = useStore()
   const t = useT()
   /* Items the signed-in role cannot open are not rendered at all (G-2). */
   const groups = navGroups
-    .map((g) => ({ ...g, items: orderNavigation(g.items.filter((i) => !interfaceDesign.hiddenRoutes.includes(i.to) && canAny(i.permissions as never[])), interfaceDesign.navOrder[g.id] ?? []) }))
+    .map((g) => ({ ...g, items: orderNavigation(g.items.filter((i) => (i.to !== '/users' || actor.roleId === 'admin') && !interfaceDesign.hiddenRoutes.includes(i.to) && canAny(i.permissions as never[])), interfaceDesign.navOrder[g.id] ?? []) }))
     .filter((g) => g.items.length > 0)
   return (
     <nav className="sidebar__nav" aria-label={t('nav.overview', 'Main navigation')}>

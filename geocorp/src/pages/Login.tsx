@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from '../components/ui/Icon'
-import { useToast } from '../components/ui/primitives'
 import { useStore } from '../lib/store'
 import { useI18n, LANGS } from '../lib/i18n'
-import { DEMO_LOGIN, authenticate, registerAccount, startSession } from '../lib/auth'
+import { authenticate, registerAccount, startSession } from '../lib/auth'
 import { translate, currentLang } from '../lib/i18n'
 
 type Mode = 'signin' | 'register'
@@ -28,15 +27,13 @@ function strength(password: string): { score: number; label: string } {
  */
 export function Login() {
   const navigate = useNavigate()
-  const toast = useToast()
-  const { applyActor, roles, pushNotification } = useStore()
+  const { roles, pushNotification } = useStore()
   const { t, lang, setLang } = useI18n()
   const [mode, setMode] = useState<Mode>('signin')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [roleId, setRoleId] = useState('company-editor')
   const [show, setShow] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -46,9 +43,8 @@ export function Login() {
   const meter = useMemo(() => strength(password), [password])
 
   const enter = (account: { id: string; name: string; email: string; roleId: string; credentialVersion?: string }) => {
-    startSession(account)
-    applyActor({ name: account.name, email: account.email, roleId: account.roleId })
-    navigate('/', { replace: true })
+    try { startSession(account); navigate('/', { replace: true }) }
+    catch { setError(t('auth.storageError', 'Account storage is unavailable. Enable site storage and try again.')) }
   }
 
   const submit = (e: React.FormEvent) => {
@@ -71,7 +67,6 @@ export function Login() {
           )
           return
         }
-        toast(t('auth.welcomeBack', 'Welcome back, {name}').replace('{name}', result.account.name.split(' ')[0]))
         enter(result.account)
         return
       }
@@ -79,7 +74,7 @@ export function Login() {
         setError(t('auth.mismatch', 'Passwords do not match.'))
         return
       }
-      const result = registerAccount({ name, email, password, roleId })
+      const result = registerAccount({ name, email, password, roleId: 'viewer' })
       if (!result.ok) {
         setError(
           result.error === 'storage' ? t('auth.storageError', 'Account storage is unavailable. Enable site storage and try again.')
@@ -96,17 +91,11 @@ export function Login() {
       pushNotification({
         title: translate(lang, 'auth.approvalNotifTitle', undefined, 'Registration awaiting approval'),
         body: translate(lang, 'auth.approvalNotifBody', { name: result.account.name, email: result.account.email, role: t(`role.${result.account.roleId}`, roleLabel) }, '{name} ({email}) requested a {role} account.'),
+        audience: 'admin',
         action: { kind: 'account-approval', accountId: result.account.id, name: result.account.name, email: result.account.email, roleId: result.account.roleId },
       })
       setPendingName(result.account.name)
     }, 350)
-  }
-
-  const fillDemo = () => {
-    setMode('signin')
-    setEmail(DEMO_LOGIN.email)
-    setPassword(DEMO_LOGIN.password)
-    setError(null)
   }
 
   return (
@@ -247,14 +236,6 @@ export function Login() {
                       placeholder="••••••••" autoComplete="new-password" />
                   </span>
                 </label>
-                <label className="auth-field">
-                  <span>{t('users.role', 'Role')}</span>
-                  <span className="auth-input"><Icon name="shield" size={15} />
-                    <select value={roleId} onChange={(e) => setRoleId(e.target.value)} aria-label={t('users.role', 'Role')}>
-                      {roles.map((r) => <option key={r.id} value={r.id}>{t(`role.${r.id}`, r.name)}</option>)}
-                    </select>
-                  </span>
-                </label>
               </>
             )}
 
@@ -267,16 +248,6 @@ export function Login() {
               <Icon name="arrowRight" size={15} />
             </button>
           </form>
-
-          {mode === 'signin' && (
-            <button type="button" className="auth-demo" onClick={fillDemo}>
-              <Icon name="play" size={13} />
-              <span>
-                <strong>{t('auth.demoTitle', 'Try the demo account')}</strong>
-                <small dir="ltr">{DEMO_LOGIN.email} · {DEMO_LOGIN.password}</small>
-              </span>
-            </button>
-          )}
 
           <p className="auth-switch">
             {mode === 'signin' ? (
