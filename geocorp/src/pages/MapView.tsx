@@ -59,8 +59,7 @@ export function MapView() {
   const [gcpOpen, setGcpOpen] = useState(false)
   const [overlaysOpen, setOverlaysOpen] = useState(false)
   const managed = useManagedLayers()
-  const { rasterLayers, activeLayer, activeId: activeRasterId, drawingStack, displayedRasters, displayedVectors, worldBaseVisible } = managed
-  const referenceRaster = activeLayer ?? displayedRasters.find((entry) => entry.visible && entry.opacity > 0)?.layer ?? null
+  const { rasterLayers, activeLayer, activeId: activeRasterId, drawingStack, displayedRasters, displayedVectors, worldBaseVisible, referenceRaster } = managed
   const [layerFocus, setLayerFocus] = useState<LayerFocus | null>(null)
   const layerFocusSequence = useRef(0)
   const zoomToLayer = async (kind: 'raster' | 'vector', id: string) => {

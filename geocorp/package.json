@@ -16,6 +16,7 @@
     "test:raster-file-store": "node scripts/test-raster-file-store.mjs",
     "test:vector-overlays": "node scripts/test-vector-overlays.mjs",
     "test:layer-ui": "node scripts/test-layer-ui.mjs",
+    "test:viewer-sync": "node scripts/test-viewer-sync.mjs",
     "test:service-worker": "node scripts/test-service-worker.mjs",
     "test:built-offline": "node scripts/test-built-offline.mjs",
     "test:form-design": "node scripts/test-company-form-design.mjs",

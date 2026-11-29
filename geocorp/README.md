@@ -179,7 +179,11 @@ progress. Durable/background automatic resume is not supported.
 
 ## Map overlays and vector imports
 
-On **Offline maps**, select **Use this map** on each layer to enable it; select
+Newly imported maps are enabled as overlays in the main map, dashboard, company
+map, and company location picker. Changes to their layer settings are shared
+across these viewers on the same device and browser. Existing disabled layers
+remain disabled until you choose **Use this map**. On **Offline maps**, select
+**Use this map** on each layer to enable it; select
 **Stop using this map** to turn it off without deleting its data. The **Layers**
 button on the interactive map provides the same independent actions, along with
 opacity, order, color and label settings. Multiple raster and vector layers can
@@ -188,7 +192,8 @@ the Map and choose **Zoom to layer**. This also enables it and, for an imported
 MBTiles archive, uses its actual tile zoom levels and coverage. Older imports
 with incorrect zoom metadata are corrected when zooming to them. An opaque layer
 may cover layers below it; adjust opacity or order to see both. Importing a
-raster does not replace the background.
+raster does not replace the background. Each viewer has its own camera; imagery
+is visible only within the archive’s tile coverage and available zoom levels.
 
 The trash action requires confirmation and map deletion permission. Imported
 vector and raster data are deleted from device storage; paired raster views

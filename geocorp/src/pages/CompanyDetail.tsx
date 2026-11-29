@@ -9,7 +9,7 @@ import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
 import { TileMap } from '../components/map/TileMap'
 import { BasemapToggle } from '../components/map/BasemapToggle'
-import { useRasterLayers } from '../components/map/useRasterLayers'
+import { useManagedLayers } from '../components/map/useManagedLayers'
 import { PhotoGallery } from '../components/map/PhotoGallery'
 import { useStore } from '../lib/store'
 import { coord, dateTime, money, num, relative } from '../lib/format'
@@ -21,7 +21,8 @@ import { categoryLabel } from '../lib/categoryLabels'
 type Tab = 'overview' | 'map' | 'contacts' | 'documents' | 'history'
 
 export function CompanyDetail() {
-  const { activeLayer } = useRasterLayers()
+  const managed = useManagedLayers()
+  const { activeLayer, referenceRaster, displayedVectors, displayedRasters, drawingStack, worldBaseVisible } = managed
   const t = useT()
   const { id } = useParams()
   const navigate = useNavigate()
@@ -214,9 +215,15 @@ export function CompanyDetail() {
               {company.lat !== null && company.lng !== null ? (
                 <>
                   <div className="map-overlay-host">
-                    {activeLayer ? (
+                    {referenceRaster ? (
                       <TileMap
-                        layer={activeLayer}
+                        layer={referenceRaster}
+                        anchorIsBase={Boolean(activeLayer)}
+                        independentBackground={Boolean(activeLayer)}
+                        preserveViewOnLayerChange
+                        overlays={displayedVectors}
+                        rasterOverlays={displayedRasters}
+                        drawingStack={drawingStack}
                         companies={[company]}
                         categories={categories}
                         statuses={statuses}
@@ -229,6 +236,9 @@ export function CompanyDetail() {
                       />
                     ) : (
                       <WorldMap
+                        overlays={displayedVectors}
+                        showBaseMap={worldBaseVisible}
+                        useCustomBasemap={false}
                         companies={[company]}
                         categories={categories}
                         statuses={statuses}

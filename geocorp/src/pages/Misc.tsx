@@ -110,7 +110,8 @@ export function OfflineMaps() {
       const text = await file.text()
       const record = await saveBasemap(file.name.replace(/\.[^.]+$/, ''), text, file)
       setActiveBasemapId(record.id)
-      toast(t('maps.imported', 'Map imported and set as the active basemap'))
+      managed.vector.update(record.id, { visible: true })
+      toast(t('maps.imported', 'Map saved and enabled in the viewers.'))
     } catch (error) {
       toast(error instanceof Error ? error.message : t('maps.importFailed', 'The map could not be read'), 'error')
     } finally {
@@ -136,8 +137,9 @@ export function OfflineMaps() {
     }
     setRasterBusy(true)
     try {
-      await importMbtiles(file)
-      toast(t('raster.imported', 'Raster map saved on this device. Use this map to display it.'))
+      const layer = await importMbtiles(file)
+      managed.raster.update(layer.id, { visible: true, opacity: 1 })
+      toast(t('raster.imported', 'Raster map saved and enabled in the viewers.'))
     } catch (error) {
       if (error instanceof RasterStorageError) setSaveFailure({ file, reason: error.message })
       else toast(error instanceof Error ? error.message : t('raster.importFailed', 'The MBTiles archive could not be read'), 'error')

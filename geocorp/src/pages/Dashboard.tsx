@@ -7,7 +7,7 @@ import { lazy, Suspense } from 'react'
 const WorldMap = lazy(() => import('../components/map/WorldMap').then((m) => ({ default: m.WorldMap })))
 const TileMap = lazy(() => import('../components/map/TileMap').then((m) => ({ default: m.TileMap })))
 import { BasemapToggle } from '../components/map/BasemapToggle'
-import { useRasterLayers } from '../components/map/useRasterLayers'
+import { useManagedLayers } from '../components/map/useManagedLayers'
 import { useStore } from '../lib/store'
 import { compact, money, num, relative } from '../lib/format'
 import { activities, statuses } from '../lib/seed'
@@ -26,7 +26,8 @@ const spark = [42, 45, 43, 51, 49, 58, 62, 60, 67, 71, 69, 78]
 const spark2 = [12, 19, 16, 24, 22, 30, 27, 35, 33, 41, 38, 46]
 
 export function Dashboard() {
-  const { activeLayer } = useRasterLayers()
+  const managed = useManagedLayers()
+  const { activeLayer, referenceRaster, displayedVectors, displayedRasters, drawingStack, worldBaseVisible } = managed
   const t = useT()
   const navigate = useNavigate()
   const toast = useToast()
@@ -177,9 +178,15 @@ export function Dashboard() {
         >
           <div className="map-overlay-host">
             <Suspense fallback={<Skeleton w="100%" h={330} />}>
-            {activeLayer ? (
+            {referenceRaster ? (
               <TileMap
-                layer={activeLayer}
+                layer={referenceRaster}
+                anchorIsBase={Boolean(activeLayer)}
+                independentBackground={Boolean(activeLayer)}
+                preserveViewOnLayerChange
+                overlays={displayedVectors}
+                rasterOverlays={displayedRasters}
+                drawingStack={drawingStack}
                 companies={mapMode === 'markers' ? active : active.filter((c) => c.statusId === 'active')}
                 categories={categories}
                 statuses={statuses}
@@ -191,6 +198,9 @@ export function Dashboard() {
               />
             ) : (
               <WorldMap
+                overlays={displayedVectors}
+                showBaseMap={worldBaseVisible}
+                useCustomBasemap={false}
                 companies={mapMode === 'markers' ? active : active.filter((c) => c.statusId === 'active')}
                 categories={categories}
                 statuses={statuses}

@@ -376,7 +376,7 @@ export function WorldMap({
           </>}
           {overlays?.filter((overlay) => overlay.visible && overlay.opacity > 0).map((overlay) => {
             const path = geoPath(basemapProjection).pointRadius(3 / view.k)
-            return <g key={overlay.id} opacity={overlay.opacity} pointerEvents="none">
+            return <g key={overlay.id} opacity={overlay.opacity} pointerEvents="none" data-map-overlay={overlay.id}>
               {overlay.data.features.map((item, index) => {
                 const d = path(item)
                 return d ? <path key={index} d={d} fill={overlay.color ?? '#ffd465'} fillOpacity={0.28} stroke={overlay.color ?? '#ffd465'} strokeWidth={1.5 / view.k} fillRule="evenodd" /> : null
