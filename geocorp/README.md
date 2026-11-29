@@ -252,8 +252,16 @@ support and advanced styling remain future work.
 
 Conversion may lose styles, metadata, geometry or detail; retain originals and
 inspect the results. A file extension alone does not establish compatibility.
-There is no fixed application size limit for map file imports. However, imports
-and raster rendering still load the full archive into browser memory, and vector
+There is no fixed application size limit for map file imports. If the browser
+blocks IndexedDB or its storage quota prevents an MBTiles save, the app explains
+how to retry and offers an explicitly confirmed **Use temporarily** option. A
+temporary layer works only in the current tab and disappears when it is reloaded
+or closed; keep the original file. It is marked in the layer list and source
+selector and is never presented as a persistent or offline installation. Browser
+site-storage restrictions may be different in an embedded preview than in a
+normal browser tab.
+
+However, imports and raster rendering still load the full archive into browser memory, and vector
 imports parse and hold their full contents. Browser/WASM memory, storage quota
 and device capacity impose practical limits; a sufficiently large import can
 fail or crash the tab. Imports cannot resume. The paired downloader has its own

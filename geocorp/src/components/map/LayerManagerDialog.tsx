@@ -27,7 +27,7 @@ export function LayerManagerDialog({ state, open, onClose, onImport, onZoom }: {
           if (!raster && !vector) return null
           const name = raster?.layer.name ?? vector!.name
           return <section key={entry.key} className="vector-overlay-row" aria-label={name}>
-            <div className="vector-overlay-row__heading"><strong>{name}</strong><div className="vector-overlay-row__order">
+            <div className="vector-overlay-row__heading"><strong>{name}{raster?.layer.temporary && <span className="t-2xs t-subtle"> · {t('raster.temporaryBadge', 'Temporary — lost on reload')}</span>}</strong><div className="vector-overlay-row__order">
               <LayerRowControls name={name} inStack={entry.inStack} visible={raster?.visible ?? vector?.visible ?? false}
                 onAdd={() => state.layout.patch(entry.key, { inStack: true })}
                 onVisible={(visible) => raster ? state.raster.update(entry.id, { visible }) : state.vector.update(entry.id, { visible })} />

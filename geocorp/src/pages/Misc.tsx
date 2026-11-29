@@ -16,7 +16,7 @@ import {
 } from '../lib/basemap'
 import {
   RASTER_EVENT, RASTER_REVISION_KEY, countRegionTiles, downloadPairedRegion, getActiveRasterId, validateRegion,
-  listLayers, importMbtiles, removeLayer, exportRasterPackage, TILE_BUDGET_LIMIT,
+  listLayers, importMbtiles, removeLayer, exportRasterPackage, RasterStorageError, TILE_BUDGET_LIMIT,
   type RasterLayer,
 } from '../lib/rasterLayers'
 import { downloadBlob } from '../lib/dataExchange'
@@ -51,6 +51,7 @@ export function OfflineMaps() {
   const [rasterLayers, setRasterLayers] = useState<RasterLayer[]>([])
   const [rasterActiveId, setRasterActiveId] = useState<string | null>(() => getActiveRasterId())
   const [rasterBusy, setRasterBusy] = useState(false)
+  const [temporaryImport, setTemporaryImport] = useState<{ file: File; reason: string } | null>(null)
   const [removingRaster, setRemovingRaster] = useState<RasterLayer | null>(null)
   const [downloadOpen, setDownloadOpen] = useState(false)
   const [dl, setDl] = useState({ name: '', preset: 'custom', west: '34.268009', south: '29.497084', east: '35.900936', north: '33.364033', zMin: 0, zMax: 6, satelliteUrl: '', terrainUrl: '', satelliteAttribution: '', terrainAttribution: '', averageTileKiB: '', rightsConfirmed: false })
@@ -128,17 +129,18 @@ export function OfflineMaps() {
     })()
   }
 
-  const importRaster = async (file: File) => {
+  const importRaster = async (file: File, temporary = false) => {
     if (!/\.mbtiles$/i.test(file.name) && !/sqlite/i.test(file.type)) {
       toast(t('raster.unsupportedType', 'Use an MBTiles archive (.mbtiles)'), 'error')
       return
     }
     setRasterBusy(true)
     try {
-      await importMbtiles(file)
-      toast(t('raster.imported', 'Raster layer imported. Use this map to display it.'))
+      await importMbtiles(file, { temporary })
+      toast(temporary ? t('raster.temporaryImported', 'Temporary map imported. It will disappear when this page is reloaded or closed.') : t('raster.imported', 'Raster layer imported. Use this map to display it.'), temporary ? 'warning' : undefined)
     } catch (error) {
-      toast(error instanceof Error ? error.message : t('raster.importFailed', 'The MBTiles archive could not be read'), 'error')
+      if (!temporary && error instanceof RasterStorageError) setTemporaryImport({ file, reason: error.message })
+      else toast(error instanceof Error ? error.message : t('raster.importFailed', 'The MBTiles archive could not be read'), 'error')
     } finally {
       setRasterBusy(false)
       if (rasterFileRef.current) rasterFileRef.current.value = ''
@@ -335,6 +337,7 @@ export function OfflineMaps() {
                   {l.name}{' '}
                   {active && <Badge tone="success" dot>{t('overlays.background', 'Background')}</Badge>}{' '}
                   {l.builtin && <Badge tone="info">{t('raster.bundled', 'Bundled demo')}</Badge>}
+                  {l.temporary && <Badge tone="warning">{t('raster.temporaryBadge', 'Temporary — lost on reload')}</Badge>}
                 </div>
                 <div className="t-2xs t-subtle">
                   {t('raster.kind.' + l.kind, l.kind)} · z{l.minZoom}–{l.maxZoom}
@@ -380,6 +383,12 @@ export function OfflineMaps() {
         <p className="t-2xs t-subtle">{t('maps.storageCaveat', 'Estimates include all data for this site and may change; they are not a guarantee of free disk space or persistent storage.')}</p>
       </Card>
 
+      {temporaryImport && <ConfirmDialog open tone="primary"
+        title={t('raster.storageUnavailableTitle', 'Map storage is unavailable')}
+        body={<><p>{temporaryImport.reason}</p><p>{t('raster.temporaryImportBody', 'You can use this map temporarily in this tab, but it is not saved and will disappear when the page is reloaded or closed. Keep the original file. Large files still require enough browser memory.')}</p></>}
+        confirmLabel={t('raster.temporaryImportAction', 'Use temporarily')}
+        onCancel={() => setTemporaryImport(null)}
+        onConfirm={() => guard('maps.import', () => { const file = temporaryImport.file; setTemporaryImport(null); void importRaster(file, true) })} />}
       {removing && (
         <ConfirmDialog
           open

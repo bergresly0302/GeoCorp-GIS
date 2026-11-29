@@ -44,7 +44,16 @@ db.commit(); db.close()`
   assert.equal((await m.exportRasterPackage(layer)).size, file.size)
   await m.removeLayer(layer.id)
   assert.ok(!(await m.listLayers()).some((item) => item.id === layer.id))
-  console.log(`Imported, rendered tile bytes, exported and removed a ${(file.size / 1024 / 1024).toFixed(1)} MiB MBTiles archive.`)
+  const idb = globalThis.indexedDB
+  globalThis.indexedDB = undefined
+  try {
+    const temporary = await m.importMbtiles(file, { temporary: true })
+    assert.equal(temporary.temporary, true)
+    assert.ok((await m.getTileBytes(temporary, 0, 0, 0)).length > 0)
+    assert.equal((await m.exportRasterPackage(temporary)).size, file.size)
+    await m.removeLayer(temporary.id)
+  } finally { globalThis.indexedDB = idb }
+  console.log(`Imported, read, exported and removed a ${(file.size / 1024 / 1024).toFixed(1)} MiB MBTiles archive in persistent and temporary modes.`)
 } finally {
   await rm(fixture, { force: true })
 }

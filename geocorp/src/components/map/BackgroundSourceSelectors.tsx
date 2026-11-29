@@ -27,12 +27,12 @@ export function BackgroundSourceSelectors({ layers }: { layers: RasterLayer[] })
     return <label className="stack-1 t-xs" style={{ minWidth: 180, flex: '1 1 220px' }}>
       <span>{label}</span>
       <select className="select" value={value} aria-label={label} onChange={(event) => {
-        try { setBackgroundSource(kind, event.target.value || null); setError(false) }
+        try { setError(!setBackgroundSource(kind, event.target.value || null)) }
         catch { setError(true) }
       }}>
         <option value="">{t('raster.sourceAuto', 'Automatic (paired or built-in)')}</option>
         {missing && <option value={value}>{t('raster.sourceUnavailable', 'Saved source unavailable')}</option>}
-        {layers.map((layer) => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
+        {layers.map((layer) => <option key={layer.id} value={layer.id}>{layer.name}{layer.temporary ? ` — ${t('raster.temporaryBadge', 'Temporary — lost on reload')}` : ''}</option>)}
       </select>
     </label>
   }

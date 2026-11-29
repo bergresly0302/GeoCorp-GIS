@@ -28,6 +28,8 @@ export interface RasterLayer {
   size: number
   createdAt: string
   builtin: boolean
+  /** Session-only imports are not saved and disappear on a page reload. */
+  temporary?: boolean
   tileCount?: number
   /** Layer views belonging to the same multi-layer package share this id. */
   packageId?: string
@@ -46,6 +48,21 @@ const REMOVED_BUNDLED_KEY = 'geocorp.raster.removed-bundled.v1'
 const IMAGERY_AUTO_KEY = 'geocorp.imagery.auto.v1'
 export const RASTER_EVENT = 'geocorp:raster'
 export const RASTER_REVISION_KEY = 'geocorp.raster.revision.v1'
+// Local settings remain usable within this document when browser site storage
+// is blocked. They are not shared across tabs and do not survive a reload.
+const sessionPreferences = new Map<string, string | null>()
+export const readLayerPreference = (key: string): string | null => {
+  if (sessionPreferences.has(key)) return sessionPreferences.get(key) ?? null
+  try { return localStorage.getItem(key) } catch { return null }
+}
+export const writeLayerPreference = (key: string, value: string | null): boolean => {
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+    sessionPreferences.delete(key)
+    return true
+  } catch { sessionPreferences.set(key, value); return false }
+}
 const announceRaster = () => {
   try { localStorage.setItem(RASTER_REVISION_KEY, `${Date.now()}-${Math.random()}`) } catch { /* same-window updates still work */ }
   window.dispatchEvent(new Event(RASTER_EVENT))
@@ -111,41 +128,35 @@ export const bundledLayers = (): RasterLayer[] => {
 }
 
 /* --------------------------- Active layer ------------------------------- */
-export const getActiveRasterId = (): string | null => {
-  try { return localStorage.getItem(ACTIVE_KEY) || null } catch { return null }
-}
+export const getActiveRasterId = (): string | null => readLayerPreference(ACTIVE_KEY) || null
 export const setActiveRasterId = (id: string | null, kind?: BackgroundKind) => {
-  try {
-    if (id) localStorage.setItem(ACTIVE_KEY, id)
-    else localStorage.removeItem(ACTIVE_KEY)
-    if (id && kind) localStorage.setItem(ACTIVE_KIND_KEY, JSON.stringify({ id, kind }))
-    else localStorage.removeItem(ACTIVE_KIND_KEY)
-    localStorage.setItem(IMAGERY_AUTO_KEY, '1')
-  } catch { /* private mode */ }
+  writeLayerPreference(ACTIVE_KEY, id)
+  writeLayerPreference(ACTIVE_KIND_KEY, id && kind ? JSON.stringify({ id, kind }) : null)
+  writeLayerPreference(IMAGERY_AUTO_KEY, '1')
   announceRaster()
 }
 
 /** Explicit device-local source choices; assigning a source does not switch the map. */
 export const getBackgroundSources = (): BackgroundSources => {
   try {
-    const value = JSON.parse(localStorage.getItem(SOURCE_KEY) || '{}')
+    const value = JSON.parse(readLayerPreference(SOURCE_KEY) || '{}')
     return {
       ...(typeof value?.satellite === 'string' && value.satellite ? { satellite: value.satellite } : {}),
       ...(typeof value?.terrain === 'string' && value.terrain ? { terrain: value.terrain } : {}),
     }
   } catch { return {} }
 }
-export const setBackgroundSource = (kind: BackgroundKind, id: string | null): void => {
+export const setBackgroundSource = (kind: BackgroundKind, id: string | null): boolean => {
   const next = getBackgroundSources()
   if (id) next[kind] = id
   else delete next[kind]
-  // Do not silently claim an assignment succeeded if storage is unavailable.
-  localStorage.setItem(SOURCE_KEY, JSON.stringify(next))
+  const saved = writeLayerPreference(SOURCE_KEY, JSON.stringify(next))
   announceRaster()
+  return saved
 }
 export const getActiveBackgroundKind = (id: string | null): BackgroundKind | null => {
   try {
-    const value = JSON.parse(localStorage.getItem(ACTIVE_KIND_KEY) || 'null')
+    const value = JSON.parse(readLayerPreference(ACTIVE_KIND_KEY) || 'null')
     return id && value?.id === id && (value.kind === 'satellite' || value.kind === 'terrain') ? value.kind : null
   } catch { return null }
 }
@@ -156,7 +167,7 @@ const clearRemovedBackgroundSources = (ids: string[]) => {
     for (const kind of ['satellite', 'terrain'] as const) {
       if (sources[kind] && ids.includes(sources[kind]!)) { delete sources[kind]; changed = true }
     }
-    if (changed) localStorage.setItem(SOURCE_KEY, JSON.stringify(sources))
+    if (changed) writeLayerPreference(SOURCE_KEY, JSON.stringify(sources))
   } catch { /* missing IDs are safely ignored when selecting sources */ }
 }
 
@@ -190,64 +201,94 @@ interface StoredLayer extends RasterLayer {
   terrainView?: { name: string; attribution: string }
 }
 
+/** Import callers can offer an explicit session-only alternative on storage failures. */
+export class RasterStorageError extends Error {
+  constructor(message: string) { super(message); this.name = 'RasterStorageError' }
+}
+
+// A temporary layer is intentionally kept only in this JS document. Never write
+// it to IndexedDB or claim it will survive a reload or be available in another tab.
+const temporaryLayers = new Map<string, StoredLayer>()
+
 const openDb = (): Promise<IDBDatabase | null> =>
   new Promise((resolve) => {
+    let settled = false
     try {
       const req = indexedDB.open(IDB_NAME, 1)
       req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE, { keyPath: 'id' })
-      req.onsuccess = () => resolve(req.result)
-      req.onerror = () => resolve(null)
-      req.onblocked = () => resolve(null)
-    } catch { resolve(null) }
+      req.onsuccess = () => {
+        // A blocked request can succeed after we have already offered fallback.
+        if (settled) { req.result.close(); return }
+        settled = true
+        req.result.onversionchange = () => req.result.close()
+        resolve(req.result)
+      }
+      req.onerror = req.onblocked = () => { if (!settled) { settled = true; resolve(null) } }
+    } catch { if (!settled) { settled = true; resolve(null) } }
   })
+
+const storageUnavailable = () => new RasterStorageError('Browser map storage is unavailable or blocked. Open the app directly in a normal browser window, enable site storage, and try again.')
 
 const idbAll = async (): Promise<StoredLayer[]> => {
   const db = await openDb()
   if (!db) return []
-  return new Promise((resolve) => {
-    const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).getAll()
-    req.onsuccess = () => resolve((req.result as StoredLayer[]) ?? [])
-    req.onerror = () => resolve([])
-  })
+  try {
+    return await new Promise((resolve) => {
+      const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).getAll()
+      req.onsuccess = () => resolve((req.result as StoredLayer[]) ?? [])
+      req.onerror = () => resolve([])
+    })
+  } catch { return [] } finally { db.close() }
 }
 
 const idbGet = async (id: string): Promise<StoredLayer | null> => {
   const db = await openDb()
   if (!db) return null
-  return new Promise((resolve) => {
-    const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(id)
-    req.onsuccess = () => resolve((req.result as StoredLayer) ?? null)
-    req.onerror = () => resolve(null)
-  })
+  try {
+    return await new Promise((resolve) => {
+      const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(id)
+      req.onsuccess = () => resolve((req.result as StoredLayer) ?? null)
+      req.onerror = () => resolve(null)
+    })
+  } catch { return null } finally { db.close() }
 }
+const getStoredLayer = (id: string): Promise<StoredLayer | null> =>
+  temporaryLayers.has(id) ? Promise.resolve(temporaryLayers.get(id)!) : idbGet(id)
 
 const idbPut = async (record: StoredLayer, signal?: AbortSignal): Promise<void> => {
   const db = await openDb()
-  if (!db) throw new Error('Storage unavailable')
-  if (signal?.aborted) throw new Error('Download cancelled')
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readwrite')
-    const abort = () => { try { tx.abort() } catch { /* transaction already ended */ } }
-    signal?.addEventListener('abort', abort, { once: true })
-    tx.objectStore(IDB_STORE).put(record)
-    tx.oncomplete = () => { signal?.removeEventListener('abort', abort); resolve() }
-    tx.onabort = tx.onerror = () => {
-      signal?.removeEventListener('abort', abort)
-      reject(new Error(signal?.aborted ? 'Download cancelled' : 'Could not store the map; check device storage and quota'))
-    }
-    if (signal?.aborted) abort()
-  })
+  if (!db) throw storageUnavailable()
+  try {
+    if (signal?.aborted) throw new Error('Download cancelled')
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite')
+      const abort = () => { try { tx.abort() } catch { /* transaction already ended */ } }
+      signal?.addEventListener('abort', abort, { once: true })
+      tx.objectStore(IDB_STORE).put(record)
+      tx.oncomplete = () => { signal?.removeEventListener('abort', abort); resolve() }
+      tx.onabort = tx.onerror = () => {
+        signal?.removeEventListener('abort', abort)
+        reject(signal?.aborted ? new Error('Download cancelled') : new RasterStorageError('Could not save the map. Check browser site storage and available storage quota.'))
+      }
+      if (signal?.aborted) abort()
+    })
+  } catch (error) {
+    if (error instanceof RasterStorageError || signal?.aborted) throw error
+    throw new RasterStorageError('Could not save the map. Check browser site storage and available storage quota.')
+  } finally { db.close() }
 }
 
 const idbDelete = async (id: string): Promise<void> => {
   const db = await openDb()
-  if (!db) throw new Error('Storage unavailable')
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readwrite')
-    tx.objectStore(IDB_STORE).delete(id)
-    tx.oncomplete = () => resolve()
-    tx.onabort = tx.onerror = () => reject(new Error('Could not remove the map package'))
-  })
+  if (!db) throw storageUnavailable()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite')
+      tx.objectStore(IDB_STORE).delete(id)
+      tx.oncomplete = () => resolve()
+      tx.onabort = tx.onerror = () => reject(new Error('Could not remove the map package'))
+    })
+  } finally { db.close() }
 }
 
 /* --------------------- MBTiles access via sql.js ---------------------- */
@@ -277,7 +318,7 @@ const openMbtiles = (id: string, bytes: () => Promise<Uint8Array>): Promise<Data
 
 const bundledBytes = (url: string) => async () => new Uint8Array(await (await fetch(url)).arrayBuffer())
 const storedBytes = (id: string) => async () => {
-  const record = await idbGet(id)
+  const record = await getStoredLayer(id)
   if (!record) throw new Error('Layer not found')
   return new Uint8Array(await record.data.arrayBuffer())
 }
@@ -295,7 +336,7 @@ const layerDb = (layer: RasterLayer) => {
 
 /* --------------------------- Public API -------------------------------- */
 export const listLayers = async (): Promise<RasterLayer[]> => {
-  const stored = await idbAll()
+  const stored = [...await idbAll(), ...temporaryLayers.values()]
   const imported: RasterLayer[] = stored.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).flatMap((record) => {
     const { data: _d, terrainView, ...meta } = record
     if (!terrainView) return [meta]
@@ -324,7 +365,8 @@ export const removeLayer = async (id: string) => {
     return
   }
   const recordId = layer.packageId ?? id
-  await idbDelete(recordId)
+  if (temporaryLayers.has(recordId)) temporaryLayers.delete(recordId)
+  else await idbDelete(recordId)
   clearRemovedBackgroundSources([recordId, `${recordId}:terrain`])
   const db = dbCache.get(recordId)
   dbCache.delete(recordId)
@@ -343,7 +385,7 @@ export const exportRasterPackage = async (layer: RasterLayer): Promise<Blob> => 
     if (!response.ok) throw new Error('Could not read bundled package')
     return response.blob()
   }
-  const record = await idbGet(layer.packageId ?? layer.id)
+  const record = await getStoredLayer(layer.packageId ?? layer.id)
   if (!record) throw new Error('Layer not found')
   return record.data
 }
@@ -357,7 +399,13 @@ const parseMetadata = (db: Database) => {
   return meta
 }
 
-export const importMbtiles = async (file: File): Promise<RasterLayer> => {
+export const importMbtiles = async (file: File, options: { temporary?: boolean } = {}): Promise<RasterLayer> => {
+  if (!options.temporary) {
+    // Fail fast when site storage is blocked, before buffering a large file.
+    const db = await openDb()
+    if (!db) throw storageUnavailable()
+    db.close()
+  }
   let bytes: Uint8Array
   try { bytes = new Uint8Array(await file.arrayBuffer()) }
   catch { throw new Error('Could not read the archive. It may be too large for this browser or device memory.') }
@@ -431,6 +479,7 @@ export const importMbtiles = async (file: File): Promise<RasterLayer> => {
       kind: paired ? 'satellite' : 'custom',
       source: 'mbtiles',
       builtin: false,
+      ...(options.temporary ? { temporary: true } : {}),
       attribution: paired?.satelliteAttribution || meta.attribution || 'Imported offline map',
       minZoom: Number.isFinite(minZoom) ? minZoom : 0,
       maxZoom: Number.isFinite(maxZoom) ? maxZoom : 18,
@@ -443,7 +492,8 @@ export const importMbtiles = async (file: File): Promise<RasterLayer> => {
       // Persist the original file instead of copying the entire byte array again.
       data: file,
     }
-    await idbPut(record)
+    if (options.temporary) temporaryLayers.set(id, record)
+    else await idbPut(record)
     dbCache.set(id, Promise.resolve(db))
     retained = true
     announceRaster()
@@ -464,8 +514,13 @@ export const getRasterExtent = async (layer: RasterLayer): Promise<{ bounds: [nu
   // Repair metadata for previously imported archives that lacked or misstated
   // zoom metadata, so drawing uses tile levels that actually exist.
   if (!layer.builtin && (layer.minZoom !== minZoom || layer.maxZoom !== maxZoom)) {
-    const record = await idbGet(layer.packageId ?? layer.id)
-    if (record) { await idbPut({ ...record, minZoom, maxZoom }); announceRaster() }
+    const record = await getStoredLayer(layer.packageId ?? layer.id)
+    if (record) {
+      const corrected = { ...record, minZoom, maxZoom }
+      if (temporaryLayers.has(record.id)) temporaryLayers.set(record.id, corrected)
+      else await idbPut(corrected)
+      announceRaster()
+    }
   }
   const supplied = layer.bounds
   if (supplied && supplied.every(Number.isFinite) && supplied[0] >= -180 && supplied[2] <= 180 && supplied[0] < supplied[2] && supplied[1] >= -85.05112878 && supplied[3] <= 85.05112878 && supplied[1] < supplied[3]) return { bounds: supplied, minZoom, maxZoom }

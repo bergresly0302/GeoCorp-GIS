@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import React, { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { OfflineMaps } from '../src/pages/Misc'
 import { Simulate } from 'react-dom/test-utils'
 import { I18nProvider } from '../src/lib/i18n'
 import { useRasterOverlays } from '../src/components/map/useRasterOverlays'
@@ -247,3 +249,41 @@ assert.equal(layout.find((v: { id: string }) => v.id === 'terrain').inStack, fal
 assert.equal(layout.find((v: { id: string }) => v.id === 'street').inStack, false, 'batched removals must not undo one another')
 await act(async () => syncRoot.unmount())
 console.log('Layer changes synchronize across map instances and batched actions (jsdom).')
+
+// Layer actions still survive route/component remounts when localStorage throws.
+const realStorage = globalThis.localStorage
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+  getItem() { throw new Error('blocked') }, setItem() { throw new Error('blocked') }, removeItem() { throw new Error('blocked') },
+} })
+const blockedRoot = createRoot(host)
+await act(async () => blockedRoot.render(<SyncHarness />))
+await act(async () => Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Enable both')!.click())
+const temporarySettings = JSON.parse(document.querySelector('[data-testid="raster-mirror"]')!.textContent!)
+assert.ok(temporarySettings.find((v: { id: string }) => v.id === 'terrain').visible, 'blocked site storage still syncs layer visibility within this tab')
+await act(async () => blockedRoot.unmount())
+const remountRoot = createRoot(host)
+await act(async () => remountRoot.render(<SyncHarness />))
+const remountedSettings = JSON.parse(document.querySelector('[data-testid="raster-mirror"]')!.textContent!)
+assert.ok(remountedSettings.find((v: { id: string }) => v.id === 'terrain').visible, 'temporary visibility survives route remounts')
+await act(async () => remountRoot.unmount())
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: realStorage })
+console.log('Layer settings work within the current tab when site storage is blocked (jsdom).')
+
+// The actual Offline Maps upload presents an explicit warning and opt-in.
+Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: undefined })
+const uploadRoot = createRoot(host)
+await act(async () => uploadRoot.render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><I18nProvider><ToastProvider><StoreProvider><OfflineMaps /></StoreProvider></ToastProvider></I18nProvider></MemoryRouter>))
+await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+const uploadInput = document.querySelector('input[aria-label="Import MBTiles…"]') as HTMLInputElement
+assert.ok(uploadInput)
+Object.defineProperty(uploadInput, 'files', { configurable: true, value: [{ name: 'map.mbtiles', type: 'application/x-sqlite3' }] })
+await act(async () => { Simulate.change(uploadInput); await new Promise((resolve) => setTimeout(resolve, 20)) })
+assert.ok(document.querySelector('[aria-label="Map storage is unavailable"]'), 'failed persistent upload offers a clear choice')
+assert.ok(document.body.textContent?.includes('not saved'))
+assert.ok(document.body.textContent?.includes('reloaded or closed'))
+assert.ok(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Use temporarily'))
+await act(async () => Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Cancel')!.click())
+assert.equal(document.querySelector('[aria-label="Map storage is unavailable"]'), null, 'cancel does not start a temporary import')
+await act(async () => uploadRoot.unmount())
+Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: indexedDB })
+console.log('Blocked-storage upload confirmation is explicit and cancellable (jsdom).')

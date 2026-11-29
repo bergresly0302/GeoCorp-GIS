@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BASEMAP_EVENT, BASEMAP_REVISION_KEY, loadBasemaps, normalizeMapText, type StoredBasemap } from '../../lib/basemap'
+import { readLayerPreference, writeLayerPreference } from '../../lib/rasterLayers'
 import { mergeRetainedOverlaySettings, moveOverlaySetting, normalizeOverlaySettings, type OverlaySetting, type VectorOverlay } from '../../lib/vectorOverlays'
 
 const KEY = 'geocorp.map.vector-overlays.v1'
 const EVENT = 'geocorp:vector-overlay-settings'
 const readSettings = (): OverlaySetting[] => {
-  try { return normalizeOverlaySettings(JSON.parse(localStorage.getItem(KEY) || '[]')) } catch { return [] }
+  try { return normalizeOverlaySettings(JSON.parse(readLayerPreference(KEY) || '[]')) } catch { return [] }
 }
 
 /** Imported maps and their presentation settings are shared between viewers. */
@@ -24,7 +25,7 @@ export function useVectorOverlays() {
       }).catch(() => { /* keep the last known maps on read failure */ })
     }
     const syncSettings = () => {
-      try { current.current = normalizeOverlaySettings(JSON.parse(localStorage.getItem(KEY) || '[]')); setSettings(current.current) } catch { /* keep session settings */ }
+      try { current.current = normalizeOverlaySettings(JSON.parse(readLayerPreference(KEY) || '[]')); setSettings(current.current) } catch { /* keep session settings */ }
     }
     const onStorage = (event: StorageEvent) => {
       if (event.key === KEY || event.key === null) syncSettings()
@@ -48,7 +49,8 @@ export function useVectorOverlays() {
   const write = useCallback((next: OverlaySetting[]) => {
     current.current = next
     setSettings(next)
-    try { localStorage.setItem(KEY, JSON.stringify(next)); window.dispatchEvent(new Event(EVENT)) } catch { /* memory only */ }
+    writeLayerPreference(KEY, JSON.stringify(next))
+    window.dispatchEvent(new Event(EVENT))
   }, [])
   const update = useCallback((id: string, patch: Partial<Pick<OverlaySetting, 'visible' | 'opacity' | 'labels'>>) => {
     const latest = mergeRetainedOverlaySettings(current.current, [...maps.map((item) => item.id), id])

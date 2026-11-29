@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { readLayerPreference, writeLayerPreference } from '../../lib/rasterLayers'
 
 export type StackKind = 'raster' | 'vector'
 export interface StackLayoutItem { key: string; kind: StackKind; id: string; inStack: boolean; color: string }
@@ -16,7 +17,7 @@ const normalize = (value: unknown): StackLayoutItem[] => {
     return [{ key, kind: v.kind, id: v.id, inStack: v.inStack !== false, color: typeof v.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : defaultColor }]
   })
 }
-const read = (): StackLayoutItem[] => { try { return normalize(JSON.parse(localStorage.getItem(KEY) || '[]')) } catch { return [] } }
+const read = (): StackLayoutItem[] => { try { return normalize(JSON.parse(readLayerPreference(KEY) || '[]')) } catch { return [] } }
 
 /** Shared ordered, reversible presentation; stored source data is not changed. */
 export function useStackLayout(rasterIds: string[], vectorIds: string[]) {
@@ -44,7 +45,8 @@ export function useStackLayout(rasterIds: string[], vectorIds: string[]) {
   const write = useCallback((next: StackLayoutItem[]) => {
     current.current = next
     setSaved(next)
-    try { localStorage.setItem(KEY, JSON.stringify(next)); window.dispatchEvent(new Event(EVENT)) } catch { /* session only */ }
+    writeLayerPreference(KEY, JSON.stringify(next))
+    window.dispatchEvent(new Event(EVENT))
   }, [])
   useEffect(() => {
     // Merge newly discovered IDs into the latest snapshot, not a stale render.

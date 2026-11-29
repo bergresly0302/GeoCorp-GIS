@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { RasterLayer } from '../../lib/rasterLayers'
+import { readLayerPreference, writeLayerPreference, type RasterLayer } from '../../lib/rasterLayers'
 import { mergeRetainedOverlaySettings, moveAvailableOverlaySetting, normalizeOverlaySettings, type OverlaySetting } from '../../lib/vectorOverlays'
 
 const KEY = 'geocorp.map.raster-overlays.v2'
@@ -9,9 +9,9 @@ export interface RasterOverlay { layer: RasterLayer; visible: boolean; opacity: 
 
 function initialSettings(activeId: string | null): OverlaySetting[] {
   try {
-    const current = localStorage.getItem(KEY)
+    const current = readLayerPreference(KEY)
     if (current !== null) return normalizeOverlaySettings(JSON.parse(current))
-    const previous = localStorage.getItem(OLD_KEY)
+    const previous = readLayerPreference(OLD_KEY)
     const old = normalizeOverlaySettings(JSON.parse(previous || '[]'))
     // Only migrate an existing v1 base; a new background is not implicitly an overlay.
     if (!activeId || previous === null) return old
@@ -25,7 +25,7 @@ export function useRasterOverlays(layers: RasterLayer[], activeId: string | null
   useEffect(() => {
     const sync = () => {
       try {
-        const raw = localStorage.getItem(KEY)
+        const raw = readLayerPreference(KEY)
         if (raw === null) return
         current.current = normalizeOverlaySettings(JSON.parse(raw))
         setSettings(current.current)
@@ -36,7 +36,7 @@ export function useRasterOverlays(layers: RasterLayer[], activeId: string | null
     window.addEventListener('storage', onStorage)
     try {
       // Persist a v1 migration once without overwriting another instance's work.
-      if (localStorage.getItem(KEY) === null) localStorage.setItem(KEY, JSON.stringify(current.current))
+      if (readLayerPreference(KEY) === null) writeLayerPreference(KEY, JSON.stringify(current.current))
       else sync()
     } catch { /* settings remain in memory */ }
     return () => { window.removeEventListener(EVENT, sync); window.removeEventListener('storage', onStorage) }
@@ -49,7 +49,8 @@ export function useRasterOverlays(layers: RasterLayer[], activeId: string | null
   const write = useCallback((next: OverlaySetting[]) => {
     current.current = next
     setSettings(next)
-    try { localStorage.setItem(KEY, JSON.stringify(next)); window.dispatchEvent(new Event(EVENT)) } catch { /* memory only */ }
+    writeLayerPreference(KEY, JSON.stringify(next))
+    window.dispatchEvent(new Event(EVENT))
   }, [])
   const update = useCallback((id: string, patch: Partial<Pick<OverlaySetting, 'visible' | 'opacity'>>) => {
     const latest = mergeRetainedOverlaySettings(current.current, [...layers.map((layer) => layer.id), id])

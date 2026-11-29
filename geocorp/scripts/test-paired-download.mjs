@@ -80,6 +80,38 @@ const imported = await m.importMbtiles(new File([blob], 'pair.mbtiles'))
 const importedTerrain = (await m.listLayers()).find((l) => l.packageId === imported.packageId && l.kind === 'terrain')
 assert.ok(importedTerrain)
 assert.deepEqual(await m.getTileBytes(importedTerrain, 0, 0, 0), png)
+// Simulate blocked site storage. A normal import fails clearly before reading;
+// only an explicit temporary import remains usable in this document.
+const idb = globalThis.indexedDB
+const savedStorage = globalThis.localStorage
+globalThis.indexedDB = undefined
+await assert.rejects(m.importMbtiles({ arrayBuffer: async () => { throw new Error('should not read') } }), /storage is unavailable or blocked/i)
+const temporary = await m.importMbtiles(new File([blob], 'temporary.mbtiles'), { temporary: true })
+assert.equal(temporary.temporary, true)
+const tempViews = (await m.listLayers()).filter((l) => l.packageId === temporary.packageId)
+assert.equal(tempViews.length, 2)
+assert.ok(tempViews.every((l) => l.temporary), 'both paired views are marked temporary')
+assert.deepEqual(await m.getTileBytes(tempViews.find((l) => l.kind === 'terrain'), 0, 0, 0), png)
+assert.equal((await m.exportRasterPackage(temporary)).size, blob.size)
+globalThis.localStorage = { getItem() { throw new Error('blocked') }, setItem() { throw new Error('blocked') }, removeItem() { throw new Error('blocked') } }
+m.setActiveRasterId(temporary.id, 'satellite')
+assert.equal(m.getActiveRasterId(), temporary.id, 'temporary background works without localStorage')
+assert.equal(m.setBackgroundSource('terrain', tempViews.find((l) => l.kind === 'terrain').id), false)
+assert.equal(m.pickLayerForKind(tempViews, 'terrain').id, tempViews.find((l) => l.kind === 'terrain').id)
+await m.removeLayer(temporary.id)
+assert.equal(m.getActiveRasterId(), null)
+assert.equal((await m.listLayers()).some((l) => l.packageId === temporary.packageId), false)
+globalThis.indexedDB = idb
+globalThis.localStorage = savedStorage
+m.setActiveRasterId(null)
+m.setBackgroundSource('terrain', null)
+assert.equal((await m.listLayers()).some((l) => l.id === temporary.id), false, 'temporary imports never appear in persistent storage')
+const oldPut = IDBObjectStore.prototype.put
+try {
+  IDBObjectStore.prototype.put = function () { throw new DOMException('Quota exceeded', 'QuotaExceededError') }
+  await assert.rejects(m.importMbtiles(new File([blob], 'quota.mbtiles')), (error) => error instanceof m.RasterStorageError && /storage quota/i.test(error.message))
+} finally { IDBObjectStore.prototype.put = oldPut }
+assert.equal((await m.listLayers()).some((l) => l.name === 'quota'), false, 'failed storage does not leave a partial imported layer')
 m.setBackgroundSource('satellite', imported.id)
 m.setBackgroundSource('terrain', importedTerrain.id)
 assert.deepEqual(m.getBackgroundSources(), { satellite: imported.id, terrain: importedTerrain.id })
