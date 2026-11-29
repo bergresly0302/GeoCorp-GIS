@@ -202,6 +202,26 @@ clearing site storage removes local accounts. A fresh store includes public demo
 credentials (administrator `elena@acme-holding.com`, password `demo1234`);
 changing those passwords does not make this client-only demo secure.
 
+## Local profile photos and messages
+
+Choose **Profile photo** from the account menu to upload, replace or remove your
+own JPEG, PNG or WebP photo (up to 2 MiB). It appears in your account avatar and
+is stored in this browser. Storage errors are reported instead of silently
+showing an unsaved photo.
+
+**Messages** in the sidebar supports one-to-one text conversations with active
+local accounts. Sign in as the recipient in this same browser to read and reply;
+messages persist across reloads and update other open tabs. A minimal directory
+of active account names is shown to select a recipient. Suspended or removed
+accounts cannot receive new messages, but existing conversations remain visible
+to their other participants. Demo-only invitation rows are not accounts.
+
+Photos and messages are **local demonstrations**, not private or encrypted:
+anyone with access to this browser's storage can read or modify them. They do
+not synchronize across devices, trigger remote notifications, or survive
+clearing site data. Removing an account does not erase its stored messages or
+photo; clear site data to remove these remnants. Browser storage limits apply.
+
 ## Map overlays and vector imports
 
 Newly imported maps are enabled as overlays in the main map, dashboard, company

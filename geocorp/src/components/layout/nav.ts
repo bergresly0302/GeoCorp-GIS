@@ -61,6 +61,7 @@ export const navGroups: NavGroup[] = [
     i18n: 'nav.system',
     label: 'System',
     items: [
+      { to: '/messages', label: 'Messages', i18n: 'nav.messages', icon: 'mail', permissions: [] },
       { to: '/notifications', label: 'Notifications', i18n: 'nav.notifications', icon: 'bell', badge: 'conflict', permissions: [] },
       { to: '/settings', label: 'Settings', i18n: 'nav.settings', icon: 'settings', permissions: ['settings.view', 'settings.organization.manage', 'settings.map.manage', 'settings.sync.manage', 'fields.edit'] },
       { to: '/help', label: 'Help', i18n: 'nav.help', icon: 'help', permissions: [] },

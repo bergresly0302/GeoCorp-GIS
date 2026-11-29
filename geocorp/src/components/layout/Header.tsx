@@ -4,9 +4,10 @@ import { Icon } from '../ui/Icon'
 import { ApprovalButtons } from '../ApprovalButtons'
 import { Badge, Button, IconButton, Menu } from '../ui/primitives'
 import { useStore } from '../../lib/store'
-import { initials, relative } from '../../lib/format'
+import { relative } from '../../lib/format'
 import { LANGS, useI18n } from '../../lib/i18n'
 import { endSession } from '../../lib/auth'
+import { OwnAvatar, ProfilePhotoDialog } from '../ProfilePhoto'
 import { ChangeOwnPasswordDialog } from '../ChangeOwnPasswordDialog'
 
 export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
@@ -20,6 +21,7 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const { t, lang, setLang } = useI18n()
   const [query, setQuery] = useState('')
   const [passwordOpen, setPasswordOpen] = useState(false)
+  const [photoOpen, setPhotoOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   /* Notifications addressed to administrators are hidden from other roles. */
   const visibleNotifications = useMemo(
@@ -214,7 +216,7 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
       <Menu
         trigger={(p) => (
           <button className="user-chip" style={{ width: 'auto', padding: 4, gap: 6 }} {...p} aria-label={t('header.account')}>
-            <span className="avatar avatar--md">{initials(actor.name)}</span>
+            <OwnAvatar name={actor.name} />
             <Icon name="chevronDown" size={13} style={{ color: 'var(--fg-subtle)' }} />
           </button>
         )}
@@ -231,6 +233,12 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
               </div>
             </div>
             <div className="menu__sep" />
+            <button className="menu__item" onClick={() => { close(); setPhotoOpen(true) }}>
+              <Icon name="image" size={14} /> {t('profile.title')}
+            </button>
+            <button className="menu__item" onClick={() => { close(); navigate('/messages') }}>
+              <Icon name="mail" size={14} /> {t('nav.messages')}
+            </button>
             <button className="menu__item" onClick={() => { close(); setPasswordOpen(true) }}>
               <Icon name="shield" size={14} /> {t('users.ownPasswordTitle', 'Change your password')}
             </button>
@@ -255,6 +263,7 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         )}
       </Menu>
 
+      {photoOpen && <ProfilePhotoDialog onClose={() => setPhotoOpen(false)} />}
       {passwordOpen && <ChangeOwnPasswordDialog onClose={() => setPasswordOpen(false)} />}
 
       {/* The conflict badge is folded into the notifications button below 1180 px,

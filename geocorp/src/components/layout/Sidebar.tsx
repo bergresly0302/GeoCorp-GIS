@@ -4,7 +4,7 @@ import clsx from 'clsx'
 import { Icon } from '../ui/Icon'
 import { navGroups } from './nav'
 import { useStore } from '../../lib/store'
-import { initials } from '../../lib/format'
+import { OwnAvatar } from '../ProfilePhoto'
 import { useT } from '../../lib/i18n'
 import { orderNavigation } from '../../lib/interfaceDesign'
 import { useDialogFocus } from '../ui/useDialogFocus'
@@ -74,7 +74,7 @@ export function SidebarFooter({ onSignOut, collapsed = false }: { onSignOut?: ()
   return (
     <div className="sidebar__foot">
       <button className="user-chip" type="button" onClick={onSignOut} aria-label={`${actor.name} — ${t('header.account')}`}>
-        <span className="avatar avatar--md">{initials(actor.name)}</span>
+        <OwnAvatar name={actor.name} />
         <span className="user-chip__meta">
           <div className="t-sm t-truncate" style={{ fontWeight: 600, color: 'var(--fg)' }}>{actor.name}</div>
           <div className="t-xs t-subtle t-truncate">{t('app.org')} · {t(`role.${actor.roleId}`, roleLabel)}</div>

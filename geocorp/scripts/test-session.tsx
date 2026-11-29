@@ -32,6 +32,8 @@ const accountButton = document.querySelector('button[aria-label="Account"]') as 
 assert.ok(accountButton)
 await act(async () => accountButton.click())
 assert.ok(document.body.textContent?.includes('Change your password'), 'own password action is available')
+assert.ok(document.body.textContent?.includes('Profile photo'), 'profile photo action is available')
+assert.ok(document.querySelector('a[href="/messages"]'), 'messages navigation is available to viewers')
 assert.ok(!document.body.textContent?.includes('Switch role'), 'role switching is unavailable')
 assert.ok(!document.body.textContent?.includes('Switch account'), 'account switching is unavailable')
 await act(async () => { assert.deepEqual(changeOwnPassword('password123', 'changed123'), { ok: true }); await new Promise((r) => setTimeout(r, 40)) })

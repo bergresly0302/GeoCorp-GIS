@@ -323,3 +323,13 @@ export function endSession() {
 }
 
 export const DEMO_LOGIN = { email: orgEmail('elena'), password: DEMO_PASSWORD }
+
+/** Minimal directory for addressing local messages; never returns account credentials. */
+export function listMessageRecipients(): Array<{ id: string; name: string }> {
+  const session = getSession()
+  if (!session?.accountId) return []
+  try {
+    return readAccountsStrict().filter((a) => a.status === 'active' && a.id !== session.accountId)
+      .map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
+  } catch { return [] }
+}
