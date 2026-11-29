@@ -22,6 +22,7 @@
     "test:shared-ui": "node scripts/test-shared-ui.mjs"
   },
   "dependencies": {
+    "@journeyapps/wa-sqlite": "2.0.10",
     "@tmcw/togeojson": "^7.1.4",
     "@types/sql.js": "^1.16.1",
     "clsx": "^2.1.1",

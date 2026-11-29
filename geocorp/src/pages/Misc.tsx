@@ -264,7 +264,7 @@ export function OfflineMaps() {
           <p>{t('maps.formatsVector', 'Import map accepts GeoJSON, TopoJSON, KML and GPX. KML/GPX conversion supports common geometry and attributes, not all styles or extensions. WGS84 and explicitly declared Web Mercator GeoJSON/TopoJSON are supported.')}</p>
           <p>{t('maps.formatsRaster', 'Import MBTiles accepts raster MBTiles containing 256-pixel JPEG, PNG or WebP tiles in Web Mercator; vector MBTiles are not supported.')}</p>
           <p>{t('maps.formatsUnsupported', 'GeoPackage, shapefile, KMZ, geographic CSV, OSM PBF, GeoTIFF, georeferenced images, MVT and PMTiles cannot currently be imported as map layers. Convert suitable data to a supported format in GIS software first; keep your original and check the result and license.')}</p>
-          <p>{t('maps.formatsLimits', 'Map imports have no fixed application size limit, but are processed in browser memory and stored on this device. Large files may fail due to memory or storage quota; imports cannot be resumed. The separate downloader is limited to 1,500 tiles and 120 MiB of tile data.')}</p>
+          <p>{t('maps.formatsLimits', 'Map imports have no fixed application size limit. Raster MBTiles are read in slices; vector files are loaded into memory. Browser memory, storage quota and device capacity remain finite, so large imports may fail or take a long time. Imports cannot be resumed. The separate downloader is limited to 1,500 tiles and 120 MiB of tile data.')}</p>
           <p>{t('maps.vectorPreviewNote', 'Use this map turns each layer on or off independently on the main map.')}</p>
         </div>
       </Card>

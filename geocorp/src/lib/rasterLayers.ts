@@ -2,12 +2,13 @@
  * Offline raster layer store — satellite and terrain tiles.
  *
  * The map engine uses a Web Mercator (EPSG:3857) slippy grid. Bundled demos
- * and imported JPEG/PNG/WebP raster MBTiles are read in the browser via sql.js.
+ * and imported JPEG/PNG/WebP raster MBTiles are read by page from a Blob.
  * A bounded paired download uses explicitly authorized provider endpoints;
  * its image bytes are stored together in a single device-local IndexedDB record.
  * Downloads require a network; offline startup requires an installed app shell.
  */
-import type { Database, SqlJsStatic } from 'sql.js'
+import type { SqlJsStatic } from 'sql.js'
+import { openBlobDatabase, type BlobDatabase } from './blobDatabase.js'
 
 /* ------------------------------- Types -------------------------------- */
 export type RasterKind = 'satellite' | 'terrain' | 'standard' | 'custom'
@@ -302,36 +303,34 @@ const getSql = () => {
   return sqlPromise
 }
 
-const dbCache = new Map<string, Promise<Database>>()
-const openMbtiles = (id: string, bytes: () => Promise<Uint8Array>): Promise<Database> => {
+const dbCache = new Map<string, Promise<BlobDatabase>>()
+const openMbtiles = (id: string, blob: () => Promise<Blob>): Promise<BlobDatabase> => {
   let cached = dbCache.get(id)
   if (!cached) {
-    cached = (async () => {
-      const SQL = await getSql()
-      return new SQL.Database(await bytes())
-    })()
-    cached.catch(() => dbCache.delete(id))
+    cached = blob().then(openBlobDatabase)
+    const pending = cached
+    pending.catch(() => { if (dbCache.get(id) === pending) dbCache.delete(id) })
     dbCache.set(id, cached)
   }
   return cached
-}
-
-const bundledBytes = (url: string) => async () => new Uint8Array(await (await fetch(url)).arrayBuffer())
-const storedBytes = (id: string) => async () => {
-  const record = await getStoredLayer(id)
-  if (!record) throw new Error('Layer not found')
-  return new Uint8Array(await record.data.arrayBuffer())
 }
 
 const layerDb = (layer: RasterLayer) => {
   if (layer.source === 'bundled') {
     const url = BUNDLED.find((b) => b.id === layer.id)?.url
     if (!url) return Promise.reject(new Error('Bundled layer is missing'))
-    // Multiple views of a bundled package can share one SQLite database.
-    return openMbtiles(`bundled:${url}`, bundledBytes(url))
+    return openMbtiles(`bundled:${url}`, async () => {
+      const response = await fetch(url)
+      if (!response.ok) throw new Error('Could not read bundled package')
+      return response.blob()
+    })
   }
   const recordId = layer.packageId ?? layer.id
-  return openMbtiles(recordId, storedBytes(recordId))
+  return openMbtiles(recordId, async () => {
+    const record = await getStoredLayer(recordId)
+    if (!record) throw new Error('Layer not found')
+    return record.data
+  })
 }
 
 /* --------------------------- Public API -------------------------------- */
@@ -390,50 +389,40 @@ export const exportRasterPackage = async (layer: RasterLayer): Promise<Blob> => 
   return record.data
 }
 
-const parseMetadata = (db: Database) => {
+const parseMetadata = async (db: BlobDatabase) => {
   const meta: Record<string, string> = {}
   try {
-    const res = db.exec('SELECT name, value FROM metadata')
-    for (const row of res[0]?.values ?? []) meta[String(row[0])] = String(row[1])
+    const res = await db.query('SELECT name, value FROM metadata')
+    for (const row of res) meta[String(row[0])] = String(row[1])
   } catch { /* no metadata table — defaults below */ }
   return meta
 }
 
 export const importMbtiles = async (file: File, options: { temporary?: boolean } = {}): Promise<RasterLayer> => {
   if (!options.temporary) {
-    // Fail fast when site storage is blocked, before buffering a large file.
+    // Fail fast when site storage is blocked, before validating a large file.
     const db = await openDb()
     if (!db) throw storageUnavailable()
     db.close()
   }
-  let bytes: Uint8Array
-  try { bytes = new Uint8Array(await file.arrayBuffer()) }
-  catch { throw new Error('Could not read the archive. It may be too large for this browser or device memory.') }
-  const SQL = await getSql()
-  let db: Database
-  try {
-    db = new SQL.Database(bytes)
-  } catch (error) {
-    if (error instanceof RangeError || error instanceof WebAssembly.RuntimeError || (error instanceof Error && /out of memory|memory access|allocation|allocate memory/i.test(error.message))) {
-      throw new Error('The archive could not be opened in available browser memory. Try a device with more memory or a smaller archive.')
-    }
-    throw new Error('Not an MBTiles (SQLite) file')
-  }
+  let db: BlobDatabase
+  try { db = await openBlobDatabase(file) }
+  catch { throw new Error('Could not open the MBTiles archive. Check that it is a readable SQLite file and that browser resources are available.') }
   let retained = false
   try {
-    const meta = parseMetadata(db)
+    const meta = await parseMetadata(db)
     let tileCount = 0
     try {
-      const res = db.exec('SELECT COUNT(*) FROM tiles')
-      tileCount = Number(res[0]?.values[0]?.[0] ?? 0)
+      const res = await db.query('SELECT COUNT(*) FROM tiles')
+      tileCount = Number(res[0]?.[0] ?? 0)
     } catch {
-      throw new Error('The archive has no tiles table')
+      throw new Error('The archive is unreadable or has no tiles table')
     }
     if (!tileCount) {
       throw new Error('The archive contains no tiles')
     }
     // Tile tables are authoritative: metadata is optional and can be stale.
-    const zoomRows = db.exec('SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles')[0]?.values[0]
+    const zoomRows = (await db.query('SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles'))[0]
     const minZoom = Number(zoomRows?.[0])
     const maxZoom = Number(zoomRows?.[1])
     // The canvas world-pixel calculation must remain within safe integer precision.
@@ -445,14 +434,14 @@ export const importMbtiles = async (file: File, options: { temporary?: boolean }
     let paired: { name: string; attribution: string; satelliteName: string; satelliteAttribution: string } | null = null
     if (meta.geocorp_layers_version === '1') {
       try {
-        const rows = db.exec('SELECT kind, name, tile_table, format, attribution FROM geocorp_layers')[0]?.values ?? []
+        const rows = await db.query('SELECT kind, name, tile_table, format, attribution FROM geocorp_layers')
         const sat = rows.find((r) => r[0] === 'satellite' && r[2] === 'tiles')
         const terrain = rows.find((r) => r[0] === 'terrain' && r[2] === 'geocorp_terrain_tiles')
         const formats = ['jpg', 'png', 'webp']
         if (!sat || !terrain || !formats.includes(String(sat[3])) || !formats.includes(String(terrain[3]))) throw new Error('Invalid layer metadata')
-        const missing = db.exec('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles)')[0].values[0][0]
-        const extra = db.exec('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM tiles)')[0].values[0][0]
-        const terrainCount = db.exec('SELECT COUNT(*) FROM geocorp_terrain_tiles')[0].values[0][0]
+        const missing = (await db.query('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles)'))[0][0]
+        const extra = (await db.query('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM tiles)'))[0][0]
+        const terrainCount = (await db.query('SELECT COUNT(*) FROM geocorp_terrain_tiles'))[0][0]
         if (missing !== 0 || extra !== 0 || terrainCount !== tileCount) throw new Error('Mismatched layer coverage')
         paired = { satelliteName: String(sat[1]), satelliteAttribution: String(sat[4]), name: String(terrain[1]), attribution: String(terrain[4]) }
       } catch {
@@ -463,7 +452,7 @@ export const importMbtiles = async (file: File, options: { temporary?: boolean }
     // sample from each raster table rather than treating the extension as proof.
     try {
       for (const table of paired ? ['tiles', 'geocorp_terrain_tiles'] : ['tiles']) {
-        const sample = db.exec(`SELECT tile_data FROM ${table} LIMIT 1`)[0]?.values[0]?.[0]
+        const sample = (await db.query(`SELECT tile_data FROM ${table} LIMIT 1`))[0]?.[0]
         if (!(sample instanceof Uint8Array)) throw new Error('No raster tile data')
         const format = imageFormat(sample)
         if (!format) throw new Error('Not a JPEG, PNG or WebP raster tile')
@@ -500,7 +489,7 @@ export const importMbtiles = async (file: File, options: { temporary?: boolean }
     const { data: _d, terrainView: _v, ...publicMeta } = record
     return paired ? { ...publicMeta, packageId: id, tileTable: 'tiles' } : publicMeta
   } finally {
-    if (!retained) db.close()
+    if (!retained) await db.close()
   }
 }
 
@@ -508,7 +497,7 @@ export const importMbtiles = async (file: File, options: { temporary?: boolean }
 export const getRasterExtent = async (layer: RasterLayer): Promise<{ bounds: [number, number, number, number]; minZoom: number; maxZoom: number }> => {
   const db = await layerDb(layer)
   const table = layer.tileTable === 'geocorp_terrain_tiles' ? 'geocorp_terrain_tiles' : 'tiles'
-  const zooms = db.exec(`SELECT MIN(zoom_level), MAX(zoom_level) FROM ${table}`)[0]?.values[0]
+  const zooms = (await db.query(`SELECT MIN(zoom_level), MAX(zoom_level) FROM ${table}`))[0]
   const minZoom = Number(zooms?.[0]), maxZoom = Number(zooms?.[1])
   if (!Number.isInteger(minZoom) || !Number.isInteger(maxZoom) || minZoom < 0 || maxZoom > 44 || minZoom > maxZoom) throw new Error('The layer has no usable tile zooms')
   // Repair metadata for previously imported archives that lacked or misstated
@@ -524,7 +513,7 @@ export const getRasterExtent = async (layer: RasterLayer): Promise<{ bounds: [nu
   }
   const supplied = layer.bounds
   if (supplied && supplied.every(Number.isFinite) && supplied[0] >= -180 && supplied[2] <= 180 && supplied[0] < supplied[2] && supplied[1] >= -85.05112878 && supplied[3] <= 85.05112878 && supplied[1] < supplied[3]) return { bounds: supplied, minZoom, maxZoom }
-  const row = db.exec(`SELECT MIN(tile_column), MIN(tile_row), MAX(tile_column), MAX(tile_row) FROM ${table} WHERE zoom_level = ${maxZoom}`)[0]?.values[0]
+  const row = (await db.query(`SELECT MIN(tile_column), MIN(tile_row), MAX(tile_column), MAX(tile_row) FROM ${table} WHERE zoom_level = ${maxZoom}`))[0]
   if (!row || row.some((v) => typeof v !== 'number' || !Number.isFinite(v))) throw new Error('The layer has no usable tile bounds')
   const [x0, y0, x1, y1] = row as number[]
   const n = 2 ** maxZoom
@@ -546,14 +535,8 @@ export const getTileBytes = async (layer: RasterLayer, z: number, x: number, y: 
     const sql = layer.tileTable === 'geocorp_terrain_tiles'
       ? 'SELECT tile_data FROM geocorp_terrain_tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?'
       : 'SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?'
-    const stmt = db.prepare(sql)
-    try {
-      stmt.bind([z, x, tmsY])
-      if (stmt.step()) return stmt.getAsObject().tile_data as unknown as Uint8Array
-      return null
-    } finally {
-      stmt.free()
-    }
+    const tile = (await db.query(sql, [z, x, tmsY]))[0]?.[0]
+    return tile instanceof Uint8Array ? tile : null
   } catch {
     return null
   }

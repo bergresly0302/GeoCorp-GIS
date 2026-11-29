@@ -14,7 +14,9 @@ const png = image('geocorp_terrain_tiles')
 sample.close()
 
 const source = readFileSync('src/lib/rasterLayers.ts', 'utf8')
+const blobDatabaseUrl = pathToFileURL(resolve('src/lib/blobDatabase.js')).href
 let js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+js = js.replace("'./blobDatabase.js'", JSON.stringify(blobDatabaseUrl))
 js = js.replace("import('sql.js')", `import(${JSON.stringify(pathToFileURL(resolve('node_modules/sql.js/dist/sql-wasm.js')).href)})`)
 js = js.replace("'/sql-wasm.wasm'", JSON.stringify(resolve('node_modules/sql.js/dist/sql-wasm.wasm')))
 globalThis.window = new EventTarget()
@@ -32,6 +34,8 @@ globalThis.fetch = async (url, options) => {
   if (invalidTile) return new Response('<html>not an image</html>', { status: 200 })
   return new Response(url.includes('/terrain/') ? png : jpg, { status: 200 })
 }
+const { configureBlobDatabaseWasm } = await import(blobDatabaseUrl)
+configureBlobDatabaseWasm(readFileSync('node_modules/@journeyapps/wa-sqlite/dist/wa-sqlite-async.wasm'))
 const m = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
 const request = {
   name: 'Test region', bounds: [34.7, 31.8, 34.8, 31.9], zMin: 0, zMax: 0,

@@ -22,13 +22,17 @@ db.close()
 // conversion, shared SQLite connection and the fixed second-table selection.
 const source = readFileSync('src/lib/rasterLayers.ts', 'utf8')
 let js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+const blobDatabaseUrl = pathToFileURL(resolve('src/lib/blobDatabase.js')).href
+js = js.replace("'./blobDatabase.js'", JSON.stringify(blobDatabaseUrl))
+const { configureBlobDatabaseWasm } = await import(blobDatabaseUrl)
+configureBlobDatabaseWasm(readFileSync('node_modules/@journeyapps/wa-sqlite/dist/wa-sqlite-async.wasm'))
 js = js.replace("import('sql.js')", `import(${JSON.stringify(pathToFileURL(resolve('node_modules/sql.js/dist/sql-wasm.js')).href)})`)
 js = js.replace("'/sql-wasm.wasm'", JSON.stringify(resolve('node_modules/sql.js/dist/sql-wasm.wasm')))
 let fetchCount = 0
 globalThis.fetch = async (url) => {
   assert.equal(url, '/offline-demo/eilat-satellite-terrain.mbtiles')
   fetchCount++
-  return { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }
+  return { ok: true, blob: async () => new Blob([bytes]) }
 }
 const { bundledLayers, getTileBytes } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
 const layers = bundledLayers()

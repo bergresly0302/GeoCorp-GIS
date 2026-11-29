@@ -261,12 +261,16 @@ selector and is never presented as a persistent or offline installation. Browser
 site-storage restrictions may be different in an embedded preview than in a
 normal browser tab.
 
-However, imports and raster rendering still load the full archive into browser memory, and vector
-imports parse and hold their full contents. Browser/WASM memory, storage quota
-and device capacity impose practical limits; a sufficiently large import can
-fail or crash the tab. Imports cannot resume. The paired downloader has its own
-limits described above. Unbounded or streaming large-dataset support would
-require a different storage and rendering architecture.
+Raster MBTiles imports and tile reads access the file in SQLite-sized slices
+instead of loading the whole archive into JavaScript/WASM memory. Storage in
+IndexedDB still depends on the browser and may require considerable free space
+or internal copying. SQLite caches, image decoding and validation still use
+memory; validating large or paired tile tables can take a long time and use
+additional temporary storage. Vector imports still parse and hold their full
+contents in memory. Browser/WASM limits, storage quota and device capacity are
+finite, and sufficiently large imports can fail or crash the tab. Imports cannot
+resume. The paired downloader has its own limits described above. There is no
+guarantee that every gigabyte-scale file or device will work.
 
 The raster viewer displays the map zoom and the layer's maximum tile zoom;
 zoom beyond that value is magnification rather than additional source detail.
