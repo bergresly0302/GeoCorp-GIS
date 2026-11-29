@@ -177,6 +177,23 @@ page remains open, without re-fetching completed tiles. Jobs are still built in
 memory: cancellation, reload, closing the app or exhausting retries loses partial
 progress. Durable/background automatic resume is not supported.
 
+## Local user administration
+
+The Users screen lists accounts from the browser's local account store; approved
+registrations and directly added users appear there. Removing an account deletes
+its local login and invalidates its session. **Change password** sets a new
+password on this device and invalidates existing sessions; no reset email is
+sent. Role and suspension changes affect local sign-in. Demo-only rows and
+invitation placeholders are identified separately and do not create sign-in
+accounts or send email. Removing the current account or the last active admin is
+blocked. These actions require the relevant UI permission.
+
+**This is a device-local demonstration, not secure authentication or access
+control.** Its lightweight password hash, client-side guards and role preview
+are unsuitable for real credentials or production use. Do not use real
+passwords. There is no server, shared user directory, email service, or
+cross-device account management. Clearing site storage removes local accounts.
+
 ## Map overlays and vector imports
 
 Newly imported maps are enabled as overlays in the main map, dashboard, company

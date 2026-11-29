@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
 import { Button, EmptyState, Skeleton } from './components/ui/primitives'
@@ -25,7 +25,8 @@ const Backup = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Backu
 const Notifications = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Notifications })))
 const Help = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Help })))
 import { Login } from './pages/Login'
-import { getSession } from './lib/auth'
+import { getSession, subscribeAccounts } from './lib/auth'
+import { useStore } from './lib/store'
 import { ensureImageryDefault } from './lib/rasterLayers'
 import { ROUTE_PERMISSIONS, type PermissionCode } from './lib/permissions'
 import { useT } from './lib/i18n'
@@ -105,6 +106,20 @@ export function App() {
   useImageryDefault()
   const { pathname } = useLocation()
   const session = getSession()
+  const { applyActor } = useStore()
+  const previousRole = useRef<string | undefined>(undefined)
+  const [, refreshSession] = useState(0)
+  useEffect(() => {
+    const refresh = () => refreshSession((n) => n + 1)
+    const onStorage = (event: StorageEvent) => { if (event.key === 'geocorp.session.v1' || event.key === null) refresh() }
+    const unsubscribe = subscribeAccounts(refresh)
+    window.addEventListener('storage', onStorage)
+    return () => { unsubscribe(); window.removeEventListener('storage', onStorage) }
+  }, [])
+  useEffect(() => {
+    if (session && previousRole.current !== session.roleId) applyActor({ name: session.name, email: session.email, roleId: session.roleId })
+    previousRole.current = session?.roleId
+  }, [session?.email, session?.name, session?.roleId, applyActor])
   /* Re-evaluated on every navigation: signing in/out flips the gate at once. */
   void pathname
   return (

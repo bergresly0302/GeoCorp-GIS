@@ -655,7 +655,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    * account and pushes a short result notification so the trail stays auditable.
    */
   const reviewAccount = useCallback((accountId: string, decision: 'approve' | 'reject') => {
-    const reviewed = decision === 'approve' ? approveAccount(accountId) : rejectAccount(accountId)
+    let reviewed
+    try { reviewed = decision === 'approve' ? approveAccount(accountId) : rejectAccount(accountId) } catch { return { ok: false } }
     if (!reviewed) return { ok: false }
     setNotifications((prev) => [
       {

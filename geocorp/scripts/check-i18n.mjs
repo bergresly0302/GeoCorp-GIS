@@ -30,6 +30,17 @@ for (const [key, value] of en) {
 }
 for (const key of ar.keys()) if (!en.has(key)) errors.push(`English missing: ${key}`)
 
+// Permission labels and help text use computed keys, so validate the registry
+// explicitly rather than letting missing Arabic entries fall back to English.
+const permissions = readFileSync('src/lib/permissions.ts', 'utf8')
+const codes = [...permissions.matchAll(/\{ code: '([^']+)', label: /g)].map((match) => match[1])
+if (!codes.length) errors.push('No permission definitions found')
+for (const code of codes) for (const prefix of ['permLabel.', 'permWhere.']) {
+  for (const [lang, entries] of Object.entries(dictionaries)) {
+    if (!entries.has(prefix + code)) errors.push(`${lang}: missing ${prefix + code}`)
+  }
+}
+
 // A literal key in a t() call must exist. Computed keys are checked by the
 // owning component/registry instead, since they may refer to user-created data.
 function checkFile(file) {

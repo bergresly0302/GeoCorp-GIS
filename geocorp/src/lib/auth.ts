@@ -9,7 +9,7 @@
  * "Add user" by an administrator creates an active account immediately.
  */
 
-export type AccountStatus = 'pending' | 'active' | 'rejected'
+export type AccountStatus = 'pending' | 'active' | 'rejected' | 'suspended'
 
 export interface Account {
   id: string
@@ -21,6 +21,7 @@ export interface Account {
   createdAt: string
   status?: AccountStatus
   reviewedAt?: string
+  credentialVersion?: string
 }
 
 const ACCOUNTS_KEY = 'geocorp.accounts.v1'
@@ -67,33 +68,26 @@ function seedAccounts(): Account[] {
   })
 }
 
-export function readAccounts(): Account[] {
-  try {
-    const raw = localStorage.getItem(ACCOUNTS_KEY)
-    if (!raw) {
-      const seeded = seedAccounts()
-      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(seeded))
-      return seeded
-    }
-    const parsed = JSON.parse(raw) as Account[]
-    const list = Array.isArray(parsed) && parsed.length ? parsed : seedAccounts()
-    /* Accounts created before the approval workflow existed have no status —
-       they were usable, so they stay active. */
-    return list.map((a) => ({ ...a, status: a.status ?? 'active' }))
-  } catch {
-    return seedAccounts()
+function readAccountsStrict(): Account[] {
+  const raw = localStorage.getItem(ACCOUNTS_KEY)
+  if (raw === null) {
+    const seeded = seedAccounts()
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(seeded))
+    return seeded
   }
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed)) throw new Error('Invalid account store')
+  return (parsed as Account[]).map((a) => ({ ...a, status: a.status ?? 'active' }))
+}
+
+export function readAccounts(): Account[] {
+  try { return readAccountsStrict() } catch { return [] }
 }
 
 function writeAccounts(accounts: Account[]) {
-  try {
-    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
-  } catch {
-    /* private mode / quota — accounts stay in memory for the session */
-  }
-  /* Same-tab listeners (the store) refresh their pending count; other tabs get
-     the raw `storage` event, which the store also listens to. */
-  pendingListeners.forEach((listener) => listener())
+  // Never report a successful account change if persistence fails.
+  localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
+  pendingListeners.forEach((listener) => { try { listener() } catch { /* committed changes remain saved */ } })
 }
 
 const pendingListeners = new Set<() => void>()
@@ -113,7 +107,7 @@ export function subscribeAccounts(listener: () => void): () => void {
 
 export type RegisterResult =
   | { ok: true; account: Account }
-  | { ok: false; error: 'name' | 'email' | 'exists' | 'password' }
+  | { ok: false; error: 'name' | 'email' | 'exists' | 'password' | 'storage' }
 
 function buildAccount(input: { name: string; email: string; password: string; roleId: string }, status: AccountStatus): Account {
   const email = input.email.trim().toLowerCase()
@@ -140,11 +134,13 @@ export function registerAccount(input: { name: string; email: string; password: 
   const invalid = validate(input)
   if (invalid) return invalid
   const email = input.email.trim().toLowerCase()
-  const accounts = readAccounts()
-  if (accounts.some((a) => a.email === email)) return { ok: false, error: 'exists' }
-  const account = buildAccount(input, 'pending')
-  writeAccounts([...accounts, account])
-  return { ok: true, account }
+  try {
+    const accounts = readAccountsStrict()
+    if (accounts.some((a) => a.email === email)) return { ok: false, error: 'exists' }
+    const account = buildAccount(input, 'pending')
+    writeAccounts([...accounts, account])
+    return { ok: true, account }
+  } catch { return { ok: false, error: 'storage' } }
 }
 
 /** Administrator direct add: active immediately, no approval round-trip. */
@@ -152,11 +148,13 @@ export function createManagedAccount(input: { name: string; email: string; passw
   const invalid = validate(input)
   if (invalid) return invalid
   const email = input.email.trim().toLowerCase()
-  const accounts = readAccounts()
-  if (accounts.some((a) => a.email === email)) return { ok: false, error: 'exists' }
-  const account = buildAccount(input, 'active')
-  writeAccounts([...accounts, account])
-  return { ok: true, account }
+  try {
+    const accounts = readAccountsStrict()
+    if (accounts.some((a) => a.email === email)) return { ok: false, error: 'exists' }
+    const account = buildAccount(input, 'active')
+    writeAccounts([...accounts, account])
+    return { ok: true, account }
+  } catch { return { ok: false, error: 'storage' } }
 }
 
 export function listPendingAccounts(): Account[] {
@@ -189,7 +187,7 @@ export function rejectAccount(id: string): Account | null {
   return reviewed
 }
 
-export type AuthError = 'invalid' | 'pending' | 'rejected'
+export type AuthError = 'invalid' | 'pending' | 'rejected' | 'suspended'
 export type AuthResult = { ok: true; account: Account } | { ok: false; error: AuthError }
 
 export function authenticate(email: string, password: string): AuthResult {
@@ -198,26 +196,76 @@ export function authenticate(email: string, password: string): AuthResult {
   if (!account || account.passHash !== hash(password, normalized)) return { ok: false, error: 'invalid' }
   if (account.status === 'pending') return { ok: false, error: 'pending' }
   if (account.status === 'rejected') return { ok: false, error: 'rejected' }
+  if (account.status === 'suspended') return { ok: false, error: 'suspended' }
   return { ok: true, account }
+}
+
+export type AccountChangeResult = { ok: true } | { ok: false; error: 'not-found' | 'self' | 'last-admin' | 'password' | 'storage' }
+
+/** These operations manage only the on-device demo account store. */
+export function removeAccount(id: string): AccountChangeResult {
+  try {
+    const accounts = readAccountsStrict()
+    const account = accounts.find((a) => a.id === id)
+    if (!account) return { ok: false, error: 'not-found' }
+    if (getSession()?.email === account.email) return { ok: false, error: 'self' }
+    if (account.roleId === 'admin' && account.status === 'active' && accounts.filter((a) => a.roleId === 'admin' && a.status === 'active').length <= 1) return { ok: false, error: 'last-admin' }
+    writeAccounts(accounts.filter((a) => a.id !== id))
+    return { ok: true }
+  } catch { return { ok: false, error: 'storage' } }
+}
+
+export function changeAccountPassword(id: string, password: string): AccountChangeResult {
+  if (password.length < 8) return { ok: false, error: 'password' }
+  try {
+    const accounts = readAccountsStrict()
+    const account = accounts.find((a) => a.id === id)
+    if (!account) return { ok: false, error: 'not-found' }
+    const credentialVersion = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    writeAccounts(accounts.map((a) => a.id === id ? { ...a, passHash: hash(password, a.email), credentialVersion } : a))
+    return { ok: true }
+  } catch { return { ok: false, error: 'storage' } }
+}
+
+export function updateAccount(id: string, changes: { roleId?: string; status?: 'active' | 'suspended' }): AccountChangeResult {
+  try {
+    const accounts = readAccountsStrict()
+    const account = accounts.find((a) => a.id === id)
+    if (!account) return { ok: false, error: 'not-found' }
+    if (changes.status === 'suspended' && getSession()?.email === account.email) return { ok: false, error: 'self' }
+    if (account.roleId === 'admin' && account.status === 'active' && (changes.status === 'suspended' || (changes.roleId && changes.roleId !== 'admin')) && accounts.filter((a) => a.roleId === 'admin' && a.status === 'active').length <= 1) return { ok: false, error: 'last-admin' }
+    writeAccounts(accounts.map((a) => a.id === id ? { ...a, ...changes } : a))
+    return { ok: true }
+  } catch { return { ok: false, error: 'storage' } }
 }
 
 /* ------------------------------- Session --------------------------------- */
 
-export interface Session { email: string; name: string; roleId: string; at: string }
+export interface Session { email: string; name: string; roleId: string; at: string; accountId?: string; credentialVersion?: string }
 
 export function getSession(): Session | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Session
-    return parsed?.email ? parsed : null
+    if (!parsed?.email) return null
+    const account = readAccountsStrict().find((item) => item.email === parsed.email)
+    if (!account || account.status !== 'active' || (parsed.accountId && parsed.accountId !== account.id) || (account.credentialVersion ?? '') !== (parsed.credentialVersion ?? '')) {
+      localStorage.removeItem(SESSION_KEY)
+      return null
+    }
+    if (!parsed.accountId) {
+      parsed.accountId = account.id
+      localStorage.setItem(SESSION_KEY, JSON.stringify(parsed))
+    }
+    return { ...parsed, name: account.name, roleId: account.roleId }
   } catch {
     return null
   }
 }
 
-export function startSession(account: Pick<Account, 'email' | 'name' | 'roleId'>): Session {
-  const session: Session = { email: account.email, name: account.name, roleId: account.roleId, at: new Date().toISOString() }
+export function startSession(account: Pick<Account, 'id' | 'email' | 'name' | 'roleId' | 'credentialVersion'>): Session {
+  const session: Session = { accountId: account.id, email: account.email, name: account.name, roleId: account.roleId, credentialVersion: account.credentialVersion, at: new Date().toISOString() }
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify(session))
   } catch { /* in-memory only */ }

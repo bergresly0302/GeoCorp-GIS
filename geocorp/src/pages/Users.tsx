@@ -5,23 +5,24 @@ import { hashColor, initials, relative } from '../lib/format'
 import { useStore } from '../lib/store'
 import { PERMISSIONS, PERMISSION_DOMAINS, type PermissionCode } from '../lib/permissions'
 import { useGuardedAction } from '../components/ui/PermissionGate'
-import { createManagedAccount, listPendingAccounts, subscribeAccounts } from '../lib/auth'
+import { changeAccountPassword, createManagedAccount, listPendingAccounts, readAccounts, removeAccount, subscribeAccounts, updateAccount, type AccountChangeResult } from '../lib/auth'
 import { PendingApprovalRow } from '../components/ApprovalButtons'
 import { useT, useLabels, useI18n } from '../lib/i18n'
 
 interface Member {
-  id: string; name: string; email: string; roleId: string; status: 'active' | 'invited' | 'suspended'; lastSeen: string; devices: number
+  id: string; name: string; email: string; roleId: string; status: 'active' | 'invited' | 'suspended'; lastSeen: string; devices: number; source: 'account' | 'demo'
 }
 
-const seedMembers: Member[] = [
-  { id: 'u1', name: 'Elena Petrova', email: 'elena@acme-holding.com', roleId: 'admin', status: 'active', lastSeen: '2026-11-22T09:40:00Z', devices: 2 },
-  { id: 'u2', name: 'Marco Rossi', email: 'marco@acme-holding.com', roleId: 'form-manager', status: 'active', lastSeen: '2026-11-22T08:15:00Z', devices: 1 },
-  { id: 'u3', name: 'Ana Kovač', email: 'ana@acme-holding.com', roleId: 'company-editor', status: 'active', lastSeen: '2026-11-21T17:02:00Z', devices: 3 },
-  { id: 'u4', name: 'Lars Nielsen', email: 'lars@acme-holding.com', roleId: 'company-editor', status: 'active', lastSeen: '2026-11-20T13:30:00Z', devices: 1 },
-  { id: 'u5', name: 'Sofia Almeida', email: 'sofia@acme-holding.com', roleId: 'data-exchange', status: 'active', lastSeen: '2026-11-22T06:48:00Z', devices: 2 },
-  { id: 'u6', name: 'Tomas Nowak', email: 'tomas@acme-holding.com', roleId: 'viewer', status: 'invited', lastSeen: '2026-11-19T09:00:00Z', devices: 0 },
-  { id: 'u7', name: 'Ruth Meyer', email: 'ruth@acme-holding.com', roleId: 'auditor', status: 'suspended', lastSeen: '2026-10-28T15:12:00Z', devices: 0 },
+// These rows are local demonstration placeholders, not sign-in accounts.
+const DEMO_MEMBERS_KEY = 'geocorp.demo-members.v1'
+const defaultDemoMembers: Member[] = [
+  { id: 'u4', name: 'Lars Nielsen', email: 'lars@acme-holding.com', roleId: 'company-editor', status: 'active', lastSeen: '2026-11-20T13:30:00Z', devices: 1, source: 'demo' },
+  { id: 'u6', name: 'Tomas Nowak', email: 'tomas@acme-holding.com', roleId: 'viewer', status: 'invited', lastSeen: '2026-11-19T09:00:00Z', devices: 0, source: 'demo' },
+  { id: 'u7', name: 'Ruth Meyer', email: 'ruth@acme-holding.com', roleId: 'auditor', status: 'suspended', lastSeen: '2026-10-28T15:12:00Z', devices: 0, source: 'demo' },
 ]
+const readDemoMembers = (): Member[] => {
+  try { const raw = localStorage.getItem(DEMO_MEMBERS_KEY); if (raw === null) return defaultDemoMembers; const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed.filter((item) => item && item.source === 'demo') : [] } catch { return [] }
+}
 
 export function Users() {
   const t = useT()
@@ -29,15 +30,41 @@ export function Users() {
   const toast = useToast()
   const guard = useGuardedAction()
   const { roles, setRolePermissions, actor, setActorRole } = useStore()
-  const [members, setMembers] = useState<Member[]>(seedMembers)
+  const [demoMembers, setDemoMembers] = useState<Member[]>(readDemoMembers)
+  const [pendingTick, setPendingTick] = useState(0)
+  useEffect(() => {
+    const syncDemo = (event: StorageEvent) => { if (event.key === DEMO_MEMBERS_KEY || event.key === null) setDemoMembers(readDemoMembers()) }
+    const unsubscribe = subscribeAccounts(() => setPendingTick((n) => n + 1))
+    window.addEventListener('storage', syncDemo)
+    return () => { unsubscribe(); window.removeEventListener('storage', syncDemo) }
+  }, [])
+  const accounts = useMemo(() => readAccounts(), [pendingTick])
+  const members: Member[] = [
+    ...accounts.filter((a) => a.status === 'active' || a.status === 'suspended').map((a): Member => ({ id: a.id, name: a.name, email: a.email, roleId: a.roleId, status: a.status === 'suspended' ? 'suspended' : 'active', lastSeen: '', devices: 0, source: 'account' })),
+    ...demoMembers.filter((m) => !accounts.some((a) => a.email.toLowerCase() === m.email.toLowerCase())),
+  ]
+  const saveDemoMembers = (next: Member[]): boolean => {
+    try { localStorage.setItem(DEMO_MEMBERS_KEY, JSON.stringify(next)); setDemoMembers(next); return true }
+    catch { toast(t('auth.storageError', 'Account storage is unavailable. Enable site storage and try again.'), 'error'); return false }
+  }
+  const accountError = (result: AccountChangeResult) => {
+    if (result.ok) return false
+    const message = result.error === 'self' ? t('users.cannotSelf', 'You cannot remove or suspend your current account.')
+      : result.error === 'last-admin' ? t('users.lastAdmin', 'Keep at least one active administrator.')
+        : result.error === 'password' ? t('auth.shortPassword', 'Use at least 8 characters for the password.')
+          : result.error === 'not-found' ? t('users.accountMissing', 'This account no longer exists.')
+            : t('auth.storageError', 'Account storage is unavailable. Enable site storage and try again.')
+    toast(message, 'error')
+    return true
+  }
   const [inviteOpen, setInviteOpen] = useState(false)
-  const [invite, setInvite] = useState({ email: '', roleId: 'company-editor', message: '' })
+  const [invite, setInvite] = useState({ email: '', roleId: 'company-editor' })
   const [addOpen, setAddOpen] = useState(false)
   const [newUser, setNewUser] = useState({ name: '', email: '', password: '', roleId: 'company-editor' })
   const [showPassword, setShowPassword] = useState(false)
 
   /* Direct addition: the account is created active and can sign in at once. */
-  const addUser = () => {
+  const addUser = () => guard('settings.users.manage', () => {
     if (!newUser.name.trim()) { toast(t('auth.nameRequired', 'Enter your full name.'), 'error'); return }
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(newUser.email.trim())) { toast(t('valid.email'), 'error'); return }
     if (newUser.password.length < 8) { toast(t('auth.shortPassword', 'Use at least 8 characters for the password.'), 'error'); return }
@@ -46,42 +73,42 @@ export function Users() {
     }
     const result = createManagedAccount({ name: newUser.name, email: newUser.email, password: newUser.password, roleId: newUser.roleId })
     if (!result.ok) {
-      toast(result.error === 'exists' ? t('users.exists', 'A member with this email already exists.') : t('valid.email'), 'error')
+      toast(result.error === 'exists' ? t('users.exists', 'A member with this email already exists.') : result.error === 'storage' ? t('auth.storageError', 'Account storage is unavailable. Enable site storage and try again.') : t('valid.email'), 'error')
       return
     }
-    setMembers((prev) => [
-      ...prev,
-      {
-        id: `u${Date.now()}`, name: result.account.name, email: result.account.email,
-        roleId: result.account.roleId, status: 'active', lastSeen: new Date().toISOString(), devices: 1,
-      },
-    ])
     setAddOpen(false)
     setNewUser({ name: '', email: '', password: '', roleId: 'company-editor' })
     toast(t('users.added', 'User {name} added — they can sign in now.').replace('{name}', result.account.name))
-  }
-  const [pendingTick, setPendingTick] = useState(0)
-  useEffect(() => subscribeAccounts(() => setPendingTick((n) => n + 1)), [])
+  })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const pendingAccounts = useMemo(() => listPendingAccounts(), [pendingTick])
   const [editingRole, setEditingRole] = useState<string | null>(null)
   const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? id
   const [removeTarget, setRemoveTarget] = useState<Member | null>(null)
   const [roleTarget, setRoleTarget] = useState<Member | null>(null)
+  const [passwordTarget, setPasswordTarget] = useState<Member | null>(null)
+  const [passwordDraft, setPasswordDraft] = useState({ password: '', confirm: '' })
+  const closePassword = () => { setPasswordTarget(null); setPasswordDraft({ password: '', confirm: '' }) }
+  const savePassword = () => guard('settings.users.manage', () => {
+    if (!passwordTarget || passwordTarget.source !== 'account') return
+    if (passwordDraft.password !== passwordDraft.confirm) { toast(t('auth.mismatch', 'Passwords do not match.'), 'error'); return }
+    const result = changeAccountPassword(passwordTarget.id, passwordDraft.password)
+    if (accountError(result)) return
+    toast(t('users.passwordChanged', 'Password changed on this device. The account must sign in again.'))
+    closePassword()
+  })
 
-  const sendInvite = () => {
+  const sendInvite = () => guard('settings.users.manage', () => {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(invite.email)) { toast(t('valid.email'), 'error'); return }
-    setMembers((prev) => [
-      ...prev,
-      {
-        id: `u${Date.now()}`, name: invite.email.split('@')[0].replace('.', ' '), email: invite.email,
-        roleId: invite.roleId, status: 'invited', lastSeen: new Date().toISOString(), devices: 0,
-      },
-    ])
+    if (members.some((m) => m.email.toLowerCase() === invite.email.trim().toLowerCase())) { toast(t('users.exists', 'A member with this email already exists.'), 'error'); return }
+    if (!saveDemoMembers([...demoMembers, {
+      id: `u${Date.now()}`, name: invite.email.split('@')[0].replace('.', ' '), email: invite.email.trim(),
+      roleId: invite.roleId, status: 'invited', lastSeen: new Date().toISOString(), devices: 0, source: 'demo',
+    }])) return
     setInviteOpen(false)
-    setInvite({ email: '', roleId: 'company-editor', message: '' })
-    toast(t('users.inviteSent', { email: invite.email }))
-  }
+    setInvite({ email: '', roleId: 'company-editor' })
+    toast(t('users.inviteLocal', 'Invitation recorded on this device only; no email was sent.'), 'info')
+  })
 
   return (
     <main className="page">
@@ -111,16 +138,17 @@ export function Users() {
         </div>
       )}
 
+      <p className="t-xs t-muted">{t('users.localAccountsNote', 'Accounts and permissions are a device-local demo, not secure organization-wide access control. Do not use real passwords. Demo-only members and invitations cannot sign in. No invitation email is sent.')}</p>
       <div className="grid-4">
         <Card><div className="row-between"><span className="t-xs t-subtle">{t('users.members')}</span><span className="t-sm t-num" style={{ fontWeight: 640 }}>{members.length}</span></div></Card>
-        <Card><div className="row-between"><span className="t-xs t-subtle">{t('users.activeNow')}</span><Badge tone="success" dot>3</Badge></div></Card>
+        <Card><div className="row-between"><span className="t-xs t-subtle">{t('users.activeNow')}</span><span className="t-sm t-subtle">—</span></div></Card>
         <Card><div className="row-between"><span className="t-xs t-subtle">{t('users.pendingInvites')}</span><span className="t-sm t-num" style={{ fontWeight: 640 }}>{members.filter((m) => m.status === 'invited').length}</span></div></Card>
         <Card><div className="row-between"><span className="t-xs t-subtle">{t('users.rolesConfigured')}</span><span className="t-sm t-num" style={{ fontWeight: 640 }}>{roles.length}</span></div></Card>
       </div>
 
       <Card>
         {members.length === 0 ? (
-          <EmptyState icon="users" title={t('users.noMembers')} text={t('users.noMembersText')} action={<Button variant="primary" onClick={() => setInviteOpen(true)}>{t('users.invite')}</Button>} />
+          <EmptyState icon="users" title={t('users.noMembers')} text={t('users.noMembersText')} action={<Button variant="primary" onClick={() => guard('settings.users.manage', () => setInviteOpen(true))}>{t('users.invite')}</Button>} />
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -134,13 +162,13 @@ export function Users() {
                           {initials(m.name)}
                         </span>
                         <div className="stack-1">
-                          <span style={{ fontWeight: 550 }}>{m.name}</span>
+                          <span style={{ fontWeight: 550 }}>{m.name} {m.source === 'demo' && <Badge tone="neutral">{t('users.demoOnly', 'Demo only')}</Badge>}</span>
                           <span className="t-xs t-subtle">{m.email}</span>
                         </div>
                       </div>
                     </td>
                     <td>
-                      <button className="badge badge--neutral" style={{ cursor: 'pointer' }} onClick={() => setRoleTarget(m)}>
+                      <button className="badge badge--neutral" style={{ cursor: 'pointer' }} onClick={() => guard('settings.users.manage', () => setRoleTarget(m))}>
                         {roleLabel(m.roleId, roleName(m.roleId))} <Icon name="chevronDown" size={10} />
                       </button>
                     </td>
@@ -149,24 +177,29 @@ export function Users() {
                         {t(`memberStatus.${m.status}`, m.status)}
                       </Badge>
                     </td>
-                    <td className="num t-num t-muted">{m.devices}</td>
-                    <td className="t-xs t-muted">{m.status === 'invited' ? t('users.invitePending') : relative(m.lastSeen)}</td>
+                    <td className="num t-num t-muted">{m.source === 'account' ? '—' : m.devices}</td>
+                    <td className="t-xs t-muted">{m.status === 'invited' ? t('users.invitePending') : m.lastSeen ? relative(m.lastSeen) : '—'}</td>
                     <td>
                       <Menu trigger={(p) => <IconButton name="more" label={t('users.memberActions', { name: m.name })} {...p} />}>
                         {(close) => (
                           <>
-                            <button className="menu__item" onClick={() => { close(); setRoleTarget(m) }}>
+                            <button className="menu__item" onClick={() => { close(); guard('settings.users.manage', () => setRoleTarget(m)) }}>
                               <Icon name="shield" size={14} /> {t('users.changeRole')}
                             </button>
-                            <button className="menu__item" onClick={() => { close(); toast(t('users.resetSent', { email: m.email })) }}>
-                              <Icon name="mail" size={14} /> {t('users.sendReset')}
-                            </button>
-                            <button className="menu__item" onClick={() => { close(); setMembers((p) => p.map((x) => x.id === m.id ? { ...x, status: x.status === 'suspended' ? 'active' : 'suspended' } : x)); toast(m.status === 'suspended' ? t('users.reactivated', { name: m.name }) : t('users.suspended', { name: m.name }), 'warning') }}>
+                            {m.source === 'account' && <button className="menu__item" onClick={() => { close(); guard('settings.users.manage', () => { setPasswordDraft({ password: '', confirm: '' }); setPasswordTarget(m) }) }}>
+                              <Icon name="shield" size={14} /> {t('users.changePassword', 'Change password')}
+                            </button>}
+                            <button className="menu__item" onClick={() => { close(); guard('settings.users.manage', () => {
+                              const status = m.status === 'suspended' ? 'active' : 'suspended'
+                              if (m.source === 'account') { if (accountError(updateAccount(m.id, { status }))) return }
+                              else if (!saveDemoMembers(demoMembers.map((item) => item.id === m.id ? { ...item, status } : item))) return
+                              toast(status === 'active' ? t('users.reactivated', { name: m.name }) : t('users.suspended', { name: m.name }), 'warning')
+                            }) }}>
                               <Icon name={m.status === 'suspended' ? 'check' : 'pause'} size={14} />
                               {m.status === 'suspended' ? t('users.reactivate') : t('users.suspend')}
                             </button>
                             <div className="menu__sep" />
-                            <button className="menu__item menu__item--danger" onClick={() => { close(); setRemoveTarget(m) }}>
+                            <button className="menu__item menu__item--danger" onClick={() => { close(); guard('settings.users.manage', () => setRemoveTarget(m)) }}>
                               <Icon name="trash" size={14} /> {t('users.remove')}
                             </button>
                           </>
@@ -213,7 +246,7 @@ export function Users() {
                 </div>
 
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 'var(--sp-3)' }}>
-                  <Button size="sm" variant={open ? 'primary' : 'secondary'} icon={open ? 'chevronUp' : 'split'} onClick={() => setEditingRole(open ? null : r.id)}>
+                  <Button size="sm" variant={open ? 'primary' : 'secondary'} icon={open ? 'chevronUp' : 'split'} onClick={() => guard('settings.roles.manage', () => setEditingRole(open ? null : r.id))}>
                     {open ? t('users.closeEditor') : t('users.editPermissions')}
                   </Button>
                   <Button size="sm" variant="ghost" icon="users" onClick={() => toast(t('users.membersHold', { n: members.filter((m) => m.roleId === r.id).length, role: roleLabel(r.id, r.name) }))}>
@@ -262,7 +295,7 @@ export function Users() {
         {editingRole && (() => {
           const r = roles.find((x) => x.id === editingRole)!
           const toggle = (code: PermissionCode, on: boolean) => {
-            setRolePermissions(r.id, on ? r.permissions.filter((x) => x !== code) : [...r.permissions, code])
+            guard('settings.roles.manage', () => setRolePermissions(r.id, on ? r.permissions.filter((x) => x !== code) : [...r.permissions, code]))
           }
           return (
             <div className="perm-editor">
@@ -278,9 +311,9 @@ export function Users() {
                         className="perm-editor__all"
                         onClick={() => {
                           const all = held === codes.length
-                          setRolePermissions(r.id, all
+                          guard('settings.roles.manage', () => setRolePermissions(r.id, all
                             ? r.permissions.filter((x) => !codes.some((c) => c.code === x))
-                            : [...new Set([...r.permissions, ...codes.map((c) => c.code)])])
+                            : [...new Set([...r.permissions, ...codes.map((c) => c.code)])]))
                         }}
                       >
                         {held === codes.length ? t('users.clearAll') : t('users.grantAll')}
@@ -292,7 +325,7 @@ export function Users() {
                         <label key={c.code} className="perm-row" data-on={on}>
                           <input type="checkbox" checked={on} onChange={() => toggle(c.code, on)} />
                           <span className="perm-row__body">
-                            <span className="perm-row__label">{c.label}</span>
+                            <span className="perm-row__label">{t(`permLabel.${c.code}`, c.label)}</span>
                             <code className="perm-row__code">{c.code}</code>
                             <span className="perm-row__where">{t(`permWhere.${c.code}`, c.enforcedAt)}</span>
                           </span>
@@ -381,9 +414,6 @@ export function Users() {
               ))}
             </div>
           </Field>
-          <Field label={t('users.message')} hint={t('users.messageHint')} htmlFor="inv-msg">
-            <textarea id="inv-msg" className="textarea" rows={2} value={invite.message} onChange={(e) => setInvite({ ...invite, message: e.target.value })} />
-          </Field>
         </div>
       </Modal>
 
@@ -399,11 +429,13 @@ export function Users() {
               key={r.id}
               className="role-option"
               data-active={roleTarget?.roleId === r.id}
-              onClick={() => {
-                setMembers((p) => p.map((x) => (x.id === roleTarget!.id ? { ...x, roleId: r.id } : x)))
-                toast(t('users.nowRole', { name: roleTarget?.name ?? '', role: roleLabel(r.id, r.name) }))
+              onClick={() => guard('settings.users.manage', () => {
+                if (!roleTarget) return
+                if (roleTarget.source === 'account') { if (accountError(updateAccount(roleTarget.id, { roleId: r.id }))) return }
+                else if (!saveDemoMembers(demoMembers.map((item) => item.id === roleTarget.id ? { ...item, roleId: r.id } : item))) return
+                toast(t('users.nowRole', { name: roleTarget.name, role: roleLabel(r.id, r.name) }))
                 setRoleTarget(null)
-              }}
+              })}
             >
               <span style={{ flex: 1, textAlign: 'start' }}>
                 <span className="t-sm" style={{ fontWeight: 550, display: 'block' }}>{roleLabel(r.id, r.name)}</span>
@@ -415,16 +447,32 @@ export function Users() {
         </div>
       </Modal>
 
+      <Modal open={Boolean(passwordTarget)} onClose={closePassword}
+        title={t('users.changePasswordTitle', { name: passwordTarget?.name ?? '' })}
+        description={t('users.changePasswordDesc', 'Change this account password on this device. No email is sent. The account must sign in again.')}
+        footer={<><Button variant="ghost" onClick={closePassword}>{t('common.cancel')}</Button><Button variant="primary" onClick={savePassword}>{t('users.savePassword', 'Save password')}</Button></>}>
+        <div className="stack-4">
+          <Field label={t('users.newPassword', 'New password')} required htmlFor="change-password" hint={t('auth.shortPassword', 'Use at least 8 characters for the password.')}>
+            <input id="change-password" className="input" type="password" autoComplete="new-password" value={passwordDraft.password} onChange={(e) => setPasswordDraft({ ...passwordDraft, password: e.target.value })} />
+          </Field>
+          <Field label={t('auth.confirmPassword', 'Confirm password')} required htmlFor="confirm-change-password">
+            <input id="confirm-change-password" className="input" type="password" autoComplete="new-password" value={passwordDraft.confirm} onChange={(e) => setPasswordDraft({ ...passwordDraft, confirm: e.target.value })} />
+          </Field>
+        </div>
+      </Modal>
+
       <ConfirmDialog
         open={Boolean(removeTarget)}
         title={t('users.removeTitle', { name: removeTarget?.name ?? '' })}
         body={t('users.removeBody')}
         confirmLabel={t('users.remove')}
-        onConfirm={() => {
-          setMembers((p) => p.filter((x) => x.id !== removeTarget!.id))
-          toast(t('users.removed', { name: removeTarget?.name ?? '' }), 'warning')
+        onConfirm={() => guard('settings.users.manage', () => {
+          if (!removeTarget) return
+          if (removeTarget.source === 'account') { if (accountError(removeAccount(removeTarget.id))) return }
+          else if (!saveDemoMembers(demoMembers.filter((item) => item.id !== removeTarget.id))) return
+          toast(t('users.removed', { name: removeTarget.name }), 'warning')
           setRemoveTarget(null)
-        }}
+        })}
         onCancel={() => setRemoveTarget(null)}
       />
     </main>

@@ -203,8 +203,9 @@ export function roleById(id: string): RoleDef {
 }
 
 export function permissionsFor(actor: Actor, roles: RoleDef[] = SEEDED_ROLES): Set<PermissionCode> {
-  const role = roles.find((r) => r.id === actor.roleId) ?? roleById(actor.roleId)
-  const set = new Set<PermissionCode>(role.permissions)
+  const role = roles.find((r) => r.id === actor.roleId)
+  // Unknown or removed roles must never inherit administrator permissions.
+  const set = new Set<PermissionCode>(role?.permissions ?? [])
   actor.allow?.forEach((c) => set.add(c))
   actor.deny?.forEach((c) => set.delete(c))
   return set

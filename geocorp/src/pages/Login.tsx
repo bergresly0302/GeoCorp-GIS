@@ -45,7 +45,7 @@ export function Login() {
 
   const meter = useMemo(() => strength(password), [password])
 
-  const enter = (account: { name: string; email: string; roleId: string }) => {
+  const enter = (account: { id: string; name: string; email: string; roleId: string; credentialVersion?: string }) => {
     startSession(account)
     applyActor({ name: account.name, email: account.email, roleId: account.roleId })
     navigate('/', { replace: true })
@@ -64,6 +64,7 @@ export function Login() {
           setError(
             result.error === 'pending'
               ? t('auth.pendingSignin', 'Your account is awaiting administrator approval. You will be able to sign in once it is approved.')
+              : result.error === 'suspended' ? t('auth.suspendedSignin', 'This account is suspended. Contact an administrator.')
               : result.error === 'rejected'
                 ? t('auth.rejectedSignin', 'This registration was rejected by an administrator. Please contact your administrator for access.')
                 : t('auth.invalid', 'Email or password is incorrect. Check them and try again.'),
@@ -81,7 +82,8 @@ export function Login() {
       const result = registerAccount({ name, email, password, roleId })
       if (!result.ok) {
         setError(
-          result.error === 'exists' ? t('auth.exists', 'An account with this email already exists — sign in instead.')
+          result.error === 'storage' ? t('auth.storageError', 'Account storage is unavailable. Enable site storage and try again.')
+            : result.error === 'exists' ? t('auth.exists', 'An account with this email already exists — sign in instead.')
             : result.error === 'password' ? t('auth.shortPassword', 'Use at least 8 characters for the password.')
               : result.error === 'name' ? t('auth.nameRequired', 'Enter your full name.')
                 : t('auth.emailInvalid', 'Enter a valid email address.'),
