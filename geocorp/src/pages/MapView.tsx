@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Badge, Button, Card, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
@@ -6,7 +6,8 @@ import {
 import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
 import { TileMap } from '../components/map/TileMap'
-import { setActiveRasterId } from '../lib/rasterLayers'
+import { getRasterExtent, setActiveRasterId } from '../lib/rasterLayers'
+import { vectorBounds, type LayerFocus } from '../lib/layerExtent'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
 import { BasemapToggle } from '../components/map/BasemapToggle'
@@ -60,6 +61,26 @@ export function MapView() {
   const managed = useManagedLayers()
   const { rasterLayers, activeLayer, activeId: activeRasterId, drawingStack, displayedRasters, displayedVectors, worldBaseVisible } = managed
   const referenceRaster = activeLayer ?? displayedRasters.find((entry) => entry.visible && entry.opacity > 0)?.layer ?? null
+  const [layerFocus, setLayerFocus] = useState<LayerFocus | null>(null)
+  const layerFocusSequence = useRef(0)
+  const zoomToLayer = async (kind: 'raster' | 'vector', id: string) => {
+    const sequence = ++layerFocusSequence.current
+    const entry = managed.layout.items.find((item) => item.kind === kind && item.id === id)
+    const raster = kind === 'raster' ? managed.raster.overlays.find((item) => item.layer.id === id) : undefined
+    const vector = kind === 'vector' ? managed.vector.overlays.find((item) => item.id === id) : undefined
+    try {
+      const extent = raster ? await getRasterExtent(raster.layer) : vector ? { bounds: vectorBounds(vector.data) } : null
+      if (sequence !== layerFocusSequence.current) return
+      if (!extent?.bounds) throw new Error('No drawable extent')
+      if (entry && !entry.inStack) managed.layout.patch(entry.key, { inStack: true })
+      if (raster) managed.raster.update(id, { visible: true })
+      if (vector) managed.vector.update(id, { visible: true })
+      setLayerFocus({ ...extent, bounds: extent.bounds, token: sequence })
+      setOverlaysOpen(false)
+    } catch {
+      if (sequence === layerFocusSequence.current) toast(t('overlays.extentError', 'Could not determine this layer’s coverage. Check that its data is available and valid.'), 'error')
+    }
+  }
   const [gcps, setGcps] = useState<ControlPoint[]>(() => loadControlPoints())
   const [gcpCrs, setGcpCrs] = useState<string>(() => loadControlPointCrs())
   const [captureMode, setCaptureMode] = useState(false)
@@ -371,6 +392,7 @@ export function MapView() {
               showMarkers={markersOn}
               height={620}
               focusToken={focusToken}
+              layerFocus={layerFocus}
               suppressPopup={detailsOpen}
               onDetails={(id) => focusCompany(id)}
               onEdit={openEdit}
@@ -395,6 +417,7 @@ export function MapView() {
             showMarkers={markersOn}
             height={620}
             focusToken={focusToken}
+            layerFocus={layerFocus}
             /* The details panel supersedes the popup; showing both overlaps them */
             suppressPopup={detailsOpen}
             onDetails={(id) => focusCompany(id)}
@@ -460,7 +483,7 @@ export function MapView() {
         </Card>
       )}
 
-      <LayerManagerDialog state={managed} open={overlaysOpen} onClose={() => setOverlaysOpen(false)} onImport={() => { setOverlaysOpen(false); navigate('/map-data') }} />
+      <LayerManagerDialog state={managed} open={overlaysOpen} onClose={() => setOverlaysOpen(false)} onImport={() => { setOverlaysOpen(false); navigate('/map-data') }} onZoom={(kind, id) => { void zoomToLayer(kind, id) }} />
       <CompanyForm
         open={formOpen}
         company={editing}

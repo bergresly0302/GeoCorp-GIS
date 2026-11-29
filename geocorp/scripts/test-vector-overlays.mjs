@@ -16,6 +16,12 @@ const compile = (path) => ts.transpileModule(readFileSync(path, 'utf8'), { compi
 const moduleFrom = (source) => import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 const { normalizeOverlaySettings, mergeOverlaySettings, mergeRetainedOverlaySettings, moveAvailableOverlaySetting, moveOverlaySetting, drawVectorOverlays } = await moduleFrom(compile('src/lib/vectorOverlays.ts'))
 const { rasterZoomBounds } = await moduleFrom(compile('src/lib/mapZoom.ts'))
+const { vectorBounds, fitMercatorBounds } = await moduleFrom(compile('src/lib/layerExtent.ts'))
+assert.deepEqual(vectorBounds({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'GeometryCollection', geometries: [{ type: 'Point', coordinates: [35, 31] }, { type: 'LineString', coordinates: [[34, 30], [36, 32]] }] } }] }), [34, 30, 36, 32])
+const focused = fitMercatorBounds([34, 30, 36, 32], 800, 600, 12, 18)
+assert.equal(focused.zoom, 12, 'regional layers without overview tiles focus at a usable zoom')
+assert.ok(Number.isFinite(focused.camX) && Number.isFinite(focused.camY))
+assert.equal(fitMercatorBounds([35, 31, 35, 31], 800, 600).zoom, 16, 'point layers receive a bounded local zoom')
 const { rasterTileWindow, paintLayerStack, paintIndependentMap } = await moduleFrom(compile('src/lib/rasterStack.ts'))
 const painted = []
 paintLayerStack([

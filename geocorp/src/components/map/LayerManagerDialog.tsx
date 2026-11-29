@@ -8,7 +8,7 @@ import { LayerRowControls } from './LayerRowControls'
 import type { ManagedLayers } from './useManagedLayers'
 
 /** A simple list of independent layer actions, available directly on the map. */
-export function LayerManagerDialog({ state, open, onClose, onImport }: { state: ManagedLayers; open: boolean; onClose: () => void; onImport: () => void }) {
+export function LayerManagerDialog({ state, open, onClose, onImport, onZoom }: { state: ManagedLayers; open: boolean; onClose: () => void; onImport: () => void; onZoom?: (kind: 'raster' | 'vector', id: string) => void }) {
   const t = useT()
   const toast = useToast()
   const guard = useGuardedAction()
@@ -29,6 +29,7 @@ export function LayerManagerDialog({ state, open, onClose, onImport }: { state: 
               <LayerRowControls name={name} inStack={entry.inStack} visible={raster?.visible ?? vector?.visible ?? false}
                 onAdd={() => state.layout.patch(entry.key, { inStack: true })}
                 onVisible={(visible) => raster ? state.raster.update(entry.id, { visible }) : state.vector.update(entry.id, { visible })} />
+              {onZoom && <Button size="sm" variant="secondary" aria-label={`${t('overlays.zoomToLayer', 'Zoom to layer')} — ${name}`} onClick={() => onZoom(entry.kind, entry.id)}>{t('overlays.zoomToLayer', 'Zoom to layer')}</Button>}
               <Button size="sm" variant="ghost" icon="arrowUp" aria-label={`${t('overlays.moveUp', 'Move layer up')} — ${name}`} disabled={!entry.inStack || available.indexOf(entry.key) === available.length - 1} onClick={() => state.layout.move(entry.key, 1, available)} />
               <Button size="sm" variant="ghost" icon="chevronDown" aria-label={`${t('overlays.moveDown', 'Move layer down')} — ${name}`} disabled={!entry.inStack || available.indexOf(entry.key) <= 0} onClick={() => state.layout.move(entry.key, -1, available)} />
               <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${name}`}

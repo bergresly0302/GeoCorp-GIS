@@ -72,15 +72,18 @@ function Mirror() {
   const state = useManagedLayers()
   return <output data-testid="mirror-stack">{JSON.stringify(state.drawingStack.map((entry) => entry.kind === 'vector' ? { id: entry.item.id, visible: entry.item.visible } : { id: entry.item.layer.id, visible: entry.item.visible }))}</output>
 }
+const zoomRequests: string[] = []
 function DeleteHarness() {
   const state = useManagedLayers()
-  return <><output data-testid="render-stack">{JSON.stringify(state.drawingStack.map((entry) => entry.kind === 'vector' ? { id: entry.item.id, visible: entry.item.visible, opacity: entry.item.opacity, color: entry.item.color } : { id: entry.item.layer.id, visible: entry.item.visible, opacity: entry.item.opacity }))}</output><Mirror /><LayerManagerDialog state={state} open onClose={() => {}} onImport={() => {}} /></>
+  return <><output data-testid="render-stack">{JSON.stringify(state.drawingStack.map((entry) => entry.kind === 'vector' ? { id: entry.item.id, visible: entry.item.visible, opacity: entry.item.opacity, color: entry.item.color } : { id: entry.item.layer.id, visible: entry.item.visible, opacity: entry.item.opacity }))}</output><Mirror /><LayerManagerDialog state={state} open onClose={() => {}} onImport={() => {}} onZoom={(kind, id) => zoomRequests.push(`${kind}:${id}`)} /></>
 }
 const confirmRoot = createRoot(host)
 await act(async () => confirmRoot.render(<I18nProvider><ToastProvider><StoreProvider><DeleteHarness /></StoreProvider></ToastProvider></I18nProvider>))
 await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
 const stackEntry = () => JSON.parse(document.querySelector('[data-testid="render-stack"]')!.textContent!).find((item: { id: string }) => item.id === saved.id)
 assert.equal(stackEntry().visible, false)
+await act(async () => (row('Delete test').querySelector('button[aria-label="Zoom to layer — Delete test"]') as HTMLButtonElement).click())
+assert.deepEqual(zoomRequests, [`vector:${saved.id}`], 'zoom action identifies the requested imported layer')
 await act(async () => useButton('Delete test').click())
 assert.equal(stackEntry().visible, true, 'the manager updates the actual drawing stack')
 const mirrorEntry = () => JSON.parse(document.querySelector('[data-testid="mirror-stack"]')!.textContent!).find((item: { id: string }) => item.id === saved.id)
@@ -165,6 +168,9 @@ assert.deepEqual(arcs.map(({ x, y }) => [x, y]), firstPoints, 'switching backgro
 assert.ok(arcs.some((item) => item.alpha === 0.42), 'switching background preserves overlay opacity')
 await renderMap(terrainLayer, { ...roads, visible: false })
 assert.equal(arcs.length, 0, 'disabling an overlay removes it from canvas drawing')
+arcs.length = 0
+await act(async () => mapRoot.render(<I18nProvider><TileMap layer={terrainLayer} anchorIsBase={false} preserveViewOnLayerChange layerFocus={{ bounds: [34, 31, 34, 31], token: 1 }} drawingStack={[{ kind: 'vector', item: roads }]} rasterOverlays={[]} companies={[]} categories={[]} statuses={[]} selectedId={null} onSelect={() => {}} labels={false} height={300} /></I18nProvider>))
+assert.ok(arcs.some(({ x, y }) => Math.abs(x - 400) < 1 && Math.abs(y - 150) < 1), 'zoom to layer centers imported geometry in the actual canvas')
 await act(async () => mapRoot.unmount())
 console.log('Interactive raster map canvas responds to overlay visibility and background changes (jsdom).')
 

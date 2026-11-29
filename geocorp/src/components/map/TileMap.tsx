@@ -13,6 +13,7 @@ import { drawVectorOverlays, type VectorOverlay } from '../../lib/vectorOverlays
 import { rasterZoomBounds } from '../../lib/mapZoom'
 import type { RasterOverlay } from './useRasterOverlays'
 import { paintIndependentMap, paintLayerStack, rasterTileWindow, type DrawingLayer } from '../../lib/rasterStack'
+import { fitMercatorBounds, type LayerFocus } from '../../lib/layerExtent'
 
 /**
  * Google-Maps-style offline raster engine.
@@ -73,6 +74,7 @@ interface Props {
    */
   variant?: 'full' | 'preview' | 'compact'
   focusToken?: number
+  layerFocus?: LayerFocus | null
   suppressPopup?: boolean
   onDetails?: (id: string) => void
   onEdit?: (company: Company) => void
@@ -102,7 +104,7 @@ interface Props {
 
 export function TileMap({
   layer, companies, categories, statuses, selectedId, onSelect, labels,
-  showMarkers = true, height = 560, variant = 'full', focusToken = 0,
+  showMarkers = true, height = 560, variant = 'full', focusToken = 0, layerFocus = null,
   suppressPopup = false, onDetails, onEdit, canEdit = true,
   controlPoints = [], captureMode = false, onCapture, pin = null, controls, overlays, rasterOverlays, drawingStack, baseInStack = true, anchorIsBase = true,
   independentBackground = false, preserveViewOnLayerChange = false,
@@ -348,6 +350,13 @@ export function TileMap({
       return { camX: lngToWorldX(lng, z), camY: latToWorldY(lat, z), zoom: z }
     })
   }, [layer.maxZoom, zoomBounds])
+
+  const lastLayerFocus = useRef(0)
+  useEffect(() => {
+    if (!layerFocus || layerFocus.token === lastLayerFocus.current) return
+    lastLayerFocus.current = layerFocus.token
+    setView(fitMercatorBounds(layerFocus.bounds, size.w, size.h, layerFocus.minZoom ?? 0, (layerFocus.maxZoom ?? 19) + 3))
+  }, [layerFocus, size.w, size.h])
 
   /* useRef(0): a mount-time focusToken must not be swallowed */
   const lastFocus = useRef(0)

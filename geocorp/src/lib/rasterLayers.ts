@@ -334,8 +334,10 @@ export const importMbtiles = async (file: File): Promise<RasterLayer> => {
     db.close()
     throw new Error('The archive contains no tiles')
   }
-  const minZoom = Number(meta.minzoom ?? 0)
-  const maxZoom = Number(meta.maxzoom ?? 18)
+  // Tile tables are authoritative: metadata is optional and can be stale.
+  const zoomRows = db.exec('SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles')[0]?.values[0]
+  const minZoom = Number(zoomRows?.[0])
+  const maxZoom = Number(zoomRows?.[1])
   // The canvas world-pixel calculation must remain within safe integer precision.
   if (!Number.isInteger(minZoom) || !Number.isInteger(maxZoom) || minZoom < 0 || minZoom > maxZoom || maxZoom > 44) {
     db.close()
@@ -398,6 +400,32 @@ export const importMbtiles = async (file: File): Promise<RasterLayer> => {
   announceRaster()
   const { data: _d, terrainView: _v, ...publicMeta } = record
   return paired ? { ...publicMeta, packageId: id, tileTable: 'tiles' } : publicMeta
+}
+
+/** Find an existing layer's coverage and real zooms, even when its metadata is missing. */
+export const getRasterExtent = async (layer: RasterLayer): Promise<{ bounds: [number, number, number, number]; minZoom: number; maxZoom: number }> => {
+  const db = await layerDb(layer)
+  const table = layer.tileTable === 'geocorp_terrain_tiles' ? 'geocorp_terrain_tiles' : 'tiles'
+  const zooms = db.exec(`SELECT MIN(zoom_level), MAX(zoom_level) FROM ${table}`)[0]?.values[0]
+  const minZoom = Number(zooms?.[0]), maxZoom = Number(zooms?.[1])
+  if (!Number.isInteger(minZoom) || !Number.isInteger(maxZoom) || minZoom < 0 || maxZoom > 44 || minZoom > maxZoom) throw new Error('The layer has no usable tile zooms')
+  // Repair metadata for previously imported archives that lacked or misstated
+  // zoom metadata, so drawing uses tile levels that actually exist.
+  if (!layer.builtin && (layer.minZoom !== minZoom || layer.maxZoom !== maxZoom)) {
+    const record = await idbGet(layer.packageId ?? layer.id)
+    if (record) { await idbPut({ ...record, minZoom, maxZoom }); announceRaster() }
+  }
+  const supplied = layer.bounds
+  if (supplied && supplied.every(Number.isFinite) && supplied[0] >= -180 && supplied[2] <= 180 && supplied[0] < supplied[2] && supplied[1] >= -85.05112878 && supplied[3] <= 85.05112878 && supplied[1] < supplied[3]) return { bounds: supplied, minZoom, maxZoom }
+  const row = db.exec(`SELECT MIN(tile_column), MIN(tile_row), MAX(tile_column), MAX(tile_row) FROM ${table} WHERE zoom_level = ${maxZoom}`)[0]?.values[0]
+  if (!row || row.some((v) => typeof v !== 'number' || !Number.isFinite(v))) throw new Error('The layer has no usable tile bounds')
+  const [x0, y0, x1, y1] = row as number[]
+  const n = 2 ** maxZoom
+  if (x0 < 0 || y0 < 0 || x1 >= n || y1 >= n) throw new Error('The layer has invalid tile coordinates')
+  const longitude = (x: number) => x / n * 360 - 180
+  const latitude = (xyzY: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * xyzY / n))) * 180 / Math.PI
+  // MBTiles rows are TMS (south-origin), the map uses XYZ (north-origin).
+  return { bounds: [longitude(x0), latitude(n - y0), longitude(x1 + 1), latitude(n - 1 - y1)], minZoom, maxZoom }
 }
 
 /** One tile as raw bytes from an opened pack (XYZ y is flipped to TMS on the way in). */

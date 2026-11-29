@@ -183,8 +183,12 @@ On **Offline maps**, select **Use this map** on each layer to enable it; select
 **Stop using this map** to turn it off without deleting its data. The **Layers**
 button on the interactive map provides the same independent actions, along with
 opacity, order, color and label settings. Multiple raster and vector layers can
-be enabled together. An opaque layer may cover layers below it; adjust opacity
-or order to see both. Importing a raster does not replace the background.
+be enabled together. If a layer is outside the current view, open **Layers** on
+the Map and choose **Zoom to layer**. This also enables it and, for an imported
+MBTiles archive, uses its actual tile zoom levels and coverage. Older imports
+with incorrect zoom metadata are corrected when zooming to them. An opaque layer
+may cover layers below it; adjust opacity or order to see both. Importing a
+raster does not replace the background.
 
 The trash action requires confirmation and map deletion permission. Imported
 vector and raster data are deleted from device storage; paired raster views

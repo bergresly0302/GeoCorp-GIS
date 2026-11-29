@@ -17,6 +17,7 @@ import type { Category, Company, StatusDef } from '../../lib/types'
 import { useT } from '../../lib/i18n'
 import { categoryLabel } from '../../lib/categoryLabels'
 import type { VectorOverlay } from '../../lib/vectorOverlays'
+import type { LayerFocus } from '../../lib/layerExtent'
 
 type TopoObject = Parameters<typeof feature>[1]
 
@@ -42,6 +43,7 @@ interface Props {
   variant?: 'full' | 'preview'
   /** Recentre whenever this token changes (used by the synced list and Center). */
   focusToken?: number
+  layerFocus?: LayerFocus | null
   onDetails?: (id: string) => void
   onEdit?: (company: Company) => void
   canEdit?: boolean
@@ -60,7 +62,7 @@ interface Props {
 
 export function WorldMap({
   companies, categories, statuses, selectedId, onSelect, labels,
-  showMarkers = true, height = 560, variant = 'full', focusToken = 0,
+  showMarkers = true, height = 560, variant = 'full', focusToken = 0, layerFocus = null,
   onDetails, onEdit, canEdit = true, suppressPopup = false,
   controlPoints = [], captureMode = false, onCapture, controls, overlays, showBaseMap = true, useCustomBasemap = true,
 }: Props) {
@@ -232,6 +234,17 @@ export function WorldMap({
     const next = fitView(placed)
     if (next) setView(next)
   }
+
+  const lastLayerFocus = useRef(0)
+  useEffect(() => {
+    if (!layerFocus || layerFocus.token === lastLayerFocus.current) return
+    lastLayerFocus.current = layerFocus.token
+    const [west, south, east, north] = layerFocus.bounds
+    const [x0, y0] = project(north, west)
+    const [x1, y1] = project(south, east)
+    const k = Math.max(MIN_K, Math.min(MAX_K, (BASE.width - 120) / Math.max(Math.abs(x1 - x0), 1), (BASE.height - 120) / Math.max(Math.abs(y1 - y0), 1)))
+    setView({ k, x: BASE.width / 2 - (x0 + x1) / 2 * k, y: BASE.height / 2 - (y0 + y1) / 2 * k })
+  }, [layerFocus])
 
   /* Centre on the selection when the parent asks (list click, Center button) */
   /* useRef(0): a mount-time focusToken must not be swallowed */
