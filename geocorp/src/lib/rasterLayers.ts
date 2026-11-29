@@ -46,7 +46,9 @@ const announceRaster = () => {
   try { localStorage.setItem(RASTER_REVISION_KEY, `${Date.now()}-${Math.random()}`) } catch { /* same-window updates still work */ }
   window.dispatchEvent(new Event(RASTER_EVENT))
 }
-const MAX_IMPORT_BYTES = 150 * 1024 * 1024
+// A separate safety bound for packages built in memory by the downloader;
+// it is not an upload limit.
+const MAX_DOWNLOADED_PACKAGE_BYTES = 150 * 1024 * 1024
 const TILE_BUDGET = 1500
 
 /* ------------------------- Bundled demo packs ------------------------- */
@@ -312,94 +314,100 @@ const parseMetadata = (db: Database) => {
 }
 
 export const importMbtiles = async (file: File): Promise<RasterLayer> => {
-  if (file.size > MAX_IMPORT_BYTES) throw new Error('The archive is larger than 150 MB')
-  const bytes = new Uint8Array(await file.arrayBuffer())
+  let bytes: Uint8Array
+  try { bytes = new Uint8Array(await file.arrayBuffer()) }
+  catch { throw new Error('Could not read the archive. It may be too large for this browser or device memory.') }
   const SQL = await getSql()
   let db: Database
   try {
     db = new SQL.Database(bytes)
-  } catch {
+  } catch (error) {
+    if (error instanceof RangeError || error instanceof WebAssembly.RuntimeError || (error instanceof Error && /out of memory|memory access|allocation|allocate memory/i.test(error.message))) {
+      throw new Error('The archive could not be opened in available browser memory. Try a device with more memory or a smaller archive.')
+    }
     throw new Error('Not an MBTiles (SQLite) file')
   }
-  const meta = parseMetadata(db)
-  let tileCount = 0
+  let retained = false
   try {
-    const res = db.exec('SELECT COUNT(*) FROM tiles')
-    tileCount = Number(res[0]?.values[0]?.[0] ?? 0)
-  } catch {
-    db.close()
-    throw new Error('The archive has no tiles table')
-  }
-  if (!tileCount) {
-    db.close()
-    throw new Error('The archive contains no tiles')
-  }
-  // Tile tables are authoritative: metadata is optional and can be stale.
-  const zoomRows = db.exec('SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles')[0]?.values[0]
-  const minZoom = Number(zoomRows?.[0])
-  const maxZoom = Number(zoomRows?.[1])
-  // The canvas world-pixel calculation must remain within safe integer precision.
-  if (!Number.isInteger(minZoom) || !Number.isInteger(maxZoom) || minZoom < 0 || minZoom > maxZoom || maxZoom > 44) {
-    db.close()
-    throw new Error('Unsupported or invalid zoom metadata (this renderer supports z0–44)')
-  }
-  const bounds = meta.bounds?.split(',').map(Number) as [number, number, number, number] | undefined
-  const center = meta.center?.split(',').map(Number) as [number, number, number] | undefined
-  let paired: { name: string; attribution: string; satelliteName: string; satelliteAttribution: string } | null = null
-  if (meta.geocorp_layers_version === '1') {
+    const meta = parseMetadata(db)
+    let tileCount = 0
     try {
-      const rows = db.exec('SELECT kind, name, tile_table, format, attribution FROM geocorp_layers')[0]?.values ?? []
-      const sat = rows.find((r) => r[0] === 'satellite' && r[2] === 'tiles')
-      const terrain = rows.find((r) => r[0] === 'terrain' && r[2] === 'geocorp_terrain_tiles')
-      const formats = ['jpg', 'png', 'webp']
-      if (!sat || !terrain || !formats.includes(String(sat[3])) || !formats.includes(String(terrain[3]))) throw new Error('Invalid layer metadata')
-      const missing = db.exec('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles)')[0].values[0][0]
-      const extra = db.exec('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM tiles)')[0].values[0][0]
-      const terrainCount = db.exec('SELECT COUNT(*) FROM geocorp_terrain_tiles')[0].values[0][0]
-      if (missing !== 0 || extra !== 0 || terrainCount !== tileCount) throw new Error('Mismatched layer coverage')
-      paired = { satelliteName: String(sat[1]), satelliteAttribution: String(sat[4]), name: String(terrain[1]), attribution: String(terrain[4]) }
+      const res = db.exec('SELECT COUNT(*) FROM tiles')
+      tileCount = Number(res[0]?.values[0]?.[0] ?? 0)
     } catch {
-      db.close()
-      throw new Error('Invalid or incomplete paired map package')
+      throw new Error('The archive has no tiles table')
     }
-  }
-  // MBTiles can also contain vector PBF tiles. Inspect and decode an actual
-  // sample from each raster table rather than treating the extension as proof.
-  try {
-    for (const table of paired ? ['tiles', 'geocorp_terrain_tiles'] : ['tiles']) {
-      const sample = db.exec(`SELECT tile_data FROM ${table} LIMIT 1`)[0]?.values[0]?.[0]
-      if (!(sample instanceof Uint8Array)) throw new Error('No raster tile data')
-      const format = imageFormat(sample)
-      if (!format) throw new Error('Not a JPEG, PNG or WebP raster tile')
-      await validateImage(sample, format)
+    if (!tileCount) {
+      throw new Error('The archive contains no tiles')
     }
-  } catch {
-    db.close()
-    throw new Error('Unsupported MBTiles content: import 256-pixel JPEG, PNG or WebP raster tiles; vector MBTiles are not supported')
+    // Tile tables are authoritative: metadata is optional and can be stale.
+    const zoomRows = db.exec('SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles')[0]?.values[0]
+    const minZoom = Number(zoomRows?.[0])
+    const maxZoom = Number(zoomRows?.[1])
+    // The canvas world-pixel calculation must remain within safe integer precision.
+    if (!Number.isInteger(minZoom) || !Number.isInteger(maxZoom) || minZoom < 0 || minZoom > maxZoom || maxZoom > 44) {
+      throw new Error('Unsupported or invalid zoom metadata (this renderer supports z0–44)')
+    }
+    const bounds = meta.bounds?.split(',').map(Number) as [number, number, number, number] | undefined
+    const center = meta.center?.split(',').map(Number) as [number, number, number] | undefined
+    let paired: { name: string; attribution: string; satelliteName: string; satelliteAttribution: string } | null = null
+    if (meta.geocorp_layers_version === '1') {
+      try {
+        const rows = db.exec('SELECT kind, name, tile_table, format, attribution FROM geocorp_layers')[0]?.values ?? []
+        const sat = rows.find((r) => r[0] === 'satellite' && r[2] === 'tiles')
+        const terrain = rows.find((r) => r[0] === 'terrain' && r[2] === 'geocorp_terrain_tiles')
+        const formats = ['jpg', 'png', 'webp']
+        if (!sat || !terrain || !formats.includes(String(sat[3])) || !formats.includes(String(terrain[3]))) throw new Error('Invalid layer metadata')
+        const missing = db.exec('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles)')[0].values[0][0]
+        const extra = db.exec('SELECT COUNT(*) FROM (SELECT zoom_level,tile_column,tile_row FROM geocorp_terrain_tiles EXCEPT SELECT zoom_level,tile_column,tile_row FROM tiles)')[0].values[0][0]
+        const terrainCount = db.exec('SELECT COUNT(*) FROM geocorp_terrain_tiles')[0].values[0][0]
+        if (missing !== 0 || extra !== 0 || terrainCount !== tileCount) throw new Error('Mismatched layer coverage')
+        paired = { satelliteName: String(sat[1]), satelliteAttribution: String(sat[4]), name: String(terrain[1]), attribution: String(terrain[4]) }
+      } catch {
+        throw new Error('Invalid or incomplete paired map package')
+      }
+    }
+    // MBTiles can also contain vector PBF tiles. Inspect and decode an actual
+    // sample from each raster table rather than treating the extension as proof.
+    try {
+      for (const table of paired ? ['tiles', 'geocorp_terrain_tiles'] : ['tiles']) {
+        const sample = db.exec(`SELECT tile_data FROM ${table} LIMIT 1`)[0]?.values[0]?.[0]
+        if (!(sample instanceof Uint8Array)) throw new Error('No raster tile data')
+        const format = imageFormat(sample)
+        if (!format) throw new Error('Not a JPEG, PNG or WebP raster tile')
+        await validateImage(sample, format)
+      }
+    } catch {
+      throw new Error('Unsupported MBTiles content: import 256-pixel JPEG, PNG or WebP raster tiles; vector MBTiles are not supported')
+    }
+    const id = `raster-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+    const record: StoredLayer = {
+      id,
+      name: paired?.satelliteName || meta.name || file.name.replace(/\.mbtiles$/i, ''),
+      kind: paired ? 'satellite' : 'custom',
+      source: 'mbtiles',
+      builtin: false,
+      attribution: paired?.satelliteAttribution || meta.attribution || 'Imported offline map',
+      minZoom: Number.isFinite(minZoom) ? minZoom : 0,
+      maxZoom: Number.isFinite(maxZoom) ? maxZoom : 18,
+      bounds: bounds && bounds.length === 4 && bounds.every(Number.isFinite) ? bounds : undefined,
+      center: center && center.length === 3 && center.every(Number.isFinite) ? center : undefined,
+      size: file.size,
+      createdAt: new Date().toISOString(),
+      tileCount,
+      terrainView: paired ? { name: paired.name, attribution: paired.attribution } : undefined,
+      // Persist the original file instead of copying the entire byte array again.
+      data: file,
+    }
+    await idbPut(record)
+    dbCache.set(id, Promise.resolve(db))
+    retained = true
+    announceRaster()
+    const { data: _d, terrainView: _v, ...publicMeta } = record
+    return paired ? { ...publicMeta, packageId: id, tileTable: 'tiles' } : publicMeta
+  } finally {
+    if (!retained) db.close()
   }
-  const id = `raster-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
-  const record: StoredLayer = {
-    id,
-    name: paired?.satelliteName || meta.name || file.name.replace(/\.mbtiles$/i, ''),
-    kind: paired ? 'satellite' : 'custom',
-    source: 'mbtiles',
-    builtin: false,
-    attribution: paired?.satelliteAttribution || meta.attribution || 'Imported offline map',
-    minZoom: Number.isFinite(minZoom) ? minZoom : 0,
-    maxZoom: Number.isFinite(maxZoom) ? maxZoom : 18,
-    bounds: bounds && bounds.length === 4 && bounds.every(Number.isFinite) ? bounds : undefined,
-    center: center && center.length === 3 && center.every(Number.isFinite) ? center : undefined,
-    size: file.size,
-    createdAt: new Date().toISOString(),
-    tileCount,
-    terrainView: paired ? { name: paired.name, attribution: paired.attribution } : undefined,
-    data: new Blob([bytes], { type: 'application/x-sqlite3' }),
-  }
-  try { await idbPut(record) } catch (error) { db.close(); throw error }
-  dbCache.set(id, Promise.resolve(db))
-  announceRaster()
-  const { data: _d, terrainView: _v, ...publicMeta } = record
-  return paired ? { ...publicMeta, packageId: id, tileTable: 'tiles' } : publicMeta
 }
 
 /** Find an existing layer's coverage and real zooms, even when its metadata is missing. */
@@ -666,7 +674,7 @@ export const downloadPairedRegion = async (
     } finally { insertLayer.free() }
     if (signal?.aborted) throw new Error('Download cancelled')
     const out = db.export()
-    if (out.length > MAX_IMPORT_BYTES) throw new Error('The package exceeds the 150 MiB import limit')
+    if (out.length > MAX_DOWNLOADED_PACKAGE_BYTES) throw new Error('The downloaded package exceeds the 150 MiB in-memory download limit')
     const id = `raster-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
     const record: StoredLayer = {
       id, name: `${name} — Satellite`, kind: 'satellite', source: 'mbtiles', builtin: false,

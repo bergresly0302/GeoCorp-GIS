@@ -12,6 +12,7 @@
     "test:i18n": "node scripts/check-i18n.mjs",
     "test:offline-sample": "node scripts/test-offline-sample.mjs",
     "test:paired-download": "node scripts/test-paired-download.mjs",
+    "test:large-map-import": "node scripts/test-large-map-import.mjs",
     "test:vector-overlays": "node scripts/test-vector-overlays.mjs",
     "test:layer-ui": "node scripts/test-layer-ui.mjs",
     "test:service-worker": "node scripts/test-service-worker.mjs",

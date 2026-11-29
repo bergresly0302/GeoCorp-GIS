@@ -36,7 +36,6 @@ const announceBasemap = () => {
   try { localStorage.setItem(BASEMAP_REVISION_KEY, `${Date.now()}-${Math.random()}`) } catch { /* same-window updates still work */ }
   window.dispatchEvent(new Event(BASEMAP_EVENT))
 }
-const MAX_BYTES = 20 * 1024 * 1024
 const LS_FALLBACK_BYTES = 3.5 * 1024 * 1024
 
 export const isIdbAvailable = () => {
@@ -208,9 +207,6 @@ export async function loadBasemaps(): Promise<StoredBasemap[]> {
 }
 
 export async function saveBasemap(name: string, rawText: string, original?: File): Promise<StoredBasemap> {
-  if (rawText.length > MAX_BYTES) {
-    throw new Error('The file exceeds the 20 MB limit')
-  }
   const fc = normalizeMapText(rawText)
   const text = JSON.stringify(fc)
   const record: StoredBasemap = {

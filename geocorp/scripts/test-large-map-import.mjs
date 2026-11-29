@@ -1,0 +1,50 @@
+// Integration test: a real MBTiles file larger than the former 150 MiB limit.
+// The temporary fixture is created under ignored node_modules/.cache and removed.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdir, readFile, rm } from 'node:fs/promises'
+import { openAsBlob } from 'node:fs'
+import { File } from 'node:buffer'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import ts from 'typescript'
+import 'fake-indexeddb/auto'
+
+const directory = resolve('node_modules/.cache')
+const fixture = resolve(directory, `large-map-${process.pid}.mbtiles`)
+await mkdir(directory, { recursive: true })
+try {
+  const python = `import sqlite3,sys
+src=sqlite3.connect('public/offline-demo/eilat-satellite-terrain.mbtiles')
+tile=src.execute('SELECT tile_data FROM tiles LIMIT 1').fetchone()[0]
+src.close()
+db=sqlite3.connect(sys.argv[1])
+db.executescript('CREATE TABLE tiles(zoom_level INTEGER,tile_column INTEGER,tile_row INTEGER,tile_data BLOB); CREATE TABLE padding(data BLOB);')
+db.execute('INSERT INTO tiles VALUES (0,0,0,?)',(tile,))
+db.execute('INSERT INTO padding VALUES (zeroblob(?))',(151*1024*1024,))
+db.commit(); db.close()`
+  const created = spawnSync('python3', ['-c', python, fixture], { encoding: 'utf8' })
+  assert.equal(created.status, 0, created.stderr)
+  globalThis.window = new EventTarget()
+  const storage = new Map()
+  globalThis.localStorage = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: (key) => storage.delete(key) }
+  globalThis.createImageBitmap = async () => ({ width: 256, height: 256, close() {} })
+  let js = ts.transpileModule(await readFile('src/lib/rasterLayers.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+  js = js.replace("import('sql.js')", `import(${JSON.stringify(pathToFileURL(resolve('node_modules/sql.js/dist/sql-wasm.js')).href)})`)
+  js = js.replace("'/sql-wasm.wasm'", JSON.stringify(resolve('node_modules/sql.js/dist/sql-wasm.wasm')))
+  const m = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
+  await assert.rejects(m.importMbtiles({ arrayBuffer: async () => { throw new RangeError('allocation failed') } }), /browser or device memory/)
+  const blob = await openAsBlob(fixture)
+  const file = new File([blob], 'large.mbtiles', { type: 'application/x-sqlite3' })
+  assert.ok(file.size > 150 * 1024 * 1024)
+  const layer = await m.importMbtiles(file)
+  assert.equal(layer.size, file.size)
+  assert.ok((await m.listLayers()).some((item) => item.id === layer.id))
+  assert.ok((await m.getTileBytes(layer, 0, 0, 0)).length > 0)
+  assert.equal((await m.exportRasterPackage(layer)).size, file.size)
+  await m.removeLayer(layer.id)
+  assert.ok(!(await m.listLayers()).some((item) => item.id === layer.id))
+  console.log(`Imported, rendered tile bytes, exported and removed a ${(file.size / 1024 / 1024).toFixed(1)} MiB MBTiles archive.`)
+} finally {
+  await rm(fixture, { force: true })
+}
