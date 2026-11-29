@@ -16,7 +16,7 @@ import {
 } from '../lib/basemap'
 import {
   RASTER_EVENT, RASTER_REVISION_KEY, countRegionTiles, downloadPairedRegion, getActiveRasterId, validateRegion,
-  listLayers, importMbtiles, removeLayer, exportRasterPackage, RasterStorageError, TILE_BUDGET_LIMIT,
+  listLayers, importMbtiles, saveTemporaryRaster, removeLayer, exportRasterPackage, RasterStorageError, TILE_BUDGET_LIMIT,
   type RasterLayer,
 } from '../lib/rasterLayers'
 import { downloadBlob } from '../lib/dataExchange'
@@ -51,7 +51,7 @@ export function OfflineMaps() {
   const [rasterLayers, setRasterLayers] = useState<RasterLayer[]>([])
   const [rasterActiveId, setRasterActiveId] = useState<string | null>(() => getActiveRasterId())
   const [rasterBusy, setRasterBusy] = useState(false)
-  const [temporaryImport, setTemporaryImport] = useState<{ file: File; reason: string } | null>(null)
+  const [saveFailure, setSaveFailure] = useState<{ file?: File; layerId?: string; reason: string } | null>(null)
   const [removingRaster, setRemovingRaster] = useState<RasterLayer | null>(null)
   const [downloadOpen, setDownloadOpen] = useState(false)
   const [dl, setDl] = useState({ name: '', preset: 'custom', west: '34.268009', south: '29.497084', east: '35.900936', north: '33.364033', zMin: 0, zMax: 6, satelliteUrl: '', terrainUrl: '', satelliteAttribution: '', terrainAttribution: '', averageTileKiB: '', rightsConfirmed: false })
@@ -129,22 +129,33 @@ export function OfflineMaps() {
     })()
   }
 
-  const importRaster = async (file: File, temporary = false) => {
+  const importRaster = async (file: File) => {
     if (!/\.mbtiles$/i.test(file.name) && !/sqlite/i.test(file.type)) {
       toast(t('raster.unsupportedType', 'Use an MBTiles archive (.mbtiles)'), 'error')
       return
     }
     setRasterBusy(true)
     try {
-      await importMbtiles(file, { temporary })
-      toast(temporary ? t('raster.temporaryImported', 'Temporary map imported. It will disappear when this page is reloaded or closed.') : t('raster.imported', 'Raster layer imported. Use this map to display it.'), temporary ? 'warning' : undefined)
+      await importMbtiles(file)
+      toast(t('raster.imported', 'Raster map saved on this device. Use this map to display it.'))
     } catch (error) {
-      if (!temporary && error instanceof RasterStorageError) setTemporaryImport({ file, reason: error.message })
+      if (error instanceof RasterStorageError) setSaveFailure({ file, reason: error.message })
       else toast(error instanceof Error ? error.message : t('raster.importFailed', 'The MBTiles archive could not be read'), 'error')
     } finally {
       setRasterBusy(false)
       if (rasterFileRef.current) rasterFileRef.current.value = ''
     }
+  }
+
+  const saveTemporary = async (layerId: string) => {
+    setRasterBusy(true)
+    try {
+      await saveTemporaryRaster(layerId)
+      toast(t('raster.savedExisting', 'Map saved on this device.'))
+    } catch (error) {
+      if (error instanceof RasterStorageError) setSaveFailure({ layerId, reason: error.message })
+      else toast(error instanceof Error ? error.message : t('raster.importFailed', 'The MBTiles archive could not be read'), 'error')
+    } finally { setRasterBusy(false) }
   }
 
   const cancelDownload = () => {
@@ -350,6 +361,7 @@ export function OfflineMaps() {
                 <LayerRowControls name={l.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
                   onVisible={(visible) => managed.raster.update(l.id, { visible })}
                   onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
+                {l.temporary && <Button size="sm" variant="secondary" disabled={rasterBusy} onClick={() => guard('maps.import', () => void saveTemporary(l.id))}>{t('raster.saveTemporary', 'Save map')}</Button>}
                 {!l.builtin && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => void exportRaster(l))}>{t('raster.pair.export', 'Export package')}</Button>}
                 <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${l.name}`} onClick={() => guard('maps.delete', () => setRemovingRaster(l))}>{t('action.remove')}</Button>
               </div>
@@ -383,12 +395,18 @@ export function OfflineMaps() {
         <p className="t-2xs t-subtle">{t('maps.storageCaveat', 'Estimates include all data for this site and may change; they are not a guarantee of free disk space or persistent storage.')}</p>
       </Card>
 
-      {temporaryImport && <ConfirmDialog open tone="primary"
+      {saveFailure && <ConfirmDialog open tone="primary"
         title={t('raster.storageUnavailableTitle', 'Map storage is unavailable')}
-        body={<><p>{temporaryImport.reason}</p><p>{t('raster.temporaryImportBody', 'You can use this map temporarily in this tab, but it is not saved and will disappear when the page is reloaded or closed. Keep the original file. Large files still require enough browser memory.')}</p></>}
-        confirmLabel={t('raster.temporaryImportAction', 'Use temporarily')}
-        onCancel={() => setTemporaryImport(null)}
-        onConfirm={() => guard('maps.import', () => { const file = temporaryImport.file; setTemporaryImport(null); void importRaster(file, true) })} />}
+        body={<><p>{saveFailure.reason}</p><p>{t('raster.saveRetryBody', 'The map was not saved. Allow site storage, free device space, or open the app in a normal browser tab, then retry. Keep the original file. Browser storage is device-local and may be cleared by the browser or user.')}</p></>}
+        confirmLabel={t('raster.saveRetryAction', 'Retry saving')}
+        onCancel={() => setSaveFailure(null)}
+        onConfirm={() => guard('maps.import', () => {
+          const pending = saveFailure
+          setSaveFailure(null)
+          if (pending.file) void importRaster(pending.file)
+          else if (pending.layerId) void saveTemporary(pending.layerId)
+        })} />}
+
       {removing && (
         <ConfirmDialog
           open

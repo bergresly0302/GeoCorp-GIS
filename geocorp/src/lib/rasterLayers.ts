@@ -4,11 +4,12 @@
  * The map engine uses a Web Mercator (EPSG:3857) slippy grid. Bundled demos
  * and imported JPEG/PNG/WebP raster MBTiles are read by page from a Blob.
  * A bounded paired download uses explicitly authorized provider endpoints;
- * its image bytes are stored together in a single device-local IndexedDB record.
+ * its image bytes are stored together in a device-local package.
  * Downloads require a network; offline startup requires an installed app shell.
  */
 import type { SqlJsStatic } from 'sql.js'
 import { openBlobDatabase, type BlobDatabase } from './blobDatabase.js'
+import { deleteRasterFile, hasRasterFileStore, listRasterFiles, readRasterFile, saveRasterFile } from './rasterFileStore'
 
 /* ------------------------------- Types -------------------------------- */
 export type RasterKind = 'satellite' | 'terrain' | 'standard' | 'custom'
@@ -17,7 +18,7 @@ export interface RasterLayer {
   id: string
   name: string
   kind: RasterKind
-  /** Where the bytes live: bundled file in the app, or imported/downloaded pack in IndexedDB. */
+  /** Where the bytes live: bundled file in the app, or imported/downloaded pack in device-local browser storage. */
   source: 'bundled' | 'mbtiles'
   attribution: string
   minZoom: number
@@ -200,9 +201,10 @@ export const pickLayerForKind = (layers: RasterLayer[], kind: RasterKind, active
 interface StoredLayer extends RasterLayer {
   data: Blob
   terrainView?: { name: string; attribution: string }
+  storageBackend?: 'indexeddb' | 'opfs'
 }
 
-/** Import callers can offer an explicit session-only alternative on storage failures. */
+/** A save could not be completed in the available browser storage. */
 export class RasterStorageError extends Error {
   constructor(message: string) { super(message); this.name = 'RasterStorageError' }
 }
@@ -253,10 +255,13 @@ const idbGet = async (id: string): Promise<StoredLayer | null> => {
     })
   } catch { return null } finally { db.close() }
 }
-const getStoredLayer = (id: string): Promise<StoredLayer | null> =>
-  temporaryLayers.has(id) ? Promise.resolve(temporaryLayers.get(id)!) : idbGet(id)
+const getStoredLayer = async (id: string): Promise<StoredLayer | null> => {
+  if (temporaryLayers.has(id)) return temporaryLayers.get(id)!
+  const record = await idbGet(id)
+  return record ? { ...record, storageBackend: 'indexeddb' } : readRasterFile<StoredLayer>(id)
+}
 
-const idbPut = async (record: StoredLayer, signal?: AbortSignal): Promise<void> => {
+const putIndexedDb = async (record: StoredLayer, signal?: AbortSignal): Promise<void> => {
   const db = await openDb()
   if (!db) throw storageUnavailable()
   try {
@@ -277,6 +282,21 @@ const idbPut = async (record: StoredLayer, signal?: AbortSignal): Promise<void> 
     if (error instanceof RasterStorageError || signal?.aborted) throw error
     throw new RasterStorageError('Could not save the map. Check browser site storage and available storage quota.')
   } finally { db.close() }
+}
+
+const idbPut = async (record: StoredLayer, signal?: AbortSignal): Promise<void> => {
+  if (record.storageBackend === 'opfs') {
+    try { await saveRasterFile(record); return } catch { throw storageUnavailable() }
+  }
+  try { await putIndexedDb(record, signal); return } catch (error) {
+    // Never duplicate an existing IndexedDB record into a different backend on
+    // a metadata update. Downloads also retain their existing cancellation path.
+    if (record.storageBackend === 'indexeddb' || signal?.aborted) throw error
+    try { await saveRasterFile(record, signal); return } catch {
+      if (signal?.aborted) throw new Error('Download cancelled')
+      throw error
+    }
+  }
 }
 
 const idbDelete = async (id: string): Promise<void> => {
@@ -335,9 +355,11 @@ const layerDb = (layer: RasterLayer) => {
 
 /* --------------------------- Public API -------------------------------- */
 export const listLayers = async (): Promise<RasterLayer[]> => {
-  const stored = [...await idbAll(), ...temporaryLayers.values()]
+  const indexed = (await idbAll()).map((record) => ({ ...record, storageBackend: 'indexeddb' as const }))
+  const ids = new Set(indexed.map((record) => record.id))
+  const stored = [...indexed, ...(await listRasterFiles<StoredLayer>()).filter((record) => !ids.has(record.id)), ...temporaryLayers.values()]
   const imported: RasterLayer[] = stored.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).flatMap((record) => {
-    const { data: _d, terrainView, ...meta } = record
+    const { data: _d, terrainView, storageBackend: _backend, ...meta } = record
     if (!terrainView) return [meta]
     return [
       { ...meta, packageId: record.id, tileTable: 'tiles' as const },
@@ -365,7 +387,11 @@ export const removeLayer = async (id: string) => {
   }
   const recordId = layer.packageId ?? id
   if (temporaryLayers.has(recordId)) temporaryLayers.delete(recordId)
-  else await idbDelete(recordId)
+  else {
+    const record = await getStoredLayer(recordId)
+    if (record?.storageBackend === 'opfs') await deleteRasterFile(recordId)
+    else await idbDelete(recordId)
+  }
   clearRemovedBackgroundSources([recordId, `${recordId}:terrain`])
   const db = dbCache.get(recordId)
   dbCache.delete(recordId)
@@ -402,9 +428,12 @@ export const importMbtiles = async (file: File, options: { temporary?: boolean }
   if (!options.temporary) {
     // Fail fast when site storage is blocked, before validating a large file.
     const db = await openDb()
-    if (!db) throw storageUnavailable()
-    db.close()
+    if (db) db.close()
+    else if (!await hasRasterFileStore()) throw storageUnavailable()
   }
+  // Request eviction protection when available; denial does not prevent a
+  // successful device-local save, but the browser may still evict site data.
+  if (!options.temporary) { try { await navigator.storage?.persist?.() } catch { /* best effort */ } }
   let db: BlobDatabase
   try { db = await openBlobDatabase(file) }
   catch { throw new Error('Could not open the MBTiles archive. Check that it is a readable SQLite file and that browser resources are available.') }
@@ -486,11 +515,24 @@ export const importMbtiles = async (file: File, options: { temporary?: boolean }
     dbCache.set(id, Promise.resolve(db))
     retained = true
     announceRaster()
-    const { data: _d, terrainView: _v, ...publicMeta } = record
+    const { data: _d, terrainView: _v, storageBackend: _backend, ...publicMeta } = record
     return paired ? { ...publicMeta, packageId: id, tileTable: 'tiles' } : publicMeta
   } finally {
     if (!retained) await db.close()
   }
+}
+
+/** Persist a previously explicitly-created temporary layer without changing its id. */
+export const saveTemporaryRaster = async (id: string): Promise<void> => {
+  const layer = await getLayer(id)
+  const recordId = layer?.packageId ?? id
+  const record = temporaryLayers.get(recordId)
+  if (!record) throw new Error('Temporary map not found')
+  const { temporary: _temporary, ...saved } = record
+  try { await navigator.storage?.persist?.() } catch { /* best effort */ }
+  await idbPut(saved)
+  temporaryLayers.delete(recordId)
+  announceRaster()
 }
 
 /** Find an existing layer's coverage and real zooms, even when its metadata is missing. */

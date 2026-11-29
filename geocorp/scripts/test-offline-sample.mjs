@@ -24,6 +24,7 @@ const source = readFileSync('src/lib/rasterLayers.ts', 'utf8')
 let js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const blobDatabaseUrl = pathToFileURL(resolve('src/lib/blobDatabase.js')).href
 js = js.replace("'./blobDatabase.js'", JSON.stringify(blobDatabaseUrl))
+js = js.replace("'./rasterFileStore'", JSON.stringify(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(readFileSync('src/lib/rasterFileStore.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText).toString('base64')}`))
 const { configureBlobDatabaseWasm } = await import(blobDatabaseUrl)
 configureBlobDatabaseWasm(readFileSync('node_modules/@journeyapps/wa-sqlite/dist/wa-sqlite-async.wasm'))
 js = js.replace("import('sql.js')", `import(${JSON.stringify(pathToFileURL(resolve('node_modules/sql.js/dist/sql-wasm.js')).href)})`)

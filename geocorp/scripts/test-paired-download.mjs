@@ -17,6 +17,7 @@ const source = readFileSync('src/lib/rasterLayers.ts', 'utf8')
 const blobDatabaseUrl = pathToFileURL(resolve('src/lib/blobDatabase.js')).href
 let js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 js = js.replace("'./blobDatabase.js'", JSON.stringify(blobDatabaseUrl))
+js = js.replace("'./rasterFileStore'", JSON.stringify(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(readFileSync('src/lib/rasterFileStore.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText).toString('base64')}`))
 js = js.replace("import('sql.js')", `import(${JSON.stringify(pathToFileURL(resolve('node_modules/sql.js/dist/sql-wasm.js')).href)})`)
 js = js.replace("'/sql-wasm.wasm'", JSON.stringify(resolve('node_modules/sql.js/dist/sql-wasm.wasm')))
 globalThis.window = new EventTarget()
