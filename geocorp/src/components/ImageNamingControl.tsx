@@ -3,7 +3,7 @@ import { useT } from '../lib/i18n'
 import { EXPORT_FIELDS, imageNameBase } from '../lib/dataExchange'
 import type { Company } from '../lib/types'
 
-export const NAMING_KEY = 'geocorp.imageNaming.v1'
+export const NAMING_KEY = 'geocorp.imageNaming.v2'
 
 export interface NamingState {
   enabled: boolean
@@ -11,18 +11,18 @@ export interface NamingState {
   fields: string[]
 }
 
-/* Per the product spec the default naming tokens are name, city, username,
-   password — the same pattern the export diagrams use. */
-const DEFAULT_STATE: NamingState = { enabled: false, fields: ['name', 'city', 'username', 'password'] }
+/* Do not put passwords into filenames by default. */
+const DEFAULT_STATE: NamingState = { enabled: false, fields: ['name', 'city', 'username'] }
 
 export function readNaming(): NamingState {
   try {
-    const raw = localStorage.getItem(NAMING_KEY)
+    const current = localStorage.getItem(NAMING_KEY)
+    const raw = current ?? localStorage.getItem('geocorp.imageNaming.v1')
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<NamingState>
       return {
         enabled: Boolean(parsed.enabled),
-        fields: Array.isArray(parsed.fields) ? parsed.fields.filter((f) => EXPORT_FIELDS.some((d) => d.key === f)) : DEFAULT_STATE.fields,
+        fields: Array.isArray(parsed.fields) ? parsed.fields.filter((f) => (current !== null || f !== 'password') && EXPORT_FIELDS.some((d) => d.key === f)) : DEFAULT_STATE.fields,
       }
     }
   } catch {
@@ -84,7 +84,7 @@ export function ImageNamingControl({ preview, value, onChange }: {
         <span>
           <span style={{ display: 'block', fontWeight: 560 }}>{t('io.namingTitle', 'Name attached images from field values')}</span>
           <span className="t-2xs t-subtle" style={{ display: 'block', marginTop: 2 }}>
-            {t('io.namingDesc', 'Attachments are renamed to the record values of the chosen fields, joined with “_” (e.g. name_city_username_password.jpg).')}
+            {t('io.namingDesc', 'Attachments are renamed to the record values of the chosen fields, joined with “_” (e.g. name_city_username.jpg).')}
           </span>
         </span>
       </label>

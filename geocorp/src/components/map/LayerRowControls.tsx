@@ -12,7 +12,7 @@ export function LayerRowControls({ name, inStack, visible, ready = true, onVisib
 }) {
   const t = useT()
   const enabled = inStack && visible
-  return <Button size="sm" variant={enabled ? 'primary' : 'secondary'} disabled={!ready}
+  return <Button className="layer-panel__use-button" size="sm" variant={enabled ? 'primary' : 'secondary'} disabled={!ready}
     aria-pressed={enabled} aria-label={`${t('maps.activate', 'Use this map')} — ${name}`}
     onClick={() => { if (!inStack) onAdd(); onVisible(!enabled) }}>
     {enabled ? t('overlays.stopUsing', 'Stop using this map') : t('maps.activate', 'Use this map')}

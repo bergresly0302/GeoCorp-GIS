@@ -10,11 +10,10 @@ import { useRasterOverlays } from '../src/components/map/useRasterOverlays'
 import { useStackLayout } from '../src/components/map/useStackLayout'
 import { LayerRowControls } from '../src/components/map/LayerRowControls'
 import { BasemapToggle } from '../src/components/map/BasemapToggle'
-import { BackgroundSourceSelectors } from '../src/components/map/BackgroundSourceSelectors'
-import { useRasterLayers } from '../src/components/map/useRasterLayers'
-import { bundledLayers, getActiveRasterId, getBackgroundSources, listLayers, removeLayer, setActiveRasterId } from '../src/lib/rasterLayers'
+import { bundledLayers, getActiveRasterId, getBackgroundSources, listLayers, removeLayer, setActiveRasterId, setBackgroundSource } from '../src/lib/rasterLayers'
 import { indexedDB } from 'fake-indexeddb'
 import { LayerManagerDialog } from '../src/components/map/LayerManagerDialog'
+import { LayerImageryControls, LayerImageryLegend } from '../src/components/map/LayerImageryControls'
 import { useManagedLayers } from '../src/components/map/useManagedLayers'
 import { saveBasemap, loadBasemaps } from '../src/lib/basemap'
 import { StoreProvider } from '../src/lib/store'
@@ -69,53 +68,21 @@ await act(async () => { quick('Satellite').click(); await new Promise((resolve) 
 assert.equal(getActiveRasterId(), 'bundled-eilat-satellite')
 await act(async () => quickRoot.unmount())
 
-// Exercise real selectors and toggle against two already-imported custom records.
+// Legacy source assignments must not relabel unclassified rasters as imagery.
 const db = await new Promise<IDBDatabase>((resolve, reject) => { const req = indexedDB.open('geocorp-raster', 1); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error) })
 await new Promise<void>((resolve, reject) => {
   const tx = db.transaction('layers', 'readwrite')
-  const store = tx.objectStore('layers')
-  for (const [id, name] of [['custom-satellite', 'My satellite'], ['custom-terrain', 'My terrain']]) store.put({ ...meta, id, name, data: new Blob(['map']) })
+  tx.objectStore('layers').put({ ...meta, id: 'custom-map', name: 'Unclassified map', data: new Blob(['map']) })
   tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error)
 })
 db.close()
-function SourceHarness() {
-  const { layers } = useRasterLayers()
-  return <><BackgroundSourceSelectors layers={layers} /><BasemapToggle /></>
-}
-const sourcesRoot = createRoot(host)
-await act(async () => sourcesRoot.render(<I18nProvider><SourceHarness /></I18nProvider>))
-await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)) })
-const source = (label: string) => document.querySelector(`select[aria-label="${label} source"]`) as HTMLSelectElement
-const selectSource = async (label: string, value: string) => act(async () => { const element = source(label); element.value = value; Simulate.change(element); await new Promise((resolve) => setTimeout(resolve, 20)) })
-const oldActive = getActiveRasterId()
-await selectSource('Satellite', 'custom-satellite')
-await selectSource('Terrain', 'custom-terrain')
-assert.equal(getActiveRasterId(), oldActive, 'source assignment does not switch the background')
-assert.deepEqual(getBackgroundSources(), { satellite: 'custom-satellite', terrain: 'custom-terrain' })
-await act(async () => { quick('Satellite').click(); await new Promise((resolve) => setTimeout(resolve, 20)) })
-assert.equal(getActiveRasterId(), 'custom-satellite', 'satellite button uses an imported custom layer')
-assert.equal(quick('Satellite').getAttribute('aria-pressed'), 'true')
-await act(async () => { quick('Terrain').click(); await new Promise((resolve) => setTimeout(resolve, 20)) })
-assert.equal(getActiveRasterId(), 'custom-terrain', 'terrain button uses its assigned imported custom layer')
-assert.equal(quick('Terrain').getAttribute('aria-pressed'), 'true')
-assert.equal(localStorage.getItem('geocorp.map.raster-overlays.v2'), savedRaster, 'source choices and background switches preserve overlays')
-assert.equal(localStorage.getItem('geocorp.map.vector-overlays.v1'), savedVector)
-await act(async () => sourcesRoot.unmount())
-const restoredSourcesRoot = createRoot(host)
-await act(async () => restoredSourcesRoot.render(<I18nProvider><SourceHarness /></I18nProvider>))
-await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)) })
-assert.equal(source('Satellite').value, 'custom-satellite', 'assignments survive a remount')
-assert.equal(source('Terrain').value, 'custom-terrain')
-await selectSource('Satellite', 'custom-terrain')
-await act(async () => { quick('Satellite').click(); await new Promise((resolve) => setTimeout(resolve, 20)) })
-assert.equal(quick('Satellite').getAttribute('aria-pressed'), 'true', 'same source in both slots still highlights the selected button')
-assert.equal(quick('Terrain').getAttribute('aria-pressed'), 'false')
-await act(async () => { await removeLayer('custom-terrain'); await new Promise((resolve) => setTimeout(resolve, 30)) })
-assert.deepEqual(getBackgroundSources(), {}, 'deletion clears all references to the removed source')
-assert.equal(source('Satellite').value, '')
-await act(async () => restoredSourcesRoot.unmount())
-await removeLayer('custom-satellite')
-console.log('Layer actions, imported background source assignments, and background switching passed (jsdom + IndexedDB).')
+setBackgroundSource('satellite', 'custom-map')
+const legacyRoot = createRoot(host)
+await act(async () => { legacyRoot.render(<I18nProvider><BasemapToggle /></I18nProvider>); await new Promise((resolve) => setTimeout(resolve, 40)) })
+await act(async () => { quick('Satellite').click(); await new Promise((resolve) => setTimeout(resolve, 30)) })
+assert.notEqual(getActiveRasterId(), 'custom-map', 'an unclassified layer is not relabelled by an old source assignment')
+await act(async () => legacyRoot.unmount())
+console.log('Layer actions and truthful background switching passed (jsdom + IndexedDB).')
 
 // Exercise the real confirmation flow against IndexedDB, not just callbacks.
 
@@ -130,11 +97,59 @@ function Mirror() {
 const zoomRequests: string[] = []
 function DeleteHarness() {
   const state = useManagedLayers()
-  return <><output data-testid="render-stack">{JSON.stringify(state.drawingStack.map((entry) => entry.kind === 'vector' ? { id: entry.item.id, visible: entry.item.visible, opacity: entry.item.opacity, color: entry.item.color } : { id: entry.item.layer.id, visible: entry.item.visible, opacity: entry.item.opacity }))}</output><Mirror /><LayerManagerDialog state={state} open onClose={() => {}} onImport={() => {}} onZoom={(kind, id) => zoomRequests.push(`${kind}:${id}`)} /></>
+  return <><output data-testid="render-stack">{JSON.stringify(state.drawingStack.map((entry) => entry.kind === 'vector' ? { id: entry.item.id, visible: entry.item.visible, opacity: entry.item.opacity, color: entry.item.color } : { id: entry.item.layer.id, visible: entry.item.visible, opacity: entry.item.opacity }))}</output><Mirror /><LayerManagerDialog state={state} onImport={() => {}} onZoom={(kind, id) => zoomRequests.push(`${kind}:${id}`)} /></>
 }
 const confirmRoot = createRoot(host)
 await act(async () => confirmRoot.render(<I18nProvider><ToastProvider><StoreProvider><DeleteHarness /></StoreProvider></ToastProvider></I18nProvider>))
 await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+const panel = document.querySelector('#map-layer-panel') as HTMLElement
+assert.ok(panel && !panel.hidden, 'layers appear in a persistent non-modal panel')
+assert.equal(panel.querySelector('button[aria-label="Close layers panel"]'), null, 'panel cannot be dismissed')
+assert.equal(document.querySelector('[role="dialog"]'), null, 'opening layer controls does not block the map')
+assert.equal(document.querySelector('select[aria-label="Satellite source"]'), null, 'separate source selectors are absent')
+assert.equal(document.querySelector('select[aria-label="Terrain source"]'), null)
+assert.equal(useButton('Delete test').nextElementSibling?.getAttribute('role'), 'group', 'imagery choices are immediately beside Use this map')
+const unknownRow = row('Unclassified map')
+assert.equal(unknownRow.querySelector('select'), null, 'no classification is required')
+const customSatellite = unknownRow.querySelector('button[aria-label="Satellite background for Unclassified map"]') as HTMLButtonElement
+const customTerrain = unknownRow.querySelector('button[aria-label="Terrain background for Unclassified map"]') as HTMLButtonElement
+assert.ok(!customSatellite.disabled && !customTerrain.disabled)
+await act(async () => { customSatellite.click(); await new Promise((resolve) => setTimeout(resolve, 50)) })
+assert.equal(getActiveRasterId(), 'bundled-satellite-europe', 'an unclassified raster uses installed satellite imagery as background')
+assert.equal(customSatellite.getAttribute('aria-pressed'), 'true')
+await act(async () => { customTerrain.click(); await new Promise((resolve) => setTimeout(resolve, 50)) })
+assert.equal(getActiveRasterId(), 'bundled-terrain-europe')
+assert.equal(customTerrain.getAttribute('aria-pressed'), 'true')
+await act(async () => useButton('Unclassified map').click())
+assert.equal(useButton('Unclassified map').getAttribute('aria-pressed'), 'true', 'custom layer visibility is independently usable')
+const vectorSatellite = row('Delete test').querySelector('button[aria-label="Satellite background for Delete test"]') as HTMLButtonElement
+const vectorTerrain = row('Delete test').querySelector('button[aria-label="Terrain background for Delete test"]') as HTMLButtonElement
+assert.ok(!vectorSatellite.disabled && !vectorTerrain.disabled, 'vector rows can select real installed imagery behind the vector')
+await act(async () => { vectorTerrain.click(); await new Promise((resolve) => setTimeout(resolve, 40)) })
+assert.equal(getActiveRasterId(), 'bundled-terrain-europe')
+assert.equal(vectorTerrain.getAttribute('aria-pressed'), 'true')
+assert.equal(customTerrain.getAttribute('aria-pressed'), 'false', 'only the row used to select the background is marked')
+const pairedName = 'NASA Blue Marble — Eilat overview (z0–8)'
+const pairedSatellite = row(pairedName).querySelector('button[aria-label="Satellite background for NASA Blue Marble — Eilat overview (z0–8)"]') as HTMLButtonElement
+const pairedTerrain = row(pairedName).querySelector('button[aria-label="Terrain background for NASA Blue Marble — Eilat overview (z0–8)"]') as HTMLButtonElement
+assert.ok(!pairedSatellite.disabled && !pairedTerrain.disabled, 'paired package exposes both available views')
+assert.equal(pairedSatellite.dataset.kind, 'satellite')
+assert.equal(pairedTerrain.dataset.kind, 'terrain')
+assert.ok(pairedSatellite.querySelector('svg') && pairedTerrain.querySelector('svg'), 'each option has a distinct identifying icon')
+assert.ok(panel.textContent?.includes('Blue · satellite imagery') && panel.textContent?.includes('Green · terrain / relief'), 'the key explains colors and imagery')
+await act(async () => { pairedTerrain.click(); await new Promise((resolve) => setTimeout(resolve, 40)) })
+assert.equal(getActiveRasterId(), 'bundled-eilat-terrain', 'a layer segment selects the corresponding paired background')
+assert.equal(pairedTerrain.getAttribute('aria-pressed'), 'true')
+assert.ok(pairedTerrain.querySelector('.layer-panel__kind-check'), 'selected state includes a check icon')
+assert.equal(pairedSatellite.querySelector('.layer-panel__kind-check'), null)
+await act(async () => { pairedSatellite.click(); await new Promise((resolve) => setTimeout(resolve, 40)) })
+assert.equal(getActiveRasterId(), 'bundled-eilat-satellite')
+assert.equal(pairedSatellite.getAttribute('aria-pressed'), 'true')
+assert.ok(pairedSatellite.querySelector('.layer-panel__kind-check'))
+assert.equal(pairedTerrain.querySelector('.layer-panel__kind-check'), null)
+const unpairedTerrain = row('Satellite — Europe (z0–6)').querySelector('button[aria-label="Terrain background for Satellite — Europe (z0–6)"]') as HTMLButtonElement
+assert.equal(unpairedTerrain.disabled, false, 'unpaired rows can choose an installed terrain background')
+assert.ok(unpairedTerrain.title.includes('Terrain — Europe'), 'the actual source is disclosed')
 const stackEntry = () => JSON.parse(document.querySelector('[data-testid="render-stack"]')!.textContent!).find((item: { id: string }) => item.id === saved.id)
 assert.equal(stackEntry().visible, false)
 await act(async () => (row('Delete test').querySelector('button[aria-label="Zoom to layer — Delete test"]') as HTMLButtonElement).click())
@@ -194,6 +209,8 @@ await act(async () => { Array.from(document.querySelectorAll('button')).find((bu
 assert.ok(!(await listLayers()).some((layer) => layer.id === bundledId), 'bundled entry is removed persistently')
 assert.ok((await listLayers()).some((layer) => layer.id === 'bundled-eilat-terrain'), 'other bundled view remains available')
 await act(async () => confirmRoot.unmount())
+await removeLayer('custom-map')
+assert.deepEqual(getBackgroundSources(), {}, 'deletion clears legacy assignments')
 console.log('Layer deletion confirmation and stored-data removal passed (jsdom + IndexedDB).')
 
 // Mount the actual canvas component and observe its drawing calls as props change.
@@ -278,6 +295,16 @@ Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: unde
 const uploadRoot = createRoot(host)
 await act(async () => uploadRoot.render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><I18nProvider><ToastProvider><StoreProvider><OfflineMaps /></StoreProvider></ToastProvider></I18nProvider></MemoryRouter>))
 await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+assert.equal(document.querySelector('select[aria-label="Satellite source"]'), null, 'Offline Maps no longer exposes source selectors')
+const offlineUse = useButton('Satellite — Europe (z0–6)')
+assert.equal(offlineUse.nextElementSibling?.getAttribute('role'), 'group', 'Offline Maps puts imagery choices next to each layer action')
+await act(async () => { setActiveRasterId('bundled-satellite-europe', 'satellite'); await new Promise((resolve) => setTimeout(resolve, 20)) })
+localStorage.setItem('geocorp.raster.active.v1', 'bundled-terrain-europe')
+localStorage.setItem('geocorp.raster.active-background-kind.v1', JSON.stringify({ id: 'bundled-terrain-europe', kind: 'terrain', context: 'raster:bundled-terrain-europe' }))
+await act(async () => { window.dispatchEvent(new dom.window.StorageEvent('storage', { key: 'geocorp.raster.revision.v1' })); await new Promise((resolve) => setTimeout(resolve, 40)) })
+const offlineTerrain = document.querySelector('button[aria-label="Terrain background for Terrain — Europe (z0–6)"]') as HTMLButtonElement
+assert.equal(offlineTerrain.getAttribute('aria-pressed'), 'true', 'Offline Maps responds to cross-tab background changes')
+
 const uploadInput = document.querySelector('input[aria-label="Import MBTiles…"]') as HTMLInputElement
 assert.ok(uploadInput)
 Object.defineProperty(uploadInput, 'files', { configurable: true, value: [{ name: 'map.mbtiles', type: 'application/x-sqlite3' }] })
@@ -293,3 +320,28 @@ assert.equal(document.querySelector('[aria-label="Map storage is unavailable"]')
 await act(async () => uploadRoot.unmount())
 Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: indexedDB })
 console.log('Blocked-storage upload offers a retry and is cancellable (jsdom).')
+
+// A legacy user declaration cannot invent an imagery source; no matching
+// installed imagery means the controls are unavailable rather than misleading.
+const absentRoot = createRoot(host)
+const customOnly: RasterLayer = { ...meta, id: 'declared-only', name: 'Declared only', declaredKind: 'terrain' }
+await act(async () => absentRoot.render(<I18nProvider><LayerImageryControls name="Declared only" context="raster:declared-only" layer={customOnly} layers={[customOnly]} activeId={null} /></I18nProvider>))
+assert.ok([...document.querySelectorAll('.layer-panel__kind-button')].every((button) => (button as HTMLButtonElement).disabled))
+await act(async () => absentRoot.unmount())
+
+// Verify translated key and controls in the RTL document without relying on colour alone.
+localStorage.setItem('geocorp.lang.v1', 'ar')
+const rtlRoot = createRoot(host)
+const pair = bundledLayers()
+await act(async () => rtlRoot.render(<I18nProvider><LayerImageryLegend /><LayerImageryControls name="طبقة" context="raster:rtl" layer={pair.find((item) => item.id === 'bundled-terrain-europe')} layers={pair} activeId={null} /></I18nProvider>))
+assert.equal(document.documentElement.dir, 'rtl')
+assert.ok(document.body.textContent?.includes('الأزرق') && document.body.textContent?.includes('الأخضر'))
+const rtlGroup = document.querySelector('[role="group"]')!
+const rtlButtons = rtlGroup.querySelectorAll('button')
+assert.equal(rtlButtons[0].disabled, false)
+assert.equal(rtlButtons[1].disabled, false)
+await act(async () => rtlButtons[1].click())
+assert.equal(getActiveRasterId(), 'bundled-terrain-europe')
+await act(async () => rtlRoot.unmount())
+localStorage.setItem('geocorp.lang.v1', 'en')
+console.log('Bilingual imagery key, icons, selected state and RTL controls passed (jsdom).')

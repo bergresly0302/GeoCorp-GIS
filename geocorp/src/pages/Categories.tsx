@@ -61,7 +61,7 @@ export function Categories() {
           <div className="stack-3">
             <div className="row-between"><span className="t-xs t-subtle">{t('cat.count')}</span><span className="t-sm t-num" style={{ fontWeight: 600 }}>{list.length}</span></div>
             <div className="row-between"><span className="t-xs t-subtle">{t('cat.classified')}</span><span className="t-sm t-num" style={{ fontWeight: 600 }}>{companies.filter((c) => !c.archived).length}</span></div>
-            <div className="row-between"><span className="t-xs t-subtle">{t('dash.unclassified')}</span><Badge tone="success">0</Badge></div>
+            <div className="row-between"><span className="t-xs t-subtle">{t('dash.unclassified')}</span><Badge tone="success">{companies.filter((c) => !c.archived && !list.some((category) => category.id === c.categoryId)).length}</Badge></div>
             <div className="divider" />
             <p className="t-xs t-subtle" style={{ lineHeight: 1.6 }}>
               {t('cat.shared')}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Badge, Button, Card, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
+  Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
 } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
@@ -9,8 +9,6 @@ import { TileMap } from '../components/map/TileMap'
 import { getRasterExtent, setActiveRasterId } from '../lib/rasterLayers'
 import { vectorBounds, type LayerFocus } from '../lib/layerExtent'
 import { useManagedLayers } from '../components/map/useManagedLayers'
-import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
-import { BasemapToggle } from '../components/map/BasemapToggle'
 import { DetailsPanel } from '../components/map/DetailsPanel'
 import { CompanyForm } from '../components/CompanyForm'
 import { markerColor } from '../components/map/geo'
@@ -56,30 +54,39 @@ export function MapView() {
   const [focusToken, setFocusToken] = useState(0)
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Company | null>(null)
+  const [archiveTarget, setArchiveTarget] = useState<Company | null>(null)
   const [gcpOpen, setGcpOpen] = useState(false)
-  const [overlaysOpen, setOverlaysOpen] = useState(false)
   const managed = useManagedLayers()
   const { rasterLayers, activeLayer, activeId: activeRasterId, drawingStack, displayedRasters, displayedVectors, worldBaseVisible, referenceRaster } = managed
   const [layerFocus, setLayerFocus] = useState<LayerFocus | null>(null)
-  const layerFocusSequence = useRef(0)
-  const zoomToLayer = async (kind: 'raster' | 'vector', id: string) => {
-    const sequence = ++layerFocusSequence.current
-    const entry = managed.layout.items.find((item) => item.kind === kind && item.id === id)
-    const raster = kind === 'raster' ? managed.raster.overlays.find((item) => item.layer.id === id) : undefined
-    const vector = kind === 'vector' ? managed.vector.overlays.find((item) => item.id === id) : undefined
-    try {
-      const extent = raster ? await getRasterExtent(raster.layer) : vector ? { bounds: vectorBounds(vector.data) } : null
-      if (sequence !== layerFocusSequence.current) return
-      if (!extent?.bounds) throw new Error('No drawable extent')
-      if (entry && !entry.inStack) managed.layout.patch(entry.key, { inStack: true })
-      if (raster) managed.raster.update(id, { visible: true })
-      if (vector) managed.vector.update(id, { visible: true })
-      setLayerFocus({ ...extent, bounds: extent.bounds, token: sequence })
-      setOverlaysOpen(false)
-    } catch {
-      if (sequence === layerFocusSequence.current) toast(t('overlays.extentError', 'Could not determine this layer’s coverage. Check that its data is available and valid.'), 'error')
+  const lastLayerRequest = useRef('')
+  const layerRequestSequence = useRef(0)
+  const focusKind = params.get('layerKind')
+  const focusId = params.get('layerId')
+  useEffect(() => {
+    if ((focusKind !== 'raster' && focusKind !== 'vector') || !focusId) {
+      if (lastLayerRequest.current) { layerRequestSequence.current++; lastLayerRequest.current = '' }
+      return
     }
-  }
+    const key = `${focusKind}:${focusId}`
+    if (lastLayerRequest.current && lastLayerRequest.current !== key) { layerRequestSequence.current++; lastLayerRequest.current = '' }
+    const raster = focusKind === 'raster' ? managed.raster.overlays.find((item) => item.layer.id === focusId) : undefined
+    const vector = focusKind === 'vector' ? managed.vector.overlays.find((item) => item.id === focusId) : undefined
+    if (!raster && !vector) return // Imported layers load asynchronously.
+    if (lastLayerRequest.current === key) return
+    lastLayerRequest.current = key
+    const sequence = ++layerRequestSequence.current
+    void (async () => {
+      try {
+        const extent = raster ? await getRasterExtent(raster.layer) : vector ? { bounds: vectorBounds(vector.data) } : null
+        if (!extent?.bounds) throw new Error('No drawable extent')
+        if (sequence === layerRequestSequence.current) setLayerFocus({ ...extent, bounds: extent.bounds, token: sequence })
+      } catch {
+        if (sequence === layerRequestSequence.current) toast(t('overlays.extentError', 'Could not determine this layer’s coverage. Check that its data is available and valid.'), 'error')
+      }
+    })()
+  }, [focusKind, focusId, managed.raster.overlays, managed.vector.overlays, t, toast])
+  useEffect(() => () => { layerRequestSequence.current++; lastLayerRequest.current = '' }, [])
   const [gcps, setGcps] = useState<ControlPoint[]>(() => loadControlPoints())
   const [gcpCrs, setGcpCrs] = useState<string>(() => loadControlPointCrs())
   const [captureMode, setCaptureMode] = useState(false)
@@ -163,7 +170,6 @@ export function MapView() {
   /* Background choice is independent of the overlay stack. */
   const viewerControls = (
     <div className="map-hud" role="toolbar" aria-label={t('map.displayControls', 'Map display controls')}>
-      <BasemapToggle />
       <button
         className="map-hud__pill"
         data-on={markersOn}
@@ -294,9 +300,6 @@ export function MapView() {
                   </>
                 )}
               </Menu>
-              <button className="map-toggle" data-on={drawingStack.some((entry) => entry.item.visible)} onClick={() => setOverlaysOpen(true)}>
-                <Icon name="layers" size={13} /> {t('overlays.layersButton', 'Layers')}
-              </button>
               <button
                 className="map-toggle"
                 data-on={gcpOpen}
@@ -378,6 +381,7 @@ export function MapView() {
               anchorIsBase={Boolean(activeLayer)}
               independentBackground={Boolean(activeLayer)}
               preserveViewOnLayerChange
+              layerFocus={layerFocus}
               overlays={displayedVectors}
               rasterOverlays={displayedRasters}
               drawingStack={drawingStack}
@@ -391,7 +395,6 @@ export function MapView() {
               showMarkers={markersOn}
               height={620}
               focusToken={focusToken}
-              layerFocus={layerFocus}
               suppressPopup={detailsOpen}
               onDetails={(id) => focusCompany(id)}
               onEdit={openEdit}
@@ -402,6 +405,7 @@ export function MapView() {
             />
           ) : (
           <WorldMap
+            layerFocus={layerFocus}
             overlays={displayedVectors}
             showBaseMap={worldBaseVisible}
             useCustomBasemap={false}
@@ -416,7 +420,6 @@ export function MapView() {
             showMarkers={markersOn}
             height={620}
             focusToken={focusToken}
-            layerFocus={layerFocus}
             /* The details panel supersedes the popup; showing both overlaps them */
             suppressPopup={detailsOpen}
             onDetails={(id) => focusCompany(id)}
@@ -476,13 +479,18 @@ export function MapView() {
             </div>
             <div className="row" style={{ gap: 'var(--sp-2)' }}>
               <Button size="sm" variant="secondary" icon="expand" onClick={() => setDetailsOpen(true)}>{t('action.open')}</Button>
-              <Button size="sm" variant="ghost" icon="archive" onClick={() => { archiveCompany(selected.id); toast(t('details.archived', { name: selected.name })) }}>{t('action.archive')}</Button>
+              <Button size="sm" variant="ghost" icon="archive" onClick={() => guard('companies.archive', () => setArchiveTarget(selected))}>{t('action.archive')}</Button>
             </div>
           </div>
         </Card>
       )}
 
-      <LayerManagerDialog state={managed} open={overlaysOpen} onClose={() => setOverlaysOpen(false)} onImport={() => { setOverlaysOpen(false); navigate('/map-data') }} onZoom={(kind, id) => { void zoomToLayer(kind, id) }} />
+      <ConfirmDialog open={Boolean(archiveTarget)} title={t('detail.archiveTitle')}
+        body={t('detail.archiveBody', { name: archiveTarget?.name ?? '' })} confirmLabel={t('action.archive')} tone="danger"
+        onCancel={() => setArchiveTarget(null)} onConfirm={() => guard('companies.archive', () => {
+          if (archiveTarget) { archiveCompany(archiveTarget.id); toast(t('details.archived', { name: archiveTarget.name })) }
+          setArchiveTarget(null)
+        })} />
       <CompanyForm
         open={formOpen}
         company={editing}

@@ -6,6 +6,7 @@
  * other change — the same principle the details panel uses for custom fields.
  */
 import type { AttachedFile, Company } from './types'
+import { documentBytes, safeDocumentName } from './documents'
 import { toCsv, parseCsv, toXlsx, parseXlsx } from './spreadsheet'
 import { createZip, readZip, entryToDataUrl } from './zip'
 import { formatFieldValue, readField, type CustomFieldDef } from './customFields'
@@ -120,12 +121,10 @@ export const EXPORT_FIELDS: FieldDef[] = [
   { key: 'email', label: 'Email', group: 'Contact', read: (c) => c.email },
   { key: 'phone', label: 'Telephone', group: 'Contact', read: (c) => c.phone },
   { key: 'website', label: 'Website', group: 'Contact', read: (c) => c.website },
-  /* `password` is deliberately absent: private fields never leave the device. */
   { key: 'ipAddress', label: 'IP address', group: 'Access', read: (c) => c.ipAddress },
   { key: 'username', label: 'Username', group: 'Access', read: (c) => c.username },
   { key: 'port', label: 'Port', group: 'Access', read: (c) => c.port },
-  /* Login password the field list asks for — excluded by default, but the export
-     must carry every field the user selected, so it is selectable. */
+  /* Company access passwords are sensitive; include only when explicitly selected. */
   { key: 'password', label: 'Password', group: 'Access', read: (c) => c.password },
   { key: 'logo', label: 'Company logo', group: 'Record', read: (c) => (c.logo?.src ? (c.logo.caption || c.logo.name) : '') },
   { key: 'employees', label: 'Employees', group: 'Business', read: (c) => c.employees },
@@ -145,9 +144,7 @@ export const EXPORT_FIELDS: FieldDef[] = [
 export const EXPORT_SELECTION_KEY = 'geocorp.exportSelection.v1'
 
 export const DEFAULT_EXPORT_FIELDS = EXPORT_FIELDS
-  /* Per the product spec the password is part of the default export set — it is
-     masked nowhere in exports; the user asked for it everywhere. */
-  .filter((f) => !['archived', 'healthScore', 'formVersion', 'recordVersion', 'photos', 'documents'].includes(f.key))
+  .filter((f) => !['password', 'archived', 'healthScore', 'formVersion', 'recordVersion', 'photos', 'documents'].includes(f.key))
   .map((f) => f.key)
 
 export interface ExportOptions {
@@ -167,8 +164,8 @@ export const ZIP_PARTS: ExportFormat[] = ['csv', 'xlsx', 'json', 'geojson', 'kml
 
 /* ------------------------------- Building -------------------------------- */
 /**
- * Exportable custom fields, in the user's order. Private fields (the password)
- * are filtered out here, which is the single place that decides it.
+ * Exportable custom fields, in the user's order. Private custom fields are filtered out.
+ * The built-in company password remains separately selectable, but is not a default field.
  */
 const exportableDefs = (defs: CustomFieldDef[]) =>
   defs.filter((d) => !d.private && !d.hidden && d.type !== 'logo')
@@ -519,9 +516,12 @@ export async function buildExport(
   if (options.includePhotos) entries.push(...imagePlan.entries)
 
   if (options.includeDocuments) {
-    const manifest = companies.flatMap((c) =>
-      c.documents.map((d) => ({ companyId: c.id, company: c.name, name: d.name, size: d.size ?? null })),
-    )
+    const manifest = companies.flatMap((company, companyIndex) => company.documents.map((document, documentIndex) => {
+      const bytes = documentBytes(document.src)
+      const path = bytes ? `documents/${companyIndex + 1}-${slugNamePart(company.id)}/${documentIndex + 1}-${safeDocumentName(document.name)}` : null
+      if (bytes && path) entries.push({ name: path, data: bytes })
+      return { companyId: company.id, company: company.name, name: document.name, size: document.size ?? null, path, available: Boolean(bytes) }
+    }))
     entries.push({ name: 'documents/manifest.json', data: encoder.encode(JSON.stringify(manifest, null, 2)) })
   }
 
@@ -536,7 +536,7 @@ export async function buildExport(
         ? tx('export.imagesIncludedNamed', 'included — All_images/<name>/ holds the full set (manifest: All_images/manifest.json); images/ holds each primary image as <name>.jpg (the company logo)')
         : tx('export.imagesIncluded', 'included under images/ (manifest.json lists one entry per record)'))
       : tx('export.excluded', 'excluded')}`,
-    `${tx('export.documentsLine', 'Documents')}: ${options.includeDocuments ? 'documents/manifest.json' : tx('export.excluded', 'excluded')}`,
+    `${tx('export.documentsLine', 'Documents')}: ${options.includeDocuments ? tx('export.documentsIncluded', 'available files under documents/; manifest.json records missing files') : tx('export.excluded', 'excluded')}`,
     '',
   ].join('\n')
   entries.push({ name: 'README.txt', data: encoder.encode(readme) })

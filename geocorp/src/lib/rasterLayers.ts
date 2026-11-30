@@ -18,6 +18,8 @@ export interface RasterLayer {
   id: string
   name: string
   kind: RasterKind
+  /** User-declared classification of a single unclassified raster, never inferred or embedded in the file. */
+  declaredKind?: BackgroundKind
   /** Where the bytes live: bundled file in the app, or imported/downloaded pack in device-local browser storage. */
   source: 'bundled' | 'mbtiles'
   attribution: string
@@ -42,6 +44,7 @@ const IDB_NAME = 'geocorp-raster'
 const IDB_STORE = 'layers'
 const ACTIVE_KEY = 'geocorp.raster.active.v1'
 const SOURCE_KEY = 'geocorp.raster.background-sources.v1'
+const DECLARED_KIND_PREFIX = 'geocorp.raster.declared-kind.v1.'
 const ACTIVE_KIND_KEY = 'geocorp.raster.active-background-kind.v1'
 export type BackgroundKind = 'satellite' | 'terrain'
 export type BackgroundSources = Partial<Record<BackgroundKind, string>>
@@ -131,9 +134,9 @@ export const bundledLayers = (): RasterLayer[] => {
 
 /* --------------------------- Active layer ------------------------------- */
 export const getActiveRasterId = (): string | null => readLayerPreference(ACTIVE_KEY) || null
-export const setActiveRasterId = (id: string | null, kind?: BackgroundKind) => {
+export const setActiveRasterId = (id: string | null, kind?: BackgroundKind, context?: string) => {
   writeLayerPreference(ACTIVE_KEY, id)
-  writeLayerPreference(ACTIVE_KIND_KEY, id && kind ? JSON.stringify({ id, kind }) : null)
+  writeLayerPreference(ACTIVE_KIND_KEY, id && kind ? JSON.stringify({ id, kind, ...(context ? { context } : {}) }) : null)
   writeLayerPreference(IMAGERY_AUTO_KEY, '1')
   announceRaster()
 }
@@ -160,6 +163,13 @@ export const getActiveBackgroundKind = (id: string | null): BackgroundKind | nul
   try {
     const value = JSON.parse(readLayerPreference(ACTIVE_KIND_KEY) || 'null')
     return id && value?.id === id && (value.kind === 'satellite' || value.kind === 'terrain') ? value.kind : null
+  } catch { return null }
+}
+/** Which row initiated the current background choice, when selected in Offline Maps. */
+export const getActiveBackgroundContext = (id: string | null): string | null => {
+  try {
+    const value = JSON.parse(readLayerPreference(ACTIVE_KIND_KEY) || 'null')
+    return id && value?.id === id && typeof value.context === 'string' ? value.context : null
   } catch { return null }
 }
 const clearRemovedBackgroundSources = (ids: string[]) => {
@@ -191,10 +201,11 @@ export const ensureImageryDefault = async () => {
   } catch { /* private mode / storage unavailable — viewers keep the vector basemap */ }
 }
 
-/** Explicit assignment wins; otherwise prefer a matching paired view, then defaults. */
+/** Prefer the active package's real companion, then compatible legacy assignments. */
 export const pickLayerForKind = (layers: RasterLayer[], kind: RasterKind, active?: RasterLayer | null, sources: BackgroundSources = getBackgroundSources()): RasterLayer | null =>
-  ((kind === 'satellite' || kind === 'terrain') && sources[kind] ? layers.find((l) => l.id === sources[kind]) : undefined)
-  ?? (active?.packageId ? layers.find((l) => l.packageId === active.packageId && l.kind === kind) : undefined)
+  (active?.packageId ? layers.find((l) => l.packageId === active.packageId && l.kind === kind) : undefined)
+  ?? (active && active.kind === kind ? active : undefined)
+  ?? ((kind === 'satellite' || kind === 'terrain') && sources[kind] ? layers.find((l) => l.id === sources[kind] && l.kind === kind) : undefined)
   ?? layers.find((l) => l.kind === kind && l.builtin) ?? layers.find((l) => l.kind === kind) ?? null
 
 /* --------------------------- IndexedDB --------------------------------- */
@@ -212,6 +223,7 @@ export class RasterStorageError extends Error {
 // A temporary layer is intentionally kept only in this JS document. Never write
 // it to IndexedDB or claim it will survive a reload or be available in another tab.
 const temporaryLayers = new Map<string, StoredLayer>()
+const temporaryDeclaredKinds = new Map<string, BackgroundKind>()
 
 const openDb = (): Promise<IDBDatabase | null> =>
   new Promise((resolve) => {
@@ -360,7 +372,10 @@ export const listLayers = async (): Promise<RasterLayer[]> => {
   const stored = [...indexed, ...(await listRasterFiles<StoredLayer>()).filter((record) => !ids.has(record.id)), ...temporaryLayers.values()]
   const imported: RasterLayer[] = stored.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).flatMap((record) => {
     const { data: _d, terrainView, storageBackend: _backend, ...meta } = record
-    if (!terrainView) return [meta]
+    if (!terrainView) {
+      const declared = meta.kind === 'custom' ? (meta.temporary ? temporaryDeclaredKinds.get(meta.id) : readLayerPreference(DECLARED_KIND_PREFIX + meta.id)) : null
+      return [{ ...meta, ...(declared === 'satellite' || declared === 'terrain' ? { declaredKind: declared } : {}) }]
+    }
     return [
       { ...meta, packageId: record.id, tileTable: 'tiles' as const },
       { ...meta, id: `${record.id}:terrain`, name: terrainView.name, kind: 'terrain' as const,
@@ -372,6 +387,22 @@ export const listLayers = async (): Promise<RasterLayer[]> => {
 
 export const getLayer = async (id: string): Promise<RasterLayer | null> =>
   (await listLayers()).find((l) => l.id === id) ?? null
+
+/** Explicit user classification for a single imported raster; no tile data is modified.
+ * Returns whether the preference was saved across reloads. */
+export const setDeclaredRasterKind = async (id: string, kind: BackgroundKind | null): Promise<boolean> => {
+  if (kind !== null && kind !== 'satellite' && kind !== 'terrain') throw new Error('Invalid imagery kind')
+  const layer = await getLayer(id)
+  if (!layer || layer.builtin || layer.packageId || layer.kind !== 'custom') throw new Error('Layer cannot be classified')
+  let saved = true
+  if (layer.temporary) {
+    if (kind) temporaryDeclaredKinds.set(id, kind)
+    else temporaryDeclaredKinds.delete(id)
+  } else saved = writeLayerPreference(DECLARED_KIND_PREFIX + id, kind)
+  if (getActiveRasterId() === id) setActiveRasterId(id, kind ?? undefined)
+  else announceRaster()
+  return saved
+}
 
 export const removeLayer = async (id: string) => {
   const layer = await getLayer(id)
@@ -393,6 +424,8 @@ export const removeLayer = async (id: string) => {
     else await idbDelete(recordId)
   }
   clearRemovedBackgroundSources([recordId, `${recordId}:terrain`])
+  temporaryDeclaredKinds.delete(recordId)
+  writeLayerPreference(DECLARED_KIND_PREFIX + recordId, null)
   const db = dbCache.get(recordId)
   dbCache.delete(recordId)
   if (db) void db.then((opened) => opened.close()).catch(() => {})
@@ -523,7 +556,7 @@ export const importMbtiles = async (file: File, options: { temporary?: boolean }
 }
 
 /** Persist a previously explicitly-created temporary layer without changing its id. */
-export const saveTemporaryRaster = async (id: string): Promise<void> => {
+export const saveTemporaryRaster = async (id: string): Promise<boolean> => {
   const layer = await getLayer(id)
   const recordId = layer?.packageId ?? id
   const record = temporaryLayers.get(recordId)
@@ -532,7 +565,11 @@ export const saveTemporaryRaster = async (id: string): Promise<void> => {
   try { await navigator.storage?.persist?.() } catch { /* best effort */ }
   await idbPut(saved)
   temporaryLayers.delete(recordId)
+  const declared = temporaryDeclaredKinds.get(recordId)
+  temporaryDeclaredKinds.delete(recordId)
+  const classificationSaved = declared ? writeLayerPreference(DECLARED_KIND_PREFIX + recordId, declared) : true
   announceRaster()
+  return classificationSaved
 }
 
 /** Find an existing layer's coverage and real zooms, even when its metadata is missing. */

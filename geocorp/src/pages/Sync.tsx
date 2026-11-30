@@ -20,6 +20,7 @@ export function Sync() {
   const [tab, setTab] = useState<'queue' | 'conflicts' | 'history'>('queue')
   const [ops, setOps] = useState<SyncOperation[]>(syncQueue)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [discardOne, setDiscardOne] = useState<SyncOperation | null>(null)
   const [resolving, setResolving] = useState<string | null>(null)
 
   const queued = ops.filter((o) => o.state === 'pending' || o.state === 'syncing')
@@ -57,6 +58,7 @@ export function Sync() {
         }
       />
 
+      <div className="banner" data-tone="warning" role="status">{t('sync.demoNotice', 'Local demo: the queue and conflicts below are examples. There is no remote server and these controls do not synchronize data.')}</div>
       <div className="grid-4">
         <Card><div className="row-between"><span className="t-xs t-subtle">{t('sync.connection')}</span><Badge tone={online ? 'success' : 'warning'} dot>{online ? t('sync.online') : t('sync.offline')}</Badge></div></Card>
         <Card><div className="row-between"><span className="t-xs t-subtle">{t('sync.queuedChanges')}</span><span className="t-sm t-num" style={{ fontWeight: 640 }}>{pendingCount}</span></div></Card>
@@ -120,7 +122,7 @@ export function Sync() {
                           name="trash"
                           label={t('sync.discardOne', { name: o.entityName })}
                           size={14}
-                          onClick={() => { setOps((p) => p.filter((x) => x.id !== o.id)); toast(t('sync.discarded'), 'warning') }}
+                          onClick={() => guard('sync.manage', () => setDiscardOne(o))}
                         />
                       </td>
                     </tr>
@@ -204,6 +206,10 @@ export function Sync() {
         ))}
       </Card>
 
+      <ConfirmDialog open={Boolean(discardOne)} title={t('sync.discardOneTitle', 'Discard this queued item?')}
+        body={t('sync.discardOneBody', 'Remove the example queue item for {name}?').replace('{name}', discardOne?.entityName ?? '')}
+        confirmLabel={t('sync.discardChanges')} tone="danger" onCancel={() => setDiscardOne(null)}
+        onConfirm={() => guard('sync.manage', () => { setOps((prev) => prev.filter((item) => item.id !== discardOne?.id)); setDiscardOne(null); toast(t('sync.discarded'), 'warning') })} />
       <ConfirmDialog
         open={confirmClear}
         title={t('sync.discardTitle')}

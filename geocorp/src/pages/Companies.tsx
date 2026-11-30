@@ -136,7 +136,10 @@ export function Companies() {
 
   const [q, setQ] = useState(params.get('q') ?? '')
   const debouncedQ = useDebounced(q, 180)
-  const [cat, setCat] = useState('all')
+  const [cat, setCat] = useState(params.get('cat') ?? 'all')
+  const [lowHealth, setLowHealth] = useState(params.get('health') === 'low')
+  const [page, setPage] = useState(1)
+  const [archiveTarget, setArchiveTarget] = useState<Company | null>(null)
   const [status, setStatus] = useState('all')
   const [importance, setImportance] = useState('all')
   const [type, setType] = useState('all')
@@ -247,6 +250,7 @@ export function Companies() {
       )
     }
     if (cat !== 'all') out = out.filter((c) => c.categoryId === cat)
+    if (lowHealth) out = out.filter((c) => c.healthScore < 60)
     if (status !== 'all') out = out.filter((c) => c.statusId === status)
     if (importance !== 'all') out = out.filter((c) => c.importance === importance)
     if (type !== 'all') out = out.filter((c) => c.type === type)
@@ -261,15 +265,20 @@ export function Companies() {
       }
     })
     return out
-  }, [companies, debouncedQ, cat, status, importance, type, sort, dir])
+  }, [companies, debouncedQ, cat, status, importance, type, sort, dir, lowHealth])
 
   const toggleSort = (key: SortKey) => {
     if (sort === key) setDir(dir === 'asc' ? 'desc' : 'asc')
     else { setSort(key); setDir('desc') }
   }
 
+  useEffect(() => { setPage(1) }, [debouncedQ, cat, status, importance, type, sort, dir, lowHealth])
+  useEffect(() => { setSelected([]) }, [debouncedQ, cat, status, importance, type, lowHealth])
+  const pageCount = Math.max(1, Math.ceil(rows.length / 25))
+  const safePage = Math.min(page, pageCount)
+  const pageRows = rows.slice((safePage - 1) * 25, safePage * 25)
   const colSpan = 3 + orderedColumns.length
-  const allSelected = rows.length > 0 && selected.length === rows.length
+  const allSelected = pageRows.length > 0 && pageRows.every((r) => selected.includes(r.id))
   const importanceOptions = useMemo(
     () => [...new Set(companies.map((c) => c.importance).filter(Boolean))].sort(),
     [companies],
@@ -278,9 +287,9 @@ export function Companies() {
     () => [...new Set(companies.map((c) => c.type).filter(Boolean))].sort(),
     [companies],
   )
-  const hasFilters = Boolean(debouncedQ) || cat !== 'all' || status !== 'all' || importance !== 'all' || type !== 'all'
+  const hasFilters = Boolean(debouncedQ) || lowHealth || cat !== 'all' || status !== 'all' || importance !== 'all' || type !== 'all'
 
-  const clearFilters = () => { setQ(''); setCat('all'); setStatus('all'); setImportance('all'); setType('all') }
+  const clearFilters = () => { setQ(''); setLowHealth(false); setCat('all'); setStatus('all'); setImportance('all'); setType('all') }
 
   const [bulkArchiveOpen, setBulkArchiveOpen] = useState(false)
   const bulkArchive = () => {
@@ -349,6 +358,7 @@ export function Companies() {
             <option value="all">{t('filter.allType', 'All types')}</option>
             {typeOptions.map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
+          {lowHealth && <Badge tone="warning">{t('list.lowHealthFilter', 'Health below 60')}</Badge>}
           {hasFilters && (
             <Button size="sm" variant="ghost" icon="x" onClick={clearFilters}>{t('action.clear')}</Button>
           )}
@@ -470,8 +480,8 @@ export function Companies() {
                       type="checkbox"
                       className="checkbox"
                       checked={allSelected}
-                      aria-label={t('common.all')}
-                      onChange={(e) => setSelected(e.target.checked ? rows.map((r) => r.id) : [])}
+                      aria-label={t('list.selectPage', 'Select this page')}
+                      onChange={(e) => setSelected((prev) => e.target.checked ? [...new Set([...prev, ...pageRows.map((r) => r.id)])] : prev.filter((id) => !pageRows.some((r) => r.id === id)))}
                     />
                   </th>
                   <SortHead field="name" key="name">{t('list.columnCompany')}</SortHead>
@@ -486,7 +496,7 @@ export function Companies() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((c) => {
+                {pageRows.map((c) => {
                   const isSel = selected.includes(c.id)
                   return (
                     <Fragment key={c.id}>
@@ -538,7 +548,7 @@ export function Companies() {
                                 <Icon name="copy" size={14} /> {t('action.duplicate')}
                               </button>
                               <div className="menu__sep" />
-                              <button className="menu__item menu__item--danger" onClick={() => { close(); archiveCompany(c.id); toast(t('details.archived', { name: c.name })) }}>
+                              <button className="menu__item menu__item--danger" onClick={() => { close(); guard('companies.archive', () => setArchiveTarget(c)) }}>
                                 <Icon name="archive" size={14} /> {t('action.archive')}
                               </button>
                             </>
@@ -579,7 +589,7 @@ export function Companies() {
           </div>
         ) : (
           <div className="card-grid">
-            {rows.map((c) => {
+            {pageRows.map((c) => {
               const category = categories.find((x) => x.id === c.categoryId)
               const st = statuses.find((s) => s.id === c.statusId)
               return (
@@ -610,14 +620,21 @@ export function Companies() {
         )}
 
         {!loading && rows.length > 0 && (
-          <div className="table-foot">
-            <span className="t-xs t-subtle">Showing {rows.length} record{rows.length === 1 ? '' : 's'}</span>
+          <div className="table-foot" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <span className="t-xs t-subtle">{t('list.pageStatus', { page: safePage, pages: pageCount, total: rows.length })}</span>
             <span className="spacer" />
-            <span className="t-xs t-subtle">Sorted by {sort} · {dir === 'asc' ? 'ascending' : 'descending'}</span>
+            <Button size="sm" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>{t('action.previous')}</Button>
+            <Button size="sm" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>{t('action.next')}</Button>
           </div>
         )}
       </Card>
 
+      <ConfirmDialog open={Boolean(archiveTarget)} title={t('detail.archiveTitle')}
+        body={t('detail.archiveBody', { name: archiveTarget?.name ?? '' })} confirmLabel={t('action.archive')} tone="danger"
+        onCancel={() => setArchiveTarget(null)} onConfirm={() => guard('companies.archive', () => {
+          if (archiveTarget) { archiveCompany(archiveTarget.id); toast(t('details.archived', { name: archiveTarget.name })) }
+          setArchiveTarget(null)
+        })} />
       <ConfirmDialog
         open={bulkArchiveOpen}
         title={t('list.bulkArchiveTitle', 'Archive selected records?')}

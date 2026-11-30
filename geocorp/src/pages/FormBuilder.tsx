@@ -5,6 +5,7 @@ import {
   Segmented, ToggleRow, useDebounced, useToast,
 } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
+import { FormDefinitionPreview } from '../components/FormDefinitionPreview'
 import { useStore } from '../lib/store'
 import { fieldGroups, fieldTypeMeta, fieldTypes } from '../lib/fieldTypes'
 import { relative } from '../lib/format'
@@ -18,7 +19,7 @@ export function FormBuilder() {
   const { lang } = useI18n()
   const toast = useToast()
   const guard = useGuardedAction()
-  const { form, setForm } = useStore()
+  const { form, publishForm } = useStore()
   const [draft, setDraft] = useState<FormDef>(form)
   const [activeSection, setActiveSection] = useState<string>(form.sections[0]?.id ?? '')
   const [selectedField, setSelectedField] = useState<string | null>(null)
@@ -44,7 +45,6 @@ export function FormBuilder() {
   const sectionFields = fields.filter((f) => f.sectionId === activeSection)
   const editing = draft.fields.find((f) => f.id === selectedField) ?? null
   const required = fields.filter((f) => f.required).length
-  const coverage = Math.round((fields.length / 29) * 100)
 
   const updateField = (id: string, patch: Partial<FieldDef>) =>
     setDraft((d) => ({ ...d, fields: d.fields.map((f) => (f.id === id ? { ...f, ...patch } : f)) }))
@@ -90,13 +90,16 @@ export function FormBuilder() {
     toast(t('fb.sectionAdded'))
   }
 
-  const publish = () => {
-    const next = { ...draft, version: draft.version + 1, status: 'published' as const, updatedAt: new Date().toISOString() }
-    setDraft(next)
-    setForm(next)
-    toast(t('fb.publishedToast', { v: draft.version + 1 }))
+  const publish = () => guard('forms.publish', () => {
+    const result = publishForm(draft)
+    if (!result.ok) {
+      toast(t(`forms.versionError.${result.reason}`, 'Could not save this form version.'), 'error')
+      return
+    }
+    setDraft(result.form)
+    toast(t('fb.publishedToast', { v: result.form.version }))
     setPublishOpen(false)
-  }
+  })
 
   return (
     <main className="page builder-page" style={{ maxWidth: '100%' }}>
@@ -118,13 +121,14 @@ export function FormBuilder() {
         }
       />
 
+      <p className="t-sm t-muted" role="note">{t('forms.localDescription', 'View and version the local company form definition. The company editor uses separate field settings; publishing here does not change those settings.')}</p>
       {dirty && (
         <div className="banner" data-tone="info">
           <Icon name="edit" size={15} />
           <div style={{ flex: 1 }}>
             <strong>{t('fb.unpublished')}</strong> {t('fb.unpublishedBody', { v: draft.version + 1 })}
           </div>
-          <Button size="sm" variant="primary" onClick={() => setPublishOpen(true)}>{t('fb.publishNow')}</Button>
+          <Button size="sm" variant="primary" onClick={() => guard('forms.publish', () => setPublishOpen(true))}>{t('fb.publishNow')}</Button>
         </div>
       )}
 
@@ -315,17 +319,7 @@ export function FormBuilder() {
                 )}
                 <div className="divider" />
                 <ToggleRow title={t('forms.required')} description={t('fb.requiredDesc')} checked={editing.required} onChange={(v) => updateField(editing.id, { required: v })} />
-                <ToggleRow title={t('fb.readOnly')} description={t('fb.readOnlyDesc')} checked={false} onChange={() => toast(t('settings.saved'))} />
-                <ToggleRow title={t('fb.includeExport')} description={t('fb.includeExportDesc')} checked={true} onChange={() => toast(t('settings.saved'))} />
-                <div className="divider" />
-                <div className="stack-2">
-                  <span className="t-2xs t-subtle">{t('fb.validation')}</span>
-                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                    {[t('forms.required'), t('fb.unique'), editing.type === 'email' ? t('fb.validEmail') : t('fb.formatCheck'), t('fb.withinRange')].map((v) => (
-                      <span key={v} className="badge badge--info" style={{ fontSize: 10 }}>{v}</span>
-                    ))}
-                  </div>
-                </div>
+                <p className="t-xs t-subtle">{t('fb.unsupportedSettings', 'Read-only, export, validation and submission settings are not implemented for these definitions.')}</p>
               </div>
             </>
           ) : (
@@ -350,17 +344,7 @@ export function FormBuilder() {
                   <span className="t-sm t-num" style={{ fontWeight: 600 }}>{required}/{fields.length}</span>
                 </div>
                 <div className="divider" />
-                <div>
-                  <div className="row-between" style={{ marginBottom: 6 }}>
-                    <span className="t-2xs t-subtle">{t('fb.coverage')}</span>
-                    <span className="t-2xs t-num">{fields.length}/29</span>
-                  </div>
-                  <div className="form-progress"><span style={{ width: `${coverage}%` }} /></div>
-                </div>
-                <div className="divider" />
-                <ToggleRow title={t('fb.anonymous')} description={t('fb.anonymousDesc')} checked={false} onChange={() => toast(t('settings.saved'))} />
-                <ToggleRow title={t('fb.approval')} description={t('fb.approvalDesc')} checked={true} onChange={() => toast(t('settings.saved'))} />
-                <ToggleRow title={t('fb.attachPhotos')} description={t('fb.attachPhotosDesc')} checked={true} onChange={() => toast(t('settings.saved'))} />
+                <p className="t-xs t-subtle">{t('fb.unsupportedSettings', 'Read-only, export, validation and submission settings are not implemented for these definitions.')}</p>
                 <div className="divider" />
                 <div className="stack-2">
                   <span className="t-2xs t-subtle">{t('fb.archivedFields')} ({draft.fields.filter((f) => f.archived).length})</span>
@@ -402,32 +386,7 @@ export function FormBuilder() {
           </>
         }
       >
-        <div className="preview-frame" data-device={device}>
-          <div className="preview-frame__head">
-            <Icon name="building" size={15} style={{ color: 'var(--accent)' }} />
-            <span className="t-sm" style={{ fontWeight: 600 }}>{draft.name}</span>
-            <span className="spacer" />
-            <Badge tone="neutral">v{draft.version}</Badge>
-          </div>
-          <div className="preview-frame__body">
-            {draft.sections.map((s) => {
-              const fs = fields.filter((f) => f.sectionId === s.id)
-              if (!fs.length) return null
-              return (
-                <div key={s.id} className="stack-4">
-                  <div className="form-section-label">{t(`formSection.${s.id}`, s.title)}</div>
-                  <div className="form-grid-2">
-                    {fs.map((f) => (
-                      <Field key={f.id} label={t(`field.seed.${f.key}`, f.label)} required={f.required} hint={f.help} style={f.type === 'long_text' ? { gridColumn: '1 / -1' } : undefined}>
-                        <PreviewControl type={f.type} options={f.options} />
-                      </Field>
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
+        <FormDefinitionPreview form={draft} device={device} />
       </Modal>
 
       <Modal
@@ -456,52 +415,4 @@ export function FormBuilder() {
       </Modal>
     </main>
   )
-}
-
-function PreviewControl({ type, options }: { type: FieldType; options?: string[] }) {
-  /* Preview mirrors the runtime control; labels use the interface language. */
-  const t = useT()
-  switch (type) {
-    case 'long_text':
-      return <textarea className="textarea" rows={2} placeholder={t('formBuilder.typeHere', 'Type here…')} />
-    case 'select':
-      return (
-        <select className="select" defaultValue="">
-          <option value="" disabled>{t('formBuilder.select', 'Select…')}</option>
-          {options?.map((o) => <option key={o}>{o}</option>)}
-        </select>
-      )
-    case 'boolean':
-      return <div className="row"><span className="toggle" data-preview="true" /></div>
-    case 'date':
-      return <input className="input" type="date" />
-    case 'integer':
-    case 'decimal':
-    case 'currency':
-    case 'percentage':
-      return <input className="input" inputMode="numeric" placeholder="0" />
-    case 'image':
-    case 'file':
-      return (
-        <div className="dropzone">
-          <Icon name="upload" size={16} />
-          <span className="t-xs t-subtle">{t('formBuilder.dropFile')}</span>
-        </div>
-      )
-    case 'coordinates':
-      return (
-        <div className="input-group">
-          <input className="input" placeholder={t('formBuilder.latitude')} />
-          <input className="input" placeholder={t('formBuilder.longitude')} />
-        </div>
-      )
-    case 'rating':
-      return (
-        <div className="row" style={{ gap: 3 }}>
-          {[1, 2, 3, 4, 5].map((n) => <Icon key={n} name="target" size={15} style={{ color: 'var(--fg-subtle)' }} />)}
-        </div>
-      )
-    default:
-      return <input className="input" placeholder={t('formBuilder.typeHere', 'Type here…')} />
-  }
 }

@@ -242,16 +242,14 @@ map, and company location picker. Changes to their layer settings are shared
 across these viewers on the same device and browser. Existing disabled layers
 remain disabled until you choose **Use this map**. On **Offline maps**, select
 **Use this map** on each layer to enable it; select
-**Stop using this map** to turn it off without deleting its data. The **Layers**
-button on the interactive map provides the same independent actions, along with
-opacity, order, color and label settings. Multiple raster and vector layers can
-be enabled together. If a layer is outside the current view, open **Layers** on
-the Map and choose **Zoom to layer**. This also enables it and, for an imported
-MBTiles archive, uses its actual tile zoom levels and coverage. Older imports
-with incorrect zoom metadata are corrected when zooming to them. An opaque layer
-may cover layers below it; adjust opacity or order to see both. Importing a
-raster does not replace the background. Each viewer has its own camera; imagery
-is visible only within the archive’s tile coverage and available zoom levels.
+**Stop using this map** to turn it off without deleting its data. Multiple
+raster and vector layers can be enabled together. The Interactive Maps page
+no longer displays the layer-management panel; order, opacity, color, labels
+and zoom-to-layer remain under **Layer order and display settings** on Offline
+maps. Zoom opens the Interactive Map at the selected layer.
+An opaque overlay may cover the selected background. Importing a raster does
+not replace the background. Each viewer has its own camera; imagery is visible
+only within the archive’s tile coverage and available zoom levels.
 
 The trash action requires confirmation and map deletion permission. Imported
 vector and raster data are deleted from device storage; paired raster views
@@ -261,14 +259,14 @@ remain cached. Its other bundled views are unaffected. Clearing site storage
 restores the default bundled list. Natural Earth is an app background and cannot
 be permanently deleted through the browser.
 
-To use an imported raster as a Satellite or Terrain background, open **Offline
-maps → Satellite and Terrain sources** (or **Map → Layers**), and select the
-raster for each source. Then choose **Satellite** or **Terrain** on the map.
-The two choices are device-local; **Automatic** restores the paired/bundled
-fallback. Assigning a layer does not change its data or make terrain from a
-satellite image. Vector imports remain independent overlays, not raster
-backgrounds. Removing an assigned raster clears that assignment. Paired imported
-views are selectable individually but share a package for deletion.
+On **Offline maps**, the Satellite and Terrain buttons beside each raster or
+vector row choose a real installed imagery background. A matching paired view
+is preferred; otherwise the app uses a matching installed imagery source and
+shows its name under the selected button. These buttons do not convert or
+classify a custom file. An unclassified raster or vector stays an independent
+overlay controlled by **Use this map**; the selected imagery is behind it. A
+button is disabled if no matching imagery is installed. Paired imported views
+share a package for deletion.
 
 Satellite and Terrain choose a background separately from overlay actions.
 Switching backgrounds preserves layer settings and camera position. If a raster
@@ -299,9 +297,13 @@ support and advanced styling remain future work.
    validation of every tile. A GeoCorp paired package exposes two views, but is
    not a standard two-layer MBTiles package. Original imported vector files and
    raster packages can be exported from Offline maps where available.
-3. Select **Use this map** on Offline maps or use **Layers** on the Map to
-   activate, combine, hide or remove layers; order and opacity are on the Map. Check coverage, alignment,
-   attribution and data licensing before relying on or redistributing a map.
+3. Select **Use this map** in Offline maps to activate, combine or hide a
+   layer; use its Satellite/Terrain buttons to select a background. Check
+   coverage, alignment, attribution and licensing before relying on a map.
+   A paired package supplies its own views; otherwise installed imagery is used.
+   Overlay visibility and the selected background are independent, and opaque
+   overlays can obscure the background. Direct-open files are session-only
+   unless saved.
 
 | Format | Direct map-layer import today | Practical route |
 | --- | --- | --- |
@@ -498,7 +500,7 @@ OOXML codecs (`lib/spreadsheet.ts`), and one field table that drives every forma
 | Export all / selected / filtered | Scope control, plus time-of-addition (today / 7 / 30 days / date range) and Category / Importance / Type / Status chip filters |
 | Choose destination | Browser download, filename stamped with the date |
 | Include/exclude fields | Per-field and per-group checkboxes |
-| Export images and attachments | ZIP archives carry the full set under `All_images/<name>/` (naming on) or `images/library/` (naming off) with `manifest.json`, each primary under `images/`, plus a documents manifest and README; XLSX cells hyperlink to each record's primary image |
+| Export images and attachments | ZIP archives carry the full set under `All_images/<name>/` (naming on) or `images/library/` (naming off) with `manifest.json`, each primary under `images/`, plus available document files, a manifest identifying missing files, and README; XLSX cells hyperlink to each record's primary image |
 | Import from the same formats | File picker and drag-and-drop, `.zip`/`.kmz` unpacked, images re-attached from the manifest |
 | Import: map, validate, review, commit | Auto-mapping by header with manual override; duplicate detection against name + city; WGS84 validation; per-row skip reasons; downloadable report |
 
@@ -521,8 +523,7 @@ itself from an ordered definition list (`lib/customFields.ts`, persisted as
   on a saved record — the option is written back to the definition and offered next time.
 
 The same definitions drive the details panel, validation, export columns (one column
-per user field, labelled the user's way) and import auto-mapping. The `password` field is
-private: masked in the UI, never exported. Authoring is permission-enforced —
+per user field, labelled the user's way) and import auto-mapping. The built-in company `password` field is masked in the UI and excluded from exports by default. It can be explicitly selected for export, in which case it is written in plain text. Image naming also excludes it by default; selecting it can reveal it in filenames. Authoring is permission-enforced —
 `fields.create` / `fields.edit` / `fields.remove` — so a Company Editor can add records
 but not reshape the form.
 
@@ -578,3 +579,59 @@ need a code explain themselves instead of sitting there dead.
 Seeded data stands in for the server API; there is no backend in this build.
 Everything that would hit the network is simulated in `store.tsx` (sync,
 connectivity, storage quota) and is clearly labelled as such in the UI.
+
+
+## Local audit fixes and direct raster access
+
+Offline maps offers **Open MBTiles without copying**. It reads a user-selected raster
+MBTiles file in slices directly from the file for the current browser document. It does
+not store the archive in IndexedDB or OPFS; the layer must be reopened after reloading,
+and removing the layer does not delete the original. The existing **Import MBTiles**
+button still copies the archive into browser-managed storage. Both paths currently
+support raster JPEG/PNG/WebP MBTiles only, not vector MBTiles. Validation can scan
+tables, so a dense archive may take considerable time. Browser, OS and disk behavior
+may prevent access or limit performance. A 200 GB dataset has **not** been tested or
+certified, and no local companion or arbitrary path service is included yet.
+
+New and edited records are marked pending; the local demo does not connect to a sync
+server and Sync now no longer marks them synchronized. The queue/conflict examples on
+the sync page are not a real remote queue. Role permission changes and notifications
+are stored locally; they do not provide secure organization-wide authorization.
+Company passwords are excluded from default exports and filenames, but can still be
+selected explicitly and are then exposed in plain text. Existing image-naming settings are retained, but password tokens from the old settings are removed on migration. Complete backup/restore and secure multi-device security remain unavailable. The browser-local activity history is not a secure, complete or authoritative audit trail.
+
+### Browser-local activity history
+
+Company changes saved on this device produce a best-effort local history (up to
+5,000 events). It begins with changes made after this feature is installed; it
+does not reconstruct older activity. It records record names, actions, actor
+names and timestamps, but not changed field values. Activity may be coalesced
+when changes are batched, and history storage can fail independently of the
+registry. It is editable/clearable by anyone with access to site storage, not
+tamper-resistant, not centralized, and not a complete or authoritative audit.
+Export downloads the currently filtered local history as CSV.
+
+### Local company documents
+
+Company detail accepts up to ten documents per record, at most 1 MiB per file
+and 3 MiB in total. Files are stored unencrypted with the local registry and
+can fail to save if browser storage is unavailable or full. Keep original files;
+site storage is not a backup and can be cleared. Download and confirmed removal
+operate on the stored files. Seed document entries have no file contents and
+cannot be downloaded. When document export is selected, the archive contains
+available files and a manifest marking entries without stored bytes as missing.
+Document inclusion is not a complete application backup.
+
+### Storage settings and diagnostics
+
+The offline settings show the browser's site-wide storage estimate, if exposed,
+not a per-feature accounting or a guaranteed amount of free disk space. The
+confirmed shell-cache action only targets cache names beginning with
+`geocorp-shell-`; it does not delete imported maps or local records. Clearing
+the shell may break offline startup until the app has fetched its files again
+while online. Diagnostics export a small local JSON report without record
+contents, credentials or map files. Browser connectivity is only a hint, not a
+verified server connection. Remote/background sync is unavailable in the demo.
+
+### Local form-definition history
+The Forms screen previews a schematic of the one local definition and retains snapshots from the first new publication onward. Restoring a snapshot creates a new version; it does not rewrite company records. These snapshots live in browser storage, are not a backup or authoritative audit, and cannot recreate older unrecorded versions. Publishing and restoring require the local demo `forms.publish` permission; storage errors and stale registry writes are rejected. The form-definition builder is **not connected** to the separate company editor's `geocorp.fields.v1` settings, and does not implement form submissions, multiple forms, or the removed placeholder validation and submission switches.

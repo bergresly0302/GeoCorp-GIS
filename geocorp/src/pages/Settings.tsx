@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { CompanyFormDesigner } from '../components/CompanyFormDesigner'
 import { InterfaceStudio } from '../components/InterfaceStudio'
-import { Badge, Button, Card, ConfirmDialog, Field, PageHeader, Segmented, ToggleRow, useToast } from '../components/ui/primitives'
+import { Button, Card, ConfirmDialog, Field, PageHeader, Segmented, ToggleRow, useToast } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { useStore, DEFAULT_APPEARANCE, DEFAULT_FORM_LAYOUT } from '../lib/store'
 import { useGuardedAction } from '../components/ui/PermissionGate'
 import { useI18n, LANGS } from '../lib/i18n'
+import { downloadBlob } from '../lib/dataExchange'
 
 type Section = 'appearance' | 'interface' | 'formLayout' | 'organization' | 'offline' | 'notifications' | 'security' | 'about'
 
@@ -30,10 +31,41 @@ export function Settings() {
   const { t, lang, setLang, dir } = useI18n()
   const [section, setSection] = useState<Section>('appearance')
   const [org, setOrg] = useState({ name: 'Acme Holding', country: 'Bulgaria', currency: 'EUR', units: 'metric' as 'metric' | 'imperial', dateFormat: 'DD MMM YYYY' })
-  const [storage, setStorage] = useState({ autoCache: true, limit: 78 })
+  const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null)
+  const [storageLoading, setStorageLoading] = useState(false)
+  const [cacheBusy, setCacheBusy] = useState(false)
+  const refreshStorage = useCallback(async () => {
+    setStorageLoading(true)
+    try {
+      const estimate = await navigator.storage?.estimate?.()
+      setStorage(typeof estimate?.usage === 'number' && typeof estimate.quota === 'number' && estimate.quota > 0
+        ? { usage: estimate.usage, quota: estimate.quota } : null)
+    } catch { setStorage(null) }
+    finally { setStorageLoading(false) }
+  }, [])
+  useEffect(() => { if (section === 'offline' || section === 'about') void refreshStorage() }, [section, refreshStorage])
+  const clearShellCache = async () => {
+    setCacheBusy(true)
+    try {
+      if (!('caches' in window)) throw new Error('unavailable')
+      const names = (await window.caches.keys()).filter((name) => name.startsWith('geocorp-shell-'))
+      await Promise.all(names.map((name) => window.caches.delete(name)))
+      setConfirmClear(false)
+      toast(t('settings.shellCleared', 'App shell cache cleared. Connect to the network before reloading; offline startup may be unavailable.'), 'warning')
+      await refreshStorage()
+    } catch { toast(t('settings.cacheClearFailed', 'Could not clear the app shell cache.'), 'error') }
+    finally { setCacheBusy(false) }
+  }
+  const downloadDiagnostics = () => {
+    const data = { generatedAt: new Date().toISOString(), browserOnlineHint: navigator.onLine, demoOnlineMode: online,
+      siteStorageEstimate: storage, serviceWorkerSupported: 'serviceWorker' in navigator, cacheStorageSupported: 'caches' in window,
+      registryRecordCount: companies.length, note: 'Local diagnostic only; no record contents, credentials, map data or personal information included. Browser estimates and online hints are not guarantees.' }
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `geocorp-diagnostics-${new Date().toISOString().slice(0, 10)}.json`)
+  }
+  const formatStorage = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`
   const [confirmClear, setConfirmClear] = useState(false)
   const [prefs, setPrefs] = useState({
-    syncOnWifi: true, backgroundSync: true, conflictNotify: true, digest: false,
+    conflictNotify: true, digest: false,
     twoFactor: true, sessionTimeout: '30' as '15' | '30' | '60' | 'never',
   })
 
@@ -389,40 +421,22 @@ export function Settings() {
                     checked={!online}
                     onChange={(v) => setOnline(!v)}
                   />
-                  <ToggleRow title={t('settings.wifiOnly')} description={t('settings.wifiOnlyDesc')} checked={prefs.syncOnWifi} onChange={(v) => setPrefs({ ...prefs, syncOnWifi: v })} />
-                  <ToggleRow title={t('settings.backgroundSync')} description={t('settings.backgroundSyncDesc')} checked={prefs.backgroundSync} onChange={(v) => setPrefs({ ...prefs, backgroundSync: v })} />
+                  <p className="t-xs t-muted">{t('settings.syncUnavailableHint', 'This local demo has no remote sync, Wi-Fi scheduling or background synchronization. The offline switch only changes the app’s local mode.')}</p>
                 </div>
               </Card>
               <Card title={t('settings.storage')}>
                 <div className="stack-4">
-                  <div>
+                  {storage ? <div>
                     <div className="row-between" style={{ marginBottom: 6 }}>
                       <span className="t-xs t-muted">{t('settings.storageUsed')}</span>
-                      <span className="t-xs t-num">{t('settings.storageAmount', { percent: storage.limit })}</span>
+                      <span className="t-xs t-num">{formatStorage(storage.usage)} / {formatStorage(storage.quota)}</span>
                     </div>
-                    <div className="form-progress">
-                      <span style={{ width: `${storage.limit}%`, background: storage.limit > 85 ? 'var(--danger)' : undefined }} />
-                    </div>
-                  </div>
-                  <div className="storage-breakdown">
-                    {[
-                      { label: t('settings.companyRecords'), mb: 24, color: 'var(--accent)' },
-                      { label: t('settings.mapPackages'), mb: 108, color: '#60a5fa' },
-                      { label: t('settings.attachments'), mb: 176, color: '#a78bfa' },
-                      { label: t('settings.formsCache'), mb: 12, color: '#fbbf24' },
-                    ].map((s) => (
-                      <div key={s.label} className="row-between t-xs">
-                        <span className="row" style={{ gap: 7 }}>
-                          <span style={{ width: 7, height: 7, borderRadius: 2, background: s.color }} />
-                          <span className="t-muted">{s.label}</span>
-                        </span>
-                        <span className="t-num">{s.mb} MB</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="row" style={{ gap: 'var(--sp-3)' }}>
-                    <Button variant="secondary" icon="trash" onClick={() => guard('settings.map.manage', () => setConfirmClear(true))}>{t('settings.clearCache')}</Button>
-                    <Button variant="ghost" icon="database" onClick={() => toast(t('settings.storageAudit'))}>{t('settings.storageAudit')}</Button>
+                    <div className="form-progress"><span style={{ width: `${Math.min(100, storage.usage / storage.quota * 100)}%` }} /></div>
+                  </div> : <p className="t-xs t-muted">{storageLoading ? t('settings.measuringStorage', 'Measuring storage…') : t('maps.storageUnavailable', 'Browser storage estimates are unavailable on this device.')}</p>}
+                  <p className="t-xs t-muted">{t('maps.storageCaveat', 'Estimates include all data for this site and may change; they are not a guarantee of free disk space or persistent storage.')}</p>
+                  <div className="row" style={{ gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                    <Button variant="secondary" icon="trash" disabled={cacheBusy || !('caches' in window)} onClick={() => guard('settings.map.manage', () => setConfirmClear(true))}>{t('settings.clearShellCache', 'Clear app shell cache')}</Button>
+                    <Button variant="ghost" icon="refresh" loading={storageLoading} onClick={() => void refreshStorage()}>{t('maps.storageRefresh', 'Refresh')}</Button>
                   </div>
                 </div>
               </Card>
@@ -441,42 +455,12 @@ export function Settings() {
           )}
 
           {section === 'security' && (
-            <>
-              <Card title={t('settings.session')}>
-                <div className="stack-4">
-                  <ToggleRow title={t('settings.twoFactor')} description={t('settings.twoFactorDesc')} checked={prefs.twoFactor} onChange={(v) => { setPrefs({ ...prefs, twoFactor: v }); toast(v ? t('settings.twoFactorOn', 'Two-factor enabled') : t('settings.twoFactorOff', 'Two-factor disabled'), v ? 'success' : 'warning') }} />
-                  <Field label={t('settings.autoSignout')} hint={t('settings.autoSignoutDesc')}>
-                    <Segmented
-                      ariaLabel={t('settings.sessionTimeout', 'Session timeout')}
-                      value={prefs.sessionTimeout}
-                      onChange={(v) => setPrefs({ ...prefs, sessionTimeout: v })}
-                      options={[
-                        { value: '15', label: t('settings.minutes', { n: 15 }) }, { value: '30', label: t('settings.minutes', { n: 30 }) },
-                        { value: '60', label: t('settings.hour') }, { value: 'never', label: t('reports.never') },
-                      ]}
-                    />
-                  </Field>
-                </div>
-              </Card>
-              <Card title={t('settings.activeSessions')} flush>
-                {[
-                  { device: 'MacBook Pro · Sofia', ip: '84.12.44.10', at: t('settings.activeNow'), current: true },
-                  { device: 'iPad · Milan', ip: '151.20.8.77', at: t('settings.hoursAgo'), current: false },
-                  { device: 'Chrome · Rotterdam', ip: '213.56.99.14', at: t('common.yesterday'), current: false },
-                ].map((s) => (
-                  <div key={s.device} className="doc-row">
-                    <span className="doc-row__icon"><Icon name="command" size={15} /></span>
-                    <div style={{ flex: 1 }}>
-                      <div className="t-sm" style={{ fontWeight: 540 }}>{s.device}</div>
-                      <div className="t-xs t-subtle">{s.ip} · {s.at}</div>
-                    </div>
-                    {s.current
-                      ? <Badge tone="success" dot>{t('settings.thisDevice')}</Badge>
-                      : <Button size="sm" variant="ghost" onClick={() => toast(t('settings.signedOutDevice', 'Signed out {device}').replace('{device}', s.device))}>{t('header.signOutCta')}</Button>}
-                  </div>
-                ))}
-              </Card>
-            </>
+            <Card title={t('settings.session')}>
+              <div className="stack-3">
+                <p className="t-sm" role="status">{t('settings.securityUnavailable', 'This local demo does not provide two-factor authentication, automatic session expiry, remote-session tracking or remote sign-out. Do not rely on it for secure access control.')}</p>
+                <p className="t-xs t-muted">{t('settings.localPasswordHint', 'You can change your own local demo password from the account menu. Browser storage is not a secure credential store.')}</p>
+              </div>
+            </Card>
           )}
 
           {section === 'about' && (
@@ -500,13 +484,10 @@ export function Settings() {
               <Card title={t('settings.diagnostics')}>
                 <div className="stack-3">
                   <div className="row" style={{ gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
-                    <Button variant="secondary" icon="download" onClick={() => toast(t('settings.diagnosticsDone', 'Diagnostic bundle generated'))}>{t('settings.downloadDiagnostics')}</Button>
-                    <Button variant="ghost" icon="refresh" onClick={() => toast(t('settings.testConnectionDone', 'Connectivity re-tested'), 'info')}>{t('settings.testConnection')}</Button>
+                    <Button variant="secondary" icon="download" onClick={downloadDiagnostics}>{t('settings.downloadDiagnostics')}</Button>
+                    <Button variant="ghost" icon="refresh" onClick={() => toast(navigator.onLine ? t('settings.browserOnlineHint', 'Browser reports a network connection; service availability is not verified.') : t('settings.browserOfflineHint', 'Browser reports no network connection.'), 'info')}>{t('settings.testConnection')}</Button>
                   </div>
-                  <div className="row-between t-xs">
-                    <span className="t-subtle">{t('settings.specCompliance')}</span>
-                    <Badge tone="success">{t('settings.specCovered', 'F-01 … F-60 covered')}</Badge>
-                  </div>
+                  <p className="t-xs t-muted">{t('settings.diagnosticsPrivacy', 'The JSON report includes browser capabilities, an approximate site storage estimate and a record count—not record contents, credentials or map data. It is not a compliance assessment.')}</p>
                 </div>
               </Card>
             </>
@@ -516,10 +497,10 @@ export function Settings() {
 
       <ConfirmDialog
         open={confirmClear}
-        title={t('settings.clearCacheTitle')}
-        body={t('settings.clearCacheBody')}
-        confirmLabel={t('settings.clearCache')}
-        onConfirm={() => { setStorage((s) => ({ ...s, limit: 41 })); setConfirmClear(false); toast(t('settings.cacheCleared')) }}
+        title={t('settings.clearShellTitle', 'Clear the app shell cache?')}
+        body={t('settings.clearShellBody', 'This removes cached app files and bundled map assets, not saved records or imported maps. Offline startup may stop working until the app files are fetched again online. Continue?')}
+        confirmLabel={t('settings.clearShellCache', 'Clear app shell cache')}
+        onConfirm={() => guard('settings.map.manage', () => { if (!cacheBusy) void clearShellCache() })}
         onCancel={() => setConfirmClear(false)}
       />
     </main>

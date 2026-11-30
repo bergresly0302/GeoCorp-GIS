@@ -8,6 +8,9 @@ import { useGuardedAction } from '../components/ui/PermissionGate'
 import { changeAccountPassword, createManagedAccount, listPendingAccounts, readAccounts, removeAccount, subscribeAccounts, updateAccount, type AccountChangeResult } from '../lib/auth'
 import { PendingApprovalRow } from '../components/ApprovalButtons'
 import { useT, useLabels, useI18n } from '../lib/i18n'
+import { useLocalAudit } from '../lib/localAudit'
+import { downloadBlob } from '../lib/dataExchange'
+import { toCsv } from '../lib/spreadsheet'
 
 interface Member {
   id: string; name: string; email: string; roleId: string; status: 'active' | 'invited' | 'suspended'; lastSeen: string; devices: number; source: 'account' | 'demo'
@@ -487,59 +490,31 @@ function UserManagement() {
 export function AuditHistory() {
   const t = useT()
   const { locale } = useI18n()
-  const toast = useToast()
+  const { events, error } = useLocalAudit()
   const [filter, setFilter] = useState('all')
-  const events = [
-    { actor: 'Elena Petrova', action: t('audit.archivedCompany'), target: 'Ural Machinery', at: '2026-11-21T15:22:00Z', kind: 'record', tone: 'warning' },
-    { actor: 'Lars Nielsen', action: t('audit.publishedForm', { v: 3 }), target: t('forms.companyRegistration'), at: '2026-11-21T18:05:00Z', kind: 'form', tone: 'info' },
-    { actor: 'Ana Kovač', action: t('audit.imported', { n: 128 }), target: t('nav.companies'), at: '2026-11-22T07:40:00Z', kind: 'data', tone: 'info' },
-    { actor: 'Marco Rossi', action: t('audit.changedRole', { name: 'Ruth Meyer' }), target: t('role.company-editor', 'Manager'), at: '2026-11-20T11:03:00Z', kind: 'access', tone: 'neutral' },
-    { actor: t('audit.system'), action: t('audit.completedBackup'), target: t('app.org'), at: '2026-11-21T02:00:00Z', kind: 'system', tone: 'success' },
-    { actor: 'Sofia Almeida', action: t('audit.capturedOffline'), target: 'Lumen Health Partners', at: '2026-11-22T07:25:00Z', kind: 'record', tone: 'info' },
-    { actor: t('audit.system'), action: t('audit.syncConflict'), target: 'MediCore Labs', at: '2026-11-22T09:10:00Z', kind: 'system', tone: 'danger' },
-    { actor: 'Elena Petrova', action: t('audit.exported', { n: 42 }), target: t('cat.logistics', 'Logistics'), at: '2026-11-20T16:44:00Z', kind: 'data', tone: 'neutral' },
-  ]
-  const filtered = filter === 'all' ? events : events.filter((e) => e.kind === filter)
-
-  return (
-    <main className="page">
-      <PageHeader
-        eyebrow={t('nav.operations')}
-        title={t('nav.audit')}
-        description={t('audit.description')}
-        actions={<Button variant="secondary" icon="download" onClick={() => toast(t('audit.exportedLog'))}>{t('audit.exportLog')}</Button>}
-      />
-      <Card flush>
-        <div className="toolbar">
-          <select className="select select--sm" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label={t('audit.filterEvents')} style={{ width: 'auto' }}>
-            <option value="all">{t('audit.allEvents')}</option>
-            <option value="record">{t('audit.recordChanges')}</option>
-            <option value="form">{t('audit.formChanges')}</option>
-            <option value="data">{t('audit.dataChanges')}</option>
-            <option value="access">{t('audit.accessChanges')}</option>
-            <option value="system">{t('audit.systemEvents')}</option>
-          </select>
-          <span className="t-xs t-subtle">{t('audit.events', { n: filtered.length })}</span>
-        </div>
-        <div className="timeline" style={{ padding: 'var(--sp-4) var(--sp-5)' }}>
-          {filtered.map((e, i) => (
-            <div key={i} className="timeline__item">
-              <span className="timeline__dot" data-tone={e.tone} />
-              <div style={{ flex: 1 }}>
-                <div className="t-sm">
-                  <strong style={{ fontWeight: 580 }}>{e.actor}</strong>{' '}
-                  <span className="t-muted">{e.action}</span>{' '}
-                  <span>{e.target}</span>
-                </div>
-                <div className="t-xs t-subtle" style={{ marginTop: 1 }}>{new Date(e.at).toLocaleString(locale)}</div>
-              </div>
-              <Badge tone="neutral">{t(`audit.kind.${e.kind}`, e.kind)}</Badge>
-            </div>
-          ))}
-        </div>
-      </Card>
-    </main>
-  )
+  const filtered = [...events].reverse().filter((event) => filter === 'all' || event.action === filter)
+  const exportLog = () => {
+    const rows = [[t('audit.eventDate', 'Date'), t('audit.actor', 'Actor'), t('audit.action', 'Action'), t('audit.companyId', 'Record ID'), t('audit.company', 'Company')],
+      ...filtered.map((event) => [event.at, event.actor, t(`audit.localAction.${event.action}`), event.companyId, event.companyName])]
+    downloadBlob(new Blob(['\ufeff' + toCsv(rows)], { type: 'text/csv;charset=utf-8' }), `geocorp-local-history-${new Date().toISOString().slice(0, 10)}.csv`)
+  }
+  return <main className="page">
+    <PageHeader eyebrow={t('nav.operations')} title={t('nav.audit')} description={t('audit.localDescription', 'Best-effort history on this browser only. It can be edited or cleared, starts when this feature is installed, and is not a secure or complete audit log.')}
+      actions={<Button variant="secondary" icon="download" disabled={error} onClick={exportLog}>{t('audit.exportLog')}</Button>} />
+    {error && <p role="alert">{t('audit.localReadFailed', 'Local history could not be read. It has not been overwritten.')}</p>}
+    <Card flush><div className="toolbar">
+      <select className="select select--sm" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label={t('audit.filterEvents')} style={{ width: 'auto' }}>
+        <option value="all">{t('audit.allEvents')}</option>
+        {(['created', 'updated', 'archived', 'restored', 'removed'] as const).map((action) => <option key={action} value={action}>{t(`audit.localAction.${action}`)}</option>)}
+      </select>
+      <span className="t-xs t-subtle">{t('audit.events', { n: filtered.length })}</span>
+    </div>
+    {filtered.length === 0 && !error ? <EmptyState icon="history" title={t('audit.noLocalEvents', 'No local activity recorded yet')} text={t('audit.noLocalEventsHelp', 'New registry changes will appear here on this device.')} /> :
+      <div className="timeline" style={{ padding: 'var(--sp-4) var(--sp-5)' }}>{filtered.map((event) => <div key={event.id} className="timeline__item">
+        <span className="timeline__dot" data-tone="info" /><div style={{ flex: 1 }}><div className="t-sm"><strong>{event.actor}</strong>{' '}<span className="t-muted">{t(`audit.localAction.${event.action}`)}</span>{' '}{event.companyName}</div><div className="t-xs t-subtle">{new Date(event.at).toLocaleString(locale)}</div></div>
+      </div>)}</div>}
+    </Card>
+  </main>
 }
 
 export function Archive() {
@@ -553,7 +528,6 @@ export function Archive() {
       name: c.name,
       city: c.city,
       at: c.updatedAt,
-      reason: c.id === 'c-139' ? t('archive.divestment') : c.id === 'c-110' ? t('archive.contractEnded') : t('archive.byUser'),
     }))
 
   return (
@@ -562,7 +536,7 @@ export function Archive() {
         eyebrow={t('nav.operations')}
         title={t('nav.archive')}
         description={t('archive.description')}
-        actions={<Button variant="secondary" icon="download" onClick={() => toast(t('archive.manifestExported'))}>{t('archive.exportManifest')}</Button>}
+        actions={<Button variant="secondary" icon="download" onClick={() => { const csv = toCsv([[t('archive.record'), t('common.city'), t('archive.archivedCol'), t('audit.companyId', 'Record ID')], ...rows.map((r) => [r.name, r.city, r.at, r.id])]); downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), `geocorp-archive-${new Date().toISOString().slice(0, 10)}.csv`) }}>{t('archive.exportManifest')}</Button>}
       />
       <Card flush>
         {rows.length === 0 ? (
@@ -570,13 +544,13 @@ export function Archive() {
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>{t('archive.record')}</th><th>{t('common.city')}</th><th>{t('archive.reason')}</th><th>{t('archive.archivedCol')}</th><th style={{ width: 110 }} /></tr></thead>
+              <thead><tr><th>{t('archive.record')}</th><th>{t('common.city')}</th><th>{t('archive.archivedCol')}</th><th style={{ width: 110 }} /></tr></thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id}>
                     <td style={{ fontWeight: 550 }}>{r.name}</td>
                     <td className="t-muted">{r.city}</td>
-                    <td className="t-xs t-muted">{r.reason}</td>
+
                     <td className="t-xs t-muted">{relative(r.at)}</td>
                     <td>
                       <Button size="sm" variant="ghost" icon="backup" onClick={() => { restoreCompany(r.id); toast(t('archive.restored', { name: r.name })) }}>

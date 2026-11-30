@@ -14,6 +14,7 @@ import { activities, statuses } from '../lib/seed'
 import { useGuardedAction } from '../components/ui/PermissionGate'
 import { useT } from '../lib/i18n'
 import { categoryLabel } from '../lib/categoryLabels'
+import { downloadBlob } from '../lib/dataExchange'
 
 const HUE_FALLBACK = ['#94a3b8', '#f472b6', '#38bdf8', '#fbbf24', '#34d399']
 const hashHue = (s: string) => {
@@ -22,8 +23,6 @@ const hashHue = (s: string) => {
   return HUE_FALLBACK[Math.abs(h) % HUE_FALLBACK.length]
 }
 
-const spark = [42, 45, 43, 51, 49, 58, 62, 60, 67, 71, 69, 78]
-const spark2 = [12, 19, 16, 24, 22, 30, 27, 35, 33, 41, 38, 46]
 
 export function Dashboard() {
   const managed = useManagedLayers()
@@ -91,6 +90,29 @@ export function Dashboard() {
     [stats.byStatus],
   )
 
+  // Each point counts current records by their creation or last-update time;
+  // it is not a historical log of every edit.
+  const end = Date.now()
+  const start = end - (range === '30d' ? 30 : range === '90d' ? 90 : 365) * 86400000
+  const buckets = (key: 'createdAt' | 'updatedAt') => {
+    const counts = Array<number>(12).fill(0)
+    for (const company of active) {
+      const time = Date.parse(company[key])
+      if (Number.isFinite(time) && time >= start && time <= end) counts[Math.min(11, Math.floor((time - start) / (end - start) * 12))]++
+    }
+    return counts
+  }
+  const added = buckets('createdAt')
+  const updated = buckets('updatedAt')
+  const exportSummary = () => {
+    const rows = [
+      ['metric', 'value'], ['range', range], ['active_companies', active.length], ['revenue_eur', stats.revenue],
+      ['employees', stats.employees], ['average_health', stats.avgHealth], ['conflicts', conflictCount],
+      ['created_in_range', added.reduce((a, b) => a + b, 0)], ['last_updated_in_range', updated.reduce((a, b) => a + b, 0)],
+    ]
+    downloadBlob(new Blob([rows.map((row) => row.join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }), 'geocorp-dashboard-summary.csv')
+    toast(t('dash.exportSummary'))
+  }
   const recent = [...active].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6)
 
   return (
@@ -107,7 +129,7 @@ export function Dashboard() {
               onChange={setRange}
               options={[{ value: '30d', label: '30d' }, { value: '90d', label: '90d' }, { value: '12m', label: '12m' }]}
             />
-            <Button variant="secondary" icon="download" onClick={() => guard('data.export', () => toast(t('dash.exportSummary')))}>
+            <Button variant="secondary" icon="download" onClick={() => guard('data.export', exportSummary)}>
               {t('action.export')}
             </Button>
             <Button variant="primary" icon="plus" onClick={() => guard('companies.create', () => navigate('/companies?new=1'))}>
@@ -261,21 +283,22 @@ export function Dashboard() {
       </div>
 
       <div className="grid-dash-3">
-        <Card title={t('dash.growth')} actions={<Badge tone="success" dot>{t('dash.yoy')}</Badge>}>
+        <Card title={t('dash.growth')} actions={<Badge tone="neutral">{range}</Badge>}>
           <div className="stack-2">
             <div>
               <div className="row-between">
                 <span className="t-xs t-subtle">{t('dash.recordsAdded')}</span>
-                <span className="t-xs t-num" style={{ fontWeight: 620 }}>78</span>
+                <span className="t-xs t-num" style={{ fontWeight: 620 }}>{added.reduce((a, b) => a + b, 0)}</span>
               </div>
-              <Sparkline data={spark} height={54} />
+              <Sparkline data={added} height={54} />
             </div>
             <div>
               <div className="row-between">
-                <span className="t-xs t-subtle">{t('dash.formsSubmitted')}</span>
-                <span className="t-xs t-num" style={{ fontWeight: 620 }}>46</span>
+                <span className="t-xs t-subtle">{t('dash.recordsLastUpdated', 'Records last updated')}</span>
+                <span className="t-xs t-num" style={{ fontWeight: 620 }}>{updated.reduce((a, b) => a + b, 0)}</span>
               </div>
-              <Sparkline data={spark2} height={54} color="#60a5fa" />
+              <Sparkline data={updated} height={54} color="#60a5fa" />
+              <p className="t-2xs t-subtle">{t('dash.growthHint', 'Counts current non-archived records by creation or last-update date, not every historical edit.')}</p>
             </div>
           </div>
         </Card>

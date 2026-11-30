@@ -1007,6 +1007,7 @@ export function ImportExport() {
                       )
                     })}
                   </div>
+                  {fields.includes('password') && <p role="alert" className="naming-control__warn">{t('io.passwordExportWarning', 'Company passwords will be exported in plain text. Share this file only with trusted recipients.')}</p>}
                 </Field>
 
                 <div className="stack-2">
@@ -1018,7 +1019,7 @@ export function ImportExport() {
                   />
                   <ToggleRow
                     title={t('io.includeDocuments')}
-                    description={t('io.documentsDesc', 'Lists attachment names and sizes in a manifest')}
+                    description={t('io.documentsDesc', 'Includes stored files and a manifest; unavailable sample files are listed as missing.')}
                     checked={includeDocuments}
                     onChange={setIncludeDocuments}
                   />

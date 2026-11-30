@@ -20,10 +20,12 @@
     "test:viewer-sync": "node scripts/test-viewer-sync.mjs",
     "test:service-worker": "node scripts/test-service-worker.mjs",
     "test:built-offline": "node scripts/test-built-offline.mjs",
+    "test:form-versions": "node scripts/test-form-versions.mjs",
     "test:form-design": "node scripts/test-company-form-design.mjs",
     "test:interface-design": "node scripts/test-interface-design.mjs",
     "test:shared-ui": "node scripts/test-shared-ui.mjs",
-    "test:social": "node scripts/test-social.mjs && node scripts/test-social-advanced.mjs"
+    "test:social": "node scripts/test-social.mjs && node scripts/test-social-advanced.mjs",
+    "test:audit-fixes": "node scripts/test-audit-fixes.mjs && node scripts/test-registry-fixes.mjs && node scripts/test-company-detail-fixes.mjs && node scripts/test-settings-fixes.mjs"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "2.0.10",

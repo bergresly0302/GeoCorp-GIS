@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Badge, Button, Card, ConfirmDialog, Field, Modal, PageHeader, Tabs, ToggleRow, useToast } from '../components/ui/primitives'
+import { Badge, Button, Card, ConfirmDialog, Field, IconButton, Modal, PageHeader, Tabs, useToast } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { useStore } from '../lib/store'
 import { relative } from '../lib/format'
@@ -22,7 +22,8 @@ import {
 import { downloadBlob } from '../lib/dataExchange'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerRowControls } from '../components/map/LayerRowControls'
-import { BackgroundSourceSelectors } from '../components/map/BackgroundSourceSelectors'
+import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
+import { LayerImageryControls, LayerImageryLegend } from '../components/map/LayerImageryControls'
 
 /* ------------------------------- Offline maps ------------------------------ */
 
@@ -41,6 +42,7 @@ export function OfflineMaps() {
   const t = useT()
   const toast = useToast()
   const guard = useGuardedAction()
+  const navigate = useNavigate()
   const managed = useManagedLayers()
   const fileRef = useRef<HTMLInputElement>(null)
   const [basemaps, setBasemaps] = useState<StoredBasemap[]>([])
@@ -48,12 +50,14 @@ export function OfflineMaps() {
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState<StoredBasemap | null>(null)
   const rasterFileRef = useRef<HTMLInputElement>(null)
+  const rasterDirectRef = useRef<HTMLInputElement>(null)
   const [rasterLayers, setRasterLayers] = useState<RasterLayer[]>([])
   const [rasterActiveId, setRasterActiveId] = useState<string | null>(() => getActiveRasterId())
   const [rasterBusy, setRasterBusy] = useState(false)
   const [saveFailure, setSaveFailure] = useState<{ file?: File; layerId?: string; reason: string } | null>(null)
   const [removingRaster, setRemovingRaster] = useState<RasterLayer | null>(null)
   const [downloadOpen, setDownloadOpen] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [dl, setDl] = useState({ name: '', preset: 'custom', west: '34.268009', south: '29.497084', east: '35.900936', north: '33.364033', zMin: 0, zMax: 6, satelliteUrl: '', terrainUrl: '', satelliteAttribution: '', terrainAttribution: '', averageTileKiB: '', rightsConfirmed: false })
   const [downloading, setDownloading] = useState<{ done: number; total: number } | null>(null)
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(null)
@@ -83,22 +87,29 @@ export function OfflineMaps() {
   }, [])
 
   useEffect(() => {
+    const onStorage = (event: StorageEvent) => { if (event.key === BASEMAP_REVISION_KEY || event.key === null) reload() }
     reload()
     window.addEventListener(BASEMAP_EVENT, reload)
-    return () => window.removeEventListener(BASEMAP_EVENT, reload)
+    window.addEventListener('storage', onStorage)
+    return () => { window.removeEventListener(BASEMAP_EVENT, reload); window.removeEventListener('storage', onStorage) }
   }, [reload])
 
   useEffect(() => {
     let alive = true
+    let request = 0
     const sync = () => {
-      void listLayers().then((l) => { if (alive) setRasterLayers(l) }).catch(() => { if (alive) setRasterLayers([]) })
+      const sequence = ++request
+      void listLayers().then((l) => { if (alive && sequence === request) setRasterLayers(l) }).catch(() => { /* keep the last known list */ })
       setRasterActiveId(getActiveRasterId())
     }
+    const onStorage = (event: StorageEvent) => { if (event.key === RASTER_REVISION_KEY || event.key === null) sync() }
     sync()
     window.addEventListener(RASTER_EVENT, sync)
+    window.addEventListener('storage', onStorage)
     return () => {
       alive = false
       window.removeEventListener(RASTER_EVENT, sync)
+      window.removeEventListener('storage', onStorage)
     }
   }, [])
 
@@ -130,30 +141,32 @@ export function OfflineMaps() {
     })()
   }
 
-  const importRaster = async (file: File) => {
+  const importRaster = async (file: File, direct = false) => {
     if (!/\.mbtiles$/i.test(file.name) && !/sqlite/i.test(file.type)) {
       toast(t('raster.unsupportedType', 'Use an MBTiles archive (.mbtiles)'), 'error')
       return
     }
     setRasterBusy(true)
     try {
-      const layer = await importMbtiles(file)
+      const layer = await importMbtiles(file, { temporary: direct })
       managed.raster.update(layer.id, { visible: true, opacity: 1 })
-      toast(t('raster.imported', 'Raster map saved and enabled in the viewers.'))
+      toast(direct ? t('raster.directOpened', 'Map opened directly for this session. Reopen it after reloading.') : t('raster.imported', 'Raster map saved and enabled in the viewers.'))
     } catch (error) {
       if (error instanceof RasterStorageError) setSaveFailure({ file, reason: error.message })
       else toast(error instanceof Error ? error.message : t('raster.importFailed', 'The MBTiles archive could not be read'), 'error')
     } finally {
       setRasterBusy(false)
       if (rasterFileRef.current) rasterFileRef.current.value = ''
+      if (rasterDirectRef.current) rasterDirectRef.current.value = ''
     }
   }
 
   const saveTemporary = async (layerId: string) => {
     setRasterBusy(true)
     try {
-      await saveTemporaryRaster(layerId)
+      const classificationSaved = await saveTemporaryRaster(layerId)
       toast(t('raster.savedExisting', 'Map saved on this device.'))
+      if (!classificationSaved) toast(t('raster.classificationSessionOnly', 'Classification is available only in this session because browser preferences could not be saved.'), 'warning')
     } catch (error) {
       if (error instanceof RasterStorageError) setSaveFailure({ layerId, reason: error.message })
       else toast(error instanceof Error ? error.message : t('raster.importFailed', 'The MBTiles archive could not be read'), 'error')
@@ -313,6 +326,7 @@ export function OfflineMaps() {
                     <LayerRowControls name={b.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
                       onVisible={(visible) => managed.vector.update(b.id, { visible })}
                       onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
+                    <LayerImageryControls name={b.name} context={`vector:${b.id}`} layers={rasterLayers} activeId={rasterActiveId} />
                     <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${b.name}`} onClick={() => guard('maps.delete', () => setRemoving(b))}>
                       {t('action.remove')}
                     </Button>
@@ -324,15 +338,26 @@ export function OfflineMaps() {
         )}
       </Card>
 
-      <Card title={t('raster.backgroundSources', 'Satellite and Terrain sources')}>
-        <BackgroundSourceSelectors layers={rasterLayers} />
-      </Card>
+      <details className="map-layer-settings" onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}>
+        <summary>{t('overlays.advancedSettings', 'Layer order and display settings')}</summary>
+        {advancedOpen && <LayerManagerDialog state={managed} onImport={() => guard('maps.import', () => fileRef.current?.click())} onZoom={(kind, id) => {
+          const entry = managed.layout.items.find((item) => item.kind === kind && item.id === id)
+          if (entry && !entry.inStack) managed.layout.patch(entry.key, { inStack: true })
+          if (kind === 'raster') managed.raster.update(id, { visible: true })
+          else managed.vector.update(id, { visible: true })
+          navigate(`/map?layerKind=${kind}&layerId=${encodeURIComponent(id)}`)
+        }} />}
+      </details>
+
+      <Card title={t('imagery.legendTitle', 'Imagery key')}><LayerImageryLegend showTitle={false} /></Card>
+      <p className="t-xs t-muted">{t('overlays.rowBackgroundHelp', 'The buttons choose a real installed imagery background for this map. A paired view is preferred; otherwise the matching installed imagery is used. They do not convert the layer. Use this map controls the layer separately, and an opaque layer can hide the background.')}</p>
 
       <Card
         title={t('raster.title', 'Raster layers — satellite & terrain')}
         actions={
           <>
             <Button size="sm" variant="secondary" icon="download" onClick={() => guard('maps.download', () => setDownloadOpen(true))}>{t('raster.downloadRegion', 'Download region…')}</Button>
+            <Button size="sm" variant="secondary" icon="file" disabled={rasterBusy} onClick={() => guard('maps.import', () => rasterDirectRef.current?.click())}>{t('raster.directOpen', 'Open MBTiles without copying…')}</Button>
             <Button size="sm" variant="primary" icon="upload" loading={rasterBusy} onClick={() => guard('maps.import', () => rasterFileRef.current?.click())}>{t('raster.import', 'Import MBTiles…')}</Button>
           </>
         }
@@ -363,6 +388,7 @@ export function OfflineMaps() {
                 <LayerRowControls name={l.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
                   onVisible={(visible) => managed.raster.update(l.id, { visible })}
                   onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
+                <LayerImageryControls name={l.name} context={`raster:${l.id}`} layer={l} layers={rasterLayers} activeId={rasterActiveId} />
                 {l.temporary && <Button size="sm" variant="secondary" disabled={rasterBusy} onClick={() => guard('maps.import', () => void saveTemporary(l.id))}>{t('raster.saveTemporary', 'Save map')}</Button>}
                 {!l.builtin && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => void exportRaster(l))}>{t('raster.pair.export', 'Export package')}</Button>}
                 <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${l.name}`} onClick={() => guard('maps.delete', () => setRemovingRaster(l))}>{t('action.remove')}</Button>
@@ -374,6 +400,8 @@ export function OfflineMaps() {
           {t('overlays.simpleHelp', 'Use each map independently. The background is separate: turning off a layer does not hide it if it is also the background. An opaque layer may cover layers below it.')}<br />
           {t('raster.note', 'Raster layers use Web Mercator (EPSG:3857). Bundled demos include Europe and low-resolution satellite and relief overviews near Tel Aviv and Eilat. Import a licensed MBTiles pack for more detail.')}
         </p>
+        <p className="t-2xs t-subtle" style={{ padding: '0 var(--sp-4)' }}>{t('raster.directHint', 'Direct access reads the selected file without saving a copy in browser storage. It lasts until this page is reloaded; keep the original file in place. Access and performance depend on your browser and device.')}</p>
+        <input ref={rasterDirectRef} type="file" hidden accept=".mbtiles,.sqlite,.db,application/x-sqlite3" aria-label={t('raster.directOpen', 'Open MBTiles without copying…')} onChange={(e) => { const file = e.target.files?.[0]; if (file) void importRaster(file, true) }} />
         <input
           ref={rasterFileRef}
           type="file"
@@ -428,9 +456,9 @@ export function OfflineMaps() {
       {removingRaster && (
         <ConfirmDialog
           open
-          title={removingRaster.builtin ? t('overlays.removeBundledTitle', 'Remove bundled layer?') : t('overlays.deleteConfirmTitle', 'Permanently delete this layer?')}
-          body={(removingRaster.builtin ? t('overlays.removeBundledBody', '“{name}” will be removed from the layer list on this device. Its bundled file remains part of the app and may remain cached.') : removingRaster.packageId ? t('raster.pair.removeBody', '“{name}” and its paired view will be deleted from this device.') : t('raster.removeBody', '“{name}” will be deleted from this device. The bundled demos and the vector map stay available.')).replace('{name}', removingRaster.name)}
-          confirmLabel={removingRaster.builtin ? t('action.remove', 'Remove') : t('overlays.deleteConfirmAction', 'Delete permanently')}
+          title={removingRaster.temporary ? t('raster.directRemoveTitle', 'Remove this session layer?') : removingRaster.builtin ? t('overlays.removeBundledTitle', 'Remove bundled layer?') : t('overlays.deleteConfirmTitle', 'Permanently delete this layer?')}
+          body={(removingRaster.temporary ? t('raster.directRemoveBody', '“{name}” will be removed from this session. The original file is not deleted.') : removingRaster.builtin ? t('overlays.removeBundledBody', '“{name}” will be removed from the layer list on this device. Its bundled file remains part of the app and may remain cached.') : removingRaster.packageId ? t('raster.pair.removeBody', '“{name}” and its paired view will be deleted from this device.') : t('raster.removeBody', '“{name}” will be deleted from this device. The bundled demos and the vector map stay available.')).replace('{name}', removingRaster.name)}
+          confirmLabel={removingRaster.temporary || removingRaster.builtin ? t('action.remove', 'Remove') : t('overlays.deleteConfirmAction', 'Delete permanently')}
           tone="danger"
           onConfirm={() => guard('maps.delete', () => {
             const id = removingRaster.id
@@ -543,91 +571,17 @@ export function OfflineMaps() {
 /* ---------------------------------- Backup -------------------------------- */
 export function Backup() {
   const t = useT()
-  const toast = useToast()
-  const guard = useGuardedAction()
-  const [auto, setAuto] = useState(true)
-  const [encrypt, setEncrypt] = useState(true)
-  const [confirmRestore, setConfirmRestore] = useState(false)
-  const [running, setRunning] = useState(false)
-  const [backups, setBackups] = useState([
-    { id: 'b1', name: 'nightly-2026-11-22.gcb', size: '148 MB', at: '2026-11-22T02:00:00Z', verified: true, kind: 'Automatic' },
-    { id: 'b2', name: 'nightly-2026-11-21.gcb', size: '147 MB', at: '2026-11-21T02:00:00Z', verified: true, kind: 'Automatic' },
-    { id: 'b3', name: 'pre-import-2026-11-20.gcb', size: '145 MB', at: '2026-11-20T16:12:00Z', verified: true, kind: 'Manual' },
-  ])
-
-  const runBackup = () => {
-    setRunning(true)
-    window.setTimeout(() => {
-      setBackups((prev) => [
-        { id: `b${Date.now()}`, name: `manual-${new Date().toISOString().slice(0, 10)}.gcb`, size: '149 MB', at: new Date().toISOString(), verified: true, kind: 'Manual' },
-        ...prev,
-      ])
-      setRunning(false)
-      toast(t('backup.created'))
-    }, 1600)
-  }
-
+  const navigate = useNavigate()
   return (
     <main className="page">
-      <PageHeader
-        eyebrow={t('nav.operations')}
-        title={t('nav.backup')}
-        description={t('backup.description')}
-        actions={<Button variant="primary" icon="backup" loading={running} onClick={() => guard('backup.create', runBackup)}>{t('backup.create')}</Button>}
-      />
-      <div className="grid-dash-3">
-        <Card title={t('backup.schedule')}>
-          <div className="stack-2">
-            <ToggleRow title={t('backup.nightly')} description={t('backup.nightlyDesc')} checked={auto} onChange={setAuto} />
-            <ToggleRow title={t('backup.encrypt')} description={t('backup.encryptDesc')} checked={encrypt} onChange={setEncrypt} />
-          </div>
-        </Card>
-        <Card title={t('backup.retention')}>
-          <div className="stack-3">
-            {[['backup.daily', '7 copies'], ['backup.weekly', '4 copies'], ['backup.monthly', '12 copies']].map(([k, v]) => (
-              <div key={k} className="row-between t-xs"><span className="t-subtle">{t(k)}</span><span style={{ fontWeight: 550 }}>{t('backup.copies', { n: v.split(' ')[0] })}</span></div>
-            ))}
-          </div>
-        </Card>
-        <Card title={t('backup.lastResult')}>
-          <div className="stack-3">
-            <div className="row" style={{ gap: 8 }}>
-              <Icon name="check" size={14} style={{ color: 'var(--success)' }} />
-              <span className="t-sm" style={{ fontWeight: 560 }}>{t('backup.verifiedWhen', { when: relative('2026-11-22T02:00:00Z') })}</span>
-            </div>
-            <div className="t-xs t-subtle">{t('backup.checksums')}</div>
-          </div>
-        </Card>
-      </div>
-      <Card title={t('backup.history')} actions={<Button size="sm" variant="ghost" icon="download" onClick={() => toast(t('backup.downloaded'))}>{t('backup.downloadLatest')}</Button>} flush>
-        <div className="table-wrap">
-          <table className="table">
-            <thead><tr><th>{t('backup.archive')}</th><th>{t('backup.type')}</th><th>{t('maps.size')}</th><th>{t('backup.created')}</th><th>{t('backup.verified')}</th><th style={{ width: 120 }} /></tr></thead>
-            <tbody>
-              {backups.map((b) => (
-                <tr key={b.id}>
-                  <td><code className="t-xs">{b.name}</code></td>
-                  <td><Badge tone="neutral">{t(`backup.kind.${b.kind}`, b.kind)}</Badge></td>
-                  <td className="t-xs t-num">{b.size}</td>
-                  <td className="t-xs t-muted">{relative(b.at)}</td>
-                  <td><span className="row t-xs" style={{ color: 'var(--success)' }}><Icon name="check" size={12} />{t('backup.verified')}</span></td>
-                  <td>
-                    <Button size="sm" variant="ghost" onClick={() => guard('backup.restore', () => setConfirmRestore(true))}>{t('archive.restore')}</Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <PageHeader eyebrow={t('nav.operations')} title={t('nav.backup')} description={t('backup.description')} />
+      <Card title={t('backup.unavailableTitle', 'Backup and restore unavailable')}>
+        <div className="stack-3">
+          <p className="t-sm" role="status">{t('backup.unavailableBody', 'This local demo does not yet create or restore complete backups. Automatic backups, encryption and verification are not available. Do not rely on this screen to protect your data.')}</p>
+          <p className="t-xs t-muted">{t('backup.exportAlternative', 'You can export company records separately. Exports do not include all application data or map packages and are not a complete backup.')}</p>
+          <div><Button variant="secondary" icon="download" onClick={() => navigate('/import-export')}>{t('nav.importExport')}</Button></div>
         </div>
       </Card>
-      <ConfirmDialog
-        open={confirmRestore}
-        title={t('backup.restoreTitle')}
-        body={t('backup.restoreBody')}
-        confirmLabel={t('backup.restoreConfirm')}
-        onConfirm={() => { setConfirmRestore(false); toast(t('backup.restoreQueued'), 'info') }}
-        onCancel={() => setConfirmRestore(false)}
-      />
     </main>
   )
 }
@@ -637,7 +591,7 @@ export function Notifications() {
   const t = useT()
   const toast = useToast()
   const navigate = useNavigate()
-  const { notifications, markAllRead, actor } = useStore()
+  const { notifications, markAllRead, clearNotification, actor } = useStore()
   const [tab, setTab] = useState<'all' | 'unread'>('all')
   /* Administrator-addressed records stay invisible to other roles. */
   const visible = notifications.filter((n) => (n.audience !== 'admin' && n.action?.kind !== 'account-approval') || actor.roleId === 'admin')
@@ -681,6 +635,7 @@ export function Notifications() {
                   )}
                 </div>
                 <span className="t-2xs t-subtle">{relative(n.at)}</span>
+                <IconButton name="x" label={t('notif.clearOne', 'Clear notification')} onClick={() => clearNotification(n.id)} />
               </div>
             ))}
           </div>
