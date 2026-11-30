@@ -24,7 +24,7 @@ export function ImageryPicker({
   height?: number
 }) {
   const t = useT()
-  const { activeLayer, referenceRaster, displayedVectors, displayedRasters, drawingStack, worldBaseVisible } = useManagedLayers()
+  const { referenceRaster, displayedVectors, displayedRasters, drawingStack, worldBaseVisible } = useManagedLayers()
 
   const pick = (latV: number, lngV: number) =>
     onChange(Number(Math.max(-90, Math.min(90, latV)).toFixed(6)), Number(Math.max(-180, Math.min(180, lngV)).toFixed(6)))
@@ -37,8 +37,7 @@ export function ImageryPicker({
       <div className="picker__map" style={{ height }} onClick={(e) => e.stopPropagation()}>
         <TileMap
           layer={referenceRaster}
-          anchorIsBase={Boolean(activeLayer)}
-          independentBackground={Boolean(activeLayer)}
+          anchorIsBase={false}
           preserveViewOnLayerChange
           overlays={displayedVectors}
           rasterOverlays={displayedRasters}

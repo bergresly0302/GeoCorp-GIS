@@ -29,7 +29,6 @@ const Notifications = lazy(() => import('./pages/Misc').then((m) => ({ default: 
 const Help = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Help })))
 import { Login } from './pages/Login'
 import { getSession, subscribeSession } from './lib/auth'
-import { ensureImageryDefault } from './lib/rasterLayers'
 import { ROUTE_PERMISSIONS, type PermissionCode } from './lib/permissions'
 import { useT } from './lib/i18n'
 
@@ -83,7 +82,6 @@ function useShortcuts() {
 
 /** First run: default every map viewer to the bundled satellite imagery (once). */
 function useImageryDefault() {
-  useEffect(() => { void ensureImageryDefault() }, [])
 }
 
 function NotFound() {

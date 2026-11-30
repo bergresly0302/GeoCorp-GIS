@@ -28,7 +28,7 @@ type Tab = 'overview' | 'map' | 'contacts' | 'documents' | 'history'
 export function CompanyDetail() {
   const localAudit = useLocalAudit()
   const managed = useManagedLayers()
-  const { activeLayer, referenceRaster, displayedVectors, displayedRasters, drawingStack, worldBaseVisible } = managed
+  const { referenceRaster, displayedVectors, displayedRasters, drawingStack, worldBaseVisible } = managed
   const t = useT()
   const { id } = useParams()
   const navigate = useNavigate()
@@ -271,8 +271,7 @@ export function CompanyDetail() {
                     {referenceRaster ? (
                       <TileMap
                         layer={referenceRaster}
-                        anchorIsBase={Boolean(activeLayer)}
-                        independentBackground={Boolean(activeLayer)}
+                        anchorIsBase={false}
                         preserveViewOnLayerChange
                         overlays={displayedVectors}
                         rasterOverlays={displayedRasters}

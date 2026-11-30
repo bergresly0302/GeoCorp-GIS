@@ -81,6 +81,7 @@ export function WorldMap({
   const [customFc, setCustomFc] = useState<FeatureCollection<Geometry> | null>(null)
   const [customName, setCustomName] = useState<string | null>(null)
   useEffect(() => {
+    if (!useCustomBasemap) return
     let alive = true
     const load = () => {
       void getActiveBasemap().then((record) => {
@@ -100,7 +101,7 @@ export function WorldMap({
       alive = false
       window.removeEventListener(BASEMAP_EVENT, load)
     }
-  }, [])
+  }, [useCustomBasemap])
 
   /* One projection for basemap AND markers — set during render, before any memo
      that reads `project`, so both always agree on coordinates. */

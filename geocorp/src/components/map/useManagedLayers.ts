@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { readLayerPreference, setActiveRasterId, writeLayerPreference } from '../../lib/rasterLayers'
+import { readLayerPreference, writeLayerPreference } from '../../lib/rasterLayers'
 import { useRasterLayers } from './useRasterLayers'
 import { useRasterOverlays, type RasterOverlay } from './useRasterOverlays'
 import type { VectorOverlay } from '../../lib/vectorOverlays'
 import { useVectorOverlays } from './useVectorOverlays'
 import { useStackLayout } from './useStackLayout'
+import { useLayerViews } from './useLayerViews'
 import { clearSelectedLayer, selectLayerForViewer } from '../../lib/layerSelection'
 
 /** One view model shared by Offline Maps and the main map. */
 export function useManagedLayers() {
-  const { layers: rasterLayers, activeLayer, activeId } = useRasterLayers()
+  const { layers: rasterLayers, activeId } = useRasterLayers()
+  const views = useLayerViews()
   const raster = useRasterOverlays(rasterLayers, activeId)
   const vector = useVectorOverlays()
   const layout = useStackLayout(rasterLayers.map((v) => v.id), vector.overlays.map((v) => v.id))
@@ -29,37 +31,38 @@ export function useManagedLayers() {
     window.dispatchEvent(new Event(worldBaseEvent))
   }, [])
   const drawingStack = useMemo(() => layout.items.flatMap<{ kind: 'raster'; item: RasterOverlay } | { kind: 'vector'; item: VectorOverlay }>((entry) => {
-    if (!entry.inStack) return []
+    const selection = views.layers[entry.key]
+    if (!selection?.enabled || selection.view !== views.view) return []
     if (entry.kind === 'raster') {
       const item = raster.overlays.find((v) => v.layer.id === entry.id)
       return item ? [{ kind: 'raster' as const, item }] : []
     }
     const item = vector.overlays.find((v) => v.id === entry.id)
     return item ? [{ kind: 'vector' as const, item: { ...item, color: entry.color } }] : []
-  }), [layout.items, raster.overlays, vector.overlays])
+  }), [layout.items, raster.overlays, vector.overlays, views.layers, views.view])
   const displayedRasters = drawingStack.flatMap((v) => v.kind === 'raster' ? [v.item] : [])
   const displayedVectors = drawingStack.flatMap((v) => v.kind === 'vector' ? [v.item] : [])
-  const referenceRaster = activeLayer ?? displayedRasters.find((entry) => entry.visible && entry.opacity > 0)?.layer ?? null
+  const referenceRaster = displayedRasters.filter((entry) => entry.visible && entry.opacity > 0).at(-1)?.layer ?? null
   // Only an explicit layer activation changes its presentation priority; other
-  // layers stay enabled and background imagery remains a separate selection.
+  // layers stay enabled and keep their view assignment.
   const selectLayer = useCallback((kind: 'raster' | 'vector', id: string) => {
     layout.bringToFront(`${kind}:${id}`)
     selectLayerForViewer(kind, id)
   }, [layout.bringToFront])
-  // Choosing a background never changes any layer's visibility or stack settings.
-  const activateRaster = useCallback((id: string) => setActiveRasterId(id), [])
   const forgetDeletedVector = useCallback((id: string) => {
     clearSelectedLayer('vector', id)
+    views.forget([`vector:${id}`])
     layout.forget([`vector:${id}`])
     vector.forget([id])
-  }, [layout.forget, vector.forget])
+  }, [layout.forget, vector.forget, views.forget])
   const forgetDeletedRaster = useCallback((id: string) => {
     const layer = rasterLayers.find((item) => item.id === id)
     const ids = layer?.packageId && !layer.builtin ? rasterLayers.filter((item) => item.packageId === layer.packageId).map((item) => item.id) : [id]
     ids.forEach((value) => clearSelectedLayer('raster', value))
+    views.forget(ids.map((value) => `raster:${value}`))
     layout.forget(ids.map((value) => `raster:${value}`))
     raster.forget(ids)
-  }, [rasterLayers, layout.forget, raster.forget])
-  return { rasterLayers, activeLayer, activeId, referenceRaster, raster, vector, layout, drawingStack, displayedRasters, displayedVectors, worldBaseVisible, setWorldBaseVisible, activateRaster, selectLayer, forgetDeletedVector, forgetDeletedRaster }
+  }, [rasterLayers, layout.forget, raster.forget, views.forget])
+  return { rasterLayers, referenceRaster, raster, vector, layout, drawingStack, displayedRasters, displayedVectors, worldBaseVisible, setWorldBaseVisible, views, selectLayer, forgetDeletedVector, forgetDeletedRaster }
 }
 export type ManagedLayers = ReturnType<typeof useManagedLayers>

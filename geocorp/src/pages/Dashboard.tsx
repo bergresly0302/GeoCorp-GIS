@@ -26,7 +26,7 @@ const hashHue = (s: string) => {
 
 export function Dashboard() {
   const managed = useManagedLayers()
-  const { activeLayer, referenceRaster, displayedVectors, displayedRasters, drawingStack, worldBaseVisible } = managed
+  const { referenceRaster, displayedVectors, displayedRasters, drawingStack, worldBaseVisible } = managed
   const t = useT()
   const navigate = useNavigate()
   const toast = useToast()
@@ -203,8 +203,7 @@ export function Dashboard() {
             {referenceRaster ? (
               <TileMap
                 layer={referenceRaster}
-                anchorIsBase={Boolean(activeLayer)}
-                independentBackground={Boolean(activeLayer)}
+                anchorIsBase={false}
                 preserveViewOnLayerChange
                 overlays={displayedVectors}
                 rasterOverlays={displayedRasters}

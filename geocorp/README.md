@@ -89,7 +89,8 @@ roads, labels, contours or numeric elevation. Zooming past z8 enlarges existing
 tiles and does not add detail. It is not Google imagery.
 
 To use it, open **Offline maps** (`/map-data`) and select **Use this map** on
-**NASA Blue Marble — Tel Aviv overview**, then open the map. For offline use,
+**NASA Blue Marble — Tel Aviv overview**, assign it to Satellite, then open
+the Satellite view in the map. For offline use,
 serve/install the production application on each device while online, open the
 Offline maps and map screens, select the sample and allow its imagery to load,
 then confirm the service worker is active. Production builds precache all
@@ -164,9 +165,9 @@ resolution, projection accuracy, date and available map features. A terrain
 image is not a numeric elevation dataset and may not include contours, roads or
 labels. Zooming beyond available source detail cannot increase precision.
 
-After download, the satellite background becomes active. Use Satellite or
-Terrain in the main map to switch backgrounds; enabled overlays keep their
-visibility, order and opacity. From **Offline maps**, export either view as one
+After download, assign each desired layer to Satellite or Terrain and enable it
+in Offline maps. Use the matching viewer button to show its enabled layers.
+From **Offline maps**, export either view as one
 `.mbtiles` file or import it on another device, subject to provider licensing.
 GeoCorp reads its additional terrain table; ordinary MBTiles applications may
 show only the satellite table. Deleting either view removes the paired package.
@@ -237,48 +238,30 @@ Browser quotas and eviction apply, and clearing site data removes local content.
 
 ## Map overlays and vector imports
 
-Newly imported maps are enabled as overlays in the main map, dashboard, company
-map, and company location picker. Changes to their layer settings are shared
-across these viewers on the same device and browser. Existing disabled layers
-remain disabled until you choose **Use this map**. On **Offline maps**, select
-**Use this map** on each layer to enable it and bring it above other enabled
-layers. Multiple raster and vector layers can remain active together. Use the
-same button again to show an already active layer on top; **Showing** marks the
-last selection. **Stop using this map** turns off that layer without deleting it.
-Activating a raster sets its overlay opacity to 100%; other layers remain active
-and keep their settings. The Interactive Maps page does not display layer-order
-or display controls. The viewer fits a selected layer when its coverage is known;
-if coverage metadata is missing, pan and zoom manually. It does not scan a large
-archive for bounds automatically. Satellite and Terrain background buttons are
-also available in the map viewer.
-A visible raster overlay may cover the selected background; the map warns when
-this is possible and does not change layer settings. Importing a raster does
-not replace the background. Each viewer has its own camera; imagery is visible
-only within the archive’s tile coverage and available zoom levels.
+On **Offline maps**, assign each raster or vector layer to **Satellite** or
+**Terrain** using its row buttons. Assignment does not convert or classify data,
+or activate the layer. Press **Use this map** to enable it; the same button then
+reads **Stop using this map** and turns it off. Only enabled layers assigned to
+the current viewer selection are drawn. Switching the viewer's Satellite/Terrain
+buttons does not activate layers. Multiple layers assigned to the same view can
+be enabled simultaneously; the latest enabled layer is on top and an opaque
+raster can cover layers underneath; the viewer warns when this may happen.
+Coverage and zoom still limit visibility.
+
+New and existing layers start inactive and unassigned under this view-assignment
+model, including previously used layers: choose their views and enable those you
+want. Settings are device-local and shared across viewers and tabs. Selecting a
+layer with known coverage can focus the viewer; if coverage is unknown, pan and
+zoom manually. The app does not scan a large archive for bounds automatically.
+The built-in Natural Earth reference map remains available when no raster is
+shown; it is not a Satellite or Terrain imagery source.
 
 The trash action requires confirmation and map deletion permission. Imported
 vector and raster data are deleted from device storage; paired raster views
 share one package and are deleted together. A bundled raster can be removed
 from this device's layer list, but its file remains part of the app and may
 remain cached. Its other bundled views are unaffected. Clearing site storage
-restores the default bundled list. Natural Earth is an app background and cannot
-be permanently deleted through the browser.
-
-On **Offline maps**, the Satellite and Terrain buttons beside each raster or
-vector row choose a real installed imagery background. A matching paired view
-is preferred; otherwise the app uses a matching installed imagery source and
-shows its name under the selected button. These buttons do not convert or
-classify a custom file. An unclassified raster or vector stays an independent
-overlay controlled by **Use this map**; the selected imagery is behind it. A
-button is disabled if no matching imagery is installed. Paired imported views
-share a package for deletion.
-
-Satellite and Terrain choose a background separately from overlay actions.
-Switching backgrounds preserves layer settings and camera position. If a raster
-is both the background and an overlay, turning off the overlay does not hide the
-background; select a different background to change that. Composition is visual,
-not a merged GIS export. The main map draws overlay labels above geometries and
-company markers above the map.
+restores the default bundled list. Composition is visual, not a merged export.
 
 The vector importer accepts GeoJSON, TopoJSON, KML and GPX by content (not just
 extension). It retains each newly imported original file for export, alongside a
@@ -302,12 +285,9 @@ support and advanced styling remain future work.
    validation of every tile. A GeoCorp paired package exposes two views, but is
    not a standard two-layer MBTiles package. Original imported vector files and
    raster packages can be exported from Offline maps where available.
-3. Select **Use this map** in Offline maps to activate, combine or hide a
-   layer; use its Satellite/Terrain buttons to select a background. Check
-   coverage, alignment, attribution and licensing before relying on a map.
-   A paired package supplies its own views; otherwise installed imagery is used.
-   Overlay visibility and the selected background are independent, and opaque
-   overlays can obscure the background. Direct-open files are session-only
+3. In Offline maps assign each layer to Satellite or Terrain and toggle **Use
+   this map** on. Choose the corresponding view in the viewer. Check coverage,
+   alignment, attribution and licensing. Direct-open files are session-only
    unless saved.
 
 | Format | Direct map-layer import today | Practical route |

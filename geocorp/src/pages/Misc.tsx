@@ -11,18 +11,17 @@ import { feature } from 'topojson-client'
 import world from 'world-atlas/countries-110m.json'
 import type { FeatureCollection, Geometry } from 'geojson'
 import {
-  BASEMAP_EVENT, BASEMAP_REVISION_KEY, getActiveBasemapId, loadBasemaps, removeBasemap,
-  saveBasemap, setActiveBasemapId, type StoredBasemap,
+  BASEMAP_EVENT, BASEMAP_REVISION_KEY, loadBasemaps, removeBasemap,
+  saveBasemap, type StoredBasemap,
 } from '../lib/basemap'
 import {
-  RASTER_EVENT, RASTER_REVISION_KEY, countRegionTiles, downloadPairedRegion, getActiveRasterId, validateRegion,
+  RASTER_EVENT, RASTER_REVISION_KEY, countRegionTiles, downloadPairedRegion, validateRegion,
   listLayers, importMbtiles, saveTemporaryRaster, removeLayer, exportRasterPackage, RasterStorageError, TILE_BUDGET_LIMIT,
   type RasterLayer,
 } from '../lib/rasterLayers'
 import { downloadBlob } from '../lib/dataExchange'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerRowControls } from '../components/map/LayerRowControls'
-import { useSelectedLayer } from '../components/map/useSelectedLayer'
 import { clearSelectedLayer } from '../lib/layerSelection'
 import { LayerImageryControls, LayerImageryLegend } from '../components/map/LayerImageryControls'
 
@@ -44,16 +43,13 @@ export function OfflineMaps() {
   const toast = useToast()
   const guard = useGuardedAction()
   const managed = useManagedLayers()
-  const selectedLayer = useSelectedLayer()
   const fileRef = useRef<HTMLInputElement>(null)
   const [basemaps, setBasemaps] = useState<StoredBasemap[]>([])
-  const [activeId, setActiveId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState<StoredBasemap | null>(null)
   const rasterFileRef = useRef<HTMLInputElement>(null)
   const rasterDirectRef = useRef<HTMLInputElement>(null)
   const [rasterLayers, setRasterLayers] = useState<RasterLayer[]>([])
-  const [rasterActiveId, setRasterActiveId] = useState<string | null>(() => getActiveRasterId())
   const [rasterBusy, setRasterBusy] = useState(false)
   const [saveFailure, setSaveFailure] = useState<{ file?: File; layerId?: string; reason: string } | null>(null)
   const [removingRaster, setRemovingRaster] = useState<RasterLayer | null>(null)
@@ -83,7 +79,6 @@ export function OfflineMaps() {
 
   const reload = useCallback(() => {
     void loadBasemaps().then(setBasemaps).catch(() => setBasemaps([]))
-    setActiveId(getActiveBasemapId())
   }, [])
 
   useEffect(() => {
@@ -100,7 +95,6 @@ export function OfflineMaps() {
     const sync = () => {
       const sequence = ++request
       void listLayers().then((l) => { if (alive && sequence === request) setRasterLayers(l) }).catch(() => { /* keep the last known list */ })
-      setRasterActiveId(getActiveRasterId())
     }
     const onStorage = (event: StorageEvent) => { if (event.key === RASTER_REVISION_KEY || event.key === null) sync() }
     sync()
@@ -113,16 +107,13 @@ export function OfflineMaps() {
     }
   }, [])
 
-  const customActive = activeId ? basemaps.find((b) => b.id === activeId) ?? null : null
 
   const importMap = async (file: File) => {
     setBusy(true)
     try {
       const text = await file.text()
-      const record = await saveBasemap(file.name.replace(/\.[^.]+$/, ''), text, file)
-      setActiveBasemapId(record.id)
-      managed.vector.update(record.id, { visible: true })
-      toast(t('maps.imported', 'Map saved and enabled in the viewers.'))
+      await saveBasemap(file.name.replace(/\.[^.]+$/, ''), text, file)
+      toast(t('overlays.importChoose', 'Map saved. Choose its view and use it to display it.'))
     } catch (error) {
       toast(error instanceof Error ? error.message : t('maps.importFailed', 'The map could not be read'), 'error')
     } finally {
@@ -148,9 +139,8 @@ export function OfflineMaps() {
     }
     setRasterBusy(true)
     try {
-      const layer = await importMbtiles(file, { temporary: direct })
-      managed.raster.update(layer.id, { visible: true, opacity: 1 })
-      toast(direct ? t('raster.directOpened', 'Map opened directly for this session. Reopen it after reloading.') : t('raster.imported', 'Raster map saved and enabled in the viewers.'))
+      await importMbtiles(file, { temporary: direct })
+      toast(direct ? t('raster.directOpened', 'Map opened directly for this session. Reopen it after reloading.') : t('overlays.importChoose', 'Map saved. Choose its view and use it to display it.'))
     } catch (error) {
       if (error instanceof RasterStorageError) setSaveFailure({ file, reason: error.message })
       else toast(error instanceof Error ? error.message : t('raster.importFailed', 'The MBTiles archive could not be read'), 'error')
@@ -247,35 +237,6 @@ export function OfflineMaps() {
       />
 
       <div className="grid-dash-3">
-        <Card title={t('maps.activeMap', 'Active basemap')}>
-          <div className="row-between">
-            <span className="t-xs t-subtle">{t('maps.source', 'Source')}</span>
-            <Badge tone={customActive ? 'info' : 'success'}>
-              {customActive ? t('maps.custom', 'Custom map') : t('maps.builtin', 'Built-in')}
-            </Badge>
-          </div>
-          <div className="divider" style={{ margin: 'var(--sp-3) 0' }} />
-          <div className="row-between">
-            <span className="t-xs t-subtle">{t('maps.mapName', 'Map')}</span>
-            <span className="t-sm" style={{ fontWeight: 620 }}>{customActive ? customActive.name : t('maps.worldVector', 'World · Natural Earth')}</span>
-          </div>
-        </Card>
-        <Card title={t('maps.details', 'Map details')}>
-          <div className="row-between">
-            <span className="t-xs t-subtle">{t('maps.features', 'Features')}</span>
-            <span className="t-sm t-num" style={{ fontWeight: 620 }}>{customActive ? customActive.features.toLocaleString() : 177}</span>
-          </div>
-          <div className="divider" style={{ margin: 'var(--sp-3) 0' }} />
-          <div className="row-between">
-            <span className="t-xs t-subtle">{t('maps.size', 'Size')}</span>
-            <span className="t-sm t-num" style={{ fontWeight: 620 }}>{customActive ? formatBytes(customActive.size) : '≈ 100 KB'}</span>
-          </div>
-          <div className="divider" style={{ margin: 'var(--sp-3) 0' }} />
-          <div className="row-between">
-            <span className="t-xs t-subtle">{t('maps.crs', 'Projection')}</span>
-            <span className="t-sm t-num" style={{ fontWeight: 620 }}>WGS84 · EPSG:4326</span>
-          </div>
-        </Card>
         <Card title={t('maps.howItWorks', 'How it works')}>
           <ul className="t-xs t-muted" style={{ lineHeight: 1.7, paddingInlineStart: '1.1em', display: 'grid', gap: 4 }}>
             <li>{t('maps.how1', 'The built-in map is bundled with the app — no download, works with no connection.')}</li>
@@ -291,7 +252,7 @@ export function OfflineMaps() {
           <p>{t('maps.formatsRaster', 'Import MBTiles accepts raster MBTiles containing 256-pixel JPEG, PNG or WebP tiles in Web Mercator; vector MBTiles are not supported.')}</p>
           <p>{t('maps.formatsUnsupported', 'GeoPackage, shapefile, KMZ, geographic CSV, OSM PBF, GeoTIFF, georeferenced images, MVT and PMTiles cannot currently be imported as map layers. Convert suitable data to a supported format in GIS software first; keep your original and check the result and license.')}</p>
           <p>{t('maps.formatsLimits', 'Map imports have no fixed application size limit. Raster MBTiles are read in slices; vector files are loaded into memory. Browser memory, storage quota and device capacity remain finite, so large imports may fail or take a long time. Imports cannot be resumed. The separate downloader is limited to 1,500 tiles and 120 MiB of tile data.')}</p>
-          <p>{t('maps.vectorPreviewNote', 'Use this map activates and shows that layer on top. Other active layers stay enabled; select Stop using this map to turn one off.')}</p>
+          <p>{t('overlays.viewHelp', 'Choose Satellite or Terrain for each layer, then use the toggle to enable it. The viewer shows only enabled layers assigned to its selected view.')}</p>
         </div>
       </Card>
 
@@ -309,7 +270,7 @@ export function OfflineMaps() {
         ) : (
           <div>
             {basemaps.map((b) => {
-              const active = activeId === b.id
+              const active = managed.views.layers[`vector:${b.id}`]?.enabled ?? false
               const stack = managed.layout.items.find((item) => item.key === `vector:${b.id}`)
               const overlay = managed.vector.overlays.find((item) => item.id === b.id)
               return (
@@ -323,11 +284,9 @@ export function OfflineMaps() {
                   </div>
                   <div className="basemap-row__actions">
                     {b.original && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => downloadBlob(b.original!, b.originalName || 'map'))}>{t('maps.exportOriginal', 'Export original')}</Button>}
-                    <LayerRowControls name={b.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} selected={selectedLayer?.kind === 'vector' && selectedLayer.id === b.id} ready={Boolean(stack && overlay)}
-                      onVisible={(visible) => { managed.vector.update(b.id, { visible, ...(visible && overlay?.opacity === 0 ? { opacity: 1 } : {}) }); if (!visible) clearSelectedLayer('vector', b.id) }}
-                      onActivate={() => managed.selectLayer('vector', b.id)}
-                      onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
-                    <LayerImageryControls name={b.name} context={`vector:${b.id}`} layers={rasterLayers} activeId={rasterActiveId} />
+                    <LayerRowControls name={b.name} enabled={managed.views.layers[`vector:${b.id}`]?.enabled ?? false} ready={Boolean(stack && overlay)}
+                      onToggle={() => { const enabled = !managed.views.layers[`vector:${b.id}`]?.enabled; managed.views.setLayer(`vector:${b.id}`, { enabled }); if (enabled) { managed.vector.update(b.id, { visible: true, ...(overlay?.opacity === 0 ? { opacity: 1 } : {}) }); managed.selectLayer('vector', b.id) } else clearSelectedLayer('vector', b.id) }} />
+                    <LayerImageryControls name={b.name} view={managed.views.layers[`vector:${b.id}`]?.view ?? null} onSelect={(view) => managed.views.setLayer(`vector:${b.id}`, { view })} />
                     <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${b.name}`} onClick={() => guard('maps.delete', () => setRemoving(b))}>
                       {t('action.remove')}
                     </Button>
@@ -340,7 +299,7 @@ export function OfflineMaps() {
       </Card>
 
       <Card title={t('imagery.legendTitle', 'Imagery key')}><LayerImageryLegend showTitle={false} /></Card>
-      <p className="t-xs t-muted">{t('overlays.rowBackgroundHelp', 'The buttons choose a real installed imagery background for this map. A paired view is preferred; otherwise the matching installed imagery is used. They do not convert the layer. Use this map controls the layer separately, and an opaque layer can hide the background.')}</p>
+      <p className="t-xs t-muted">{t('overlays.assignmentHelp', 'Assign each layer to Satellite or Terrain. Assignment does not convert imagery or enable the layer. The viewer displays only enabled layers in the selected view.')}</p>
 
       <Card
         title={t('raster.title', 'Raster layers — satellite & terrain')}
@@ -354,7 +313,7 @@ export function OfflineMaps() {
         flush
       >
         {rasterLayers.map((l) => {
-          const active = rasterActiveId === l.id
+          const active = managed.views.layers[`raster:${l.id}`]?.enabled ?? false
           const stack = managed.layout.items.find((item) => item.key === `raster:${l.id}`)
           const overlay = managed.raster.overlays.find((item) => item.layer.id === l.id)
           return (
@@ -363,7 +322,7 @@ export function OfflineMaps() {
               <div className="basemap-row__meta">
                 <div className="t-sm" style={{ fontWeight: 620 }}>
                   {l.name}{' '}
-                  {active && <Badge tone="success" dot>{t('overlays.background', 'Background')}</Badge>}{' '}
+                  {active && <Badge tone="success" dot>{t('maps.active', 'active')}</Badge>}{' '}
                   {l.builtin && <Badge tone="info">{t('raster.bundled', 'Bundled demo')}</Badge>}
                   {l.temporary && <Badge tone="warning">{t('raster.temporaryBadge', 'Temporary — lost on reload')}</Badge>}
                 </div>
@@ -375,11 +334,9 @@ export function OfflineMaps() {
                 <div className="t-2xs t-subtle" style={{ marginTop: 2 }}>{l.attribution}</div>
               </div>
               <div className="basemap-row__actions">
-                <LayerRowControls name={l.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} selected={selectedLayer?.kind === 'raster' && selectedLayer.id === l.id} ready={Boolean(stack && overlay)}
-                  onVisible={(visible) => { managed.raster.update(l.id, { visible, ...(visible ? { opacity: 1 } : {}) }); if (!visible) clearSelectedLayer('raster', l.id) }}
-                  onActivate={() => managed.selectLayer('raster', l.id)}
-                  onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
-                <LayerImageryControls name={l.name} context={`raster:${l.id}`} layer={l} layers={rasterLayers} activeId={rasterActiveId} />
+                <LayerRowControls name={l.name} enabled={managed.views.layers[`raster:${l.id}`]?.enabled ?? false} ready={Boolean(stack && overlay)}
+                  onToggle={() => { const enabled = !managed.views.layers[`raster:${l.id}`]?.enabled; managed.views.setLayer(`raster:${l.id}`, { enabled }); if (enabled) { managed.raster.update(l.id, { visible: true, opacity: 1 }); managed.selectLayer('raster', l.id) } else clearSelectedLayer('raster', l.id) }} />
+                <LayerImageryControls name={l.name} view={managed.views.layers[`raster:${l.id}`]?.view ?? null} onSelect={(view) => managed.views.setLayer(`raster:${l.id}`, { view })} />
                 {l.temporary && <Button size="sm" variant="secondary" disabled={rasterBusy} onClick={() => guard('maps.import', () => void saveTemporary(l.id))}>{t('raster.saveTemporary', 'Save map')}</Button>}
                 {!l.builtin && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => void exportRaster(l))}>{t('raster.pair.export', 'Export package')}</Button>}
                 <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${l.name}`} onClick={() => guard('maps.delete', () => setRemovingRaster(l))}>{t('action.remove')}</Button>
@@ -388,7 +345,7 @@ export function OfflineMaps() {
           )
         })}
         <p className="t-2xs t-subtle" style={{ padding: 'var(--sp-3) var(--sp-4)', borderTop: '1px solid var(--line-subtle)', margin: 0, lineHeight: 1.6 }}>
-          {t('overlays.simpleHelp', 'Use each map independently. The background is separate: turning off a layer does not hide it if it is also the background. An opaque layer may cover layers below it.')}<br />
+          {t('overlays.viewHelp', 'Choose Satellite or Terrain for each layer, then use the toggle to enable it. The viewer shows only enabled layers assigned to its selected view.')}<br />
           {t('raster.note', 'Raster layers use Web Mercator (EPSG:3857). Bundled demos include Europe and low-resolution satellite and relief overviews near Tel Aviv and Eilat. Import a licensed MBTiles pack for more detail.')}
         </p>
         <p className="t-2xs t-subtle" style={{ padding: '0 var(--sp-4)' }}>{t('raster.directHint', 'Direct access reads the selected file without saving a copy in browser storage. It lasts until this page is reloaded; keep the original file in place. Access and performance depend on your browser and device.')}</p>

@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
+  Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, PageHeader, useDebounced, useToast,
 } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
 import { TileMap } from '../components/map/TileMap'
-import { getRasterExtent, setActiveRasterId } from '../lib/rasterLayers'
+import { getRasterExtent } from '../lib/rasterLayers'
 import { vectorBounds, type LayerFocus } from '../lib/layerExtent'
 import { useSelectedLayer } from '../components/map/useSelectedLayer'
 import { useManagedLayers } from '../components/map/useManagedLayers'
@@ -59,14 +59,15 @@ export function MapView() {
   const [archiveTarget, setArchiveTarget] = useState<Company | null>(null)
   const [gcpOpen, setGcpOpen] = useState(false)
   const managed = useManagedLayers()
-  const { rasterLayers, activeLayer, activeId: activeRasterId, drawingStack, displayedRasters, displayedVectors, worldBaseVisible, referenceRaster } = managed
+  const { drawingStack, displayedRasters, displayedVectors, worldBaseVisible, referenceRaster } = managed
   const [layerFocus, setLayerFocus] = useState<LayerFocus | null>(null)
   const lastLayerRequest = useRef('')
   const layerRequestSequence = useRef(0)
   const selectedLayerRequest = useSelectedLayer()
   const linkedKind = params.get('layerKind')
   const linkedId = params.get('layerId')
-  const selectedRequest = !params.get('focus') && !(linkedKind && linkedId) ? selectedLayerRequest : null
+  const selectedEntry = selectedLayerRequest ? managed.views.layers[`${selectedLayerRequest.kind}:${selectedLayerRequest.id}`] : undefined
+  const selectedRequest = !params.get('focus') && !(linkedKind && linkedId) && selectedEntry?.enabled && selectedEntry.view === managed.views.view ? selectedLayerRequest : null
   const focusKind = linkedKind ?? selectedRequest?.kind ?? null
   const focusId = linkedId ?? selectedRequest?.id ?? null
   useEffect(() => {
@@ -177,12 +178,7 @@ export function MapView() {
     }
   }, [companies, selectedId])
 
-  // A raster overlay may conceal the background, but selecting imagery must not
-  // alter any saved layer visibility, opacity, or ordering.
-  const backgroundMayBeCovered = Boolean(activeLayer && displayedRasters.some((item) =>
-    item.visible && item.opacity > 0 && item.layer.id !== activeLayer.id))
-
-  /* Background choice is independent of the overlay stack. */
+  const mayCoverLayers = drawingStack.some((entry, index) => index > 0 && entry.kind === 'raster' && entry.item.visible && entry.item.opacity > 0 && drawingStack.slice(0, index).some((below) => below.item.visible && below.item.opacity > 0))
   const viewerControls = (
     <div className="map-hud" role="toolbar" aria-label={t('map.displayControls', 'Map display controls')}>
       <BasemapToggle />
@@ -279,43 +275,6 @@ export function MapView() {
               {statuses.map((s) => <option key={s.id} value={s.id}>{t(`status.${s.id}`, s.name)}</option>)}
             </select>
             <div className="map-toolbar__row">
-              <Menu
-                trigger={(p) => (
-                  <button className="map-toggle" data-on={Boolean(activeLayer)} {...p} title={t('raster.layers', 'Map layers')}>
-                    <Icon name="layers" size={13} />
-                    <span>{t('overlays.background', 'Background')}</span>
-                    <span style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {activeLayer ? activeLayer.name : t('raster.vector', 'Vector — Natural Earth')}
-                    </span>
-                    <Icon name="chevronDown" size={12} />
-                  </button>
-                )}
-              >
-                {(close) => (
-                  <>
-                    <button className="menu__item" onClick={() => { close(); managed.setWorldBaseVisible(true); setActiveRasterId(null) }}>
-                      <Icon name="globe" size={14} />
-                      <span style={{ flex: 1, textAlign: 'start' }}>{t('raster.vector', 'Vector — Natural Earth')}</span>
-                      {!activeLayer && <Icon name="check" size={13} />}
-                    </button>
-                    {rasterLayers.map((l) => (
-                      <button key={l.id} className="menu__item" onClick={() => { close(); managed.activateRaster(l.id) }}>
-                        <Icon name={l.kind === 'terrain' ? 'layers' : 'image'} size={14} />
-                        <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
-                          <span className="t-sm" style={{ display: 'block', fontWeight: 540 }}>{l.name}</span>
-                          <span className="t-2xs t-subtle">{t('raster.kind.' + l.kind, l.kind)} · z{l.minZoom}–{l.maxZoom}</span>
-                        </span>
-                        {activeLayer?.id === l.id && <Icon name="check" size={13} />}
-                      </button>
-                    ))}
-                    <div className="menu__sep" />
-                    <button className="menu__item" onClick={() => { close(); navigate('/map-data') }}>
-                      <Icon name="settings" size={14} />
-                      <span style={{ flex: 1, textAlign: 'start' }}>{t('raster.manage', 'Manage offline maps…')}</span>
-                    </button>
-                  </>
-                )}
-              </Menu>
               <button
                 className="map-toggle"
                 data-on={gcpOpen}
@@ -394,14 +353,12 @@ export function MapView() {
           {referenceRaster ? (
             <TileMap
               layer={referenceRaster}
-              anchorIsBase={Boolean(activeLayer)}
-              independentBackground={Boolean(activeLayer)}
+              anchorIsBase={false}
               preserveViewOnLayerChange
               layerFocus={layerFocus}
               overlays={displayedVectors}
               rasterOverlays={displayedRasters}
               drawingStack={drawingStack}
-              baseInStack={managed.layout.items.some((entry) => entry.kind === 'raster' && entry.id === activeRasterId && entry.inStack)}
               companies={filtered}
               categories={categories}
               statuses={statuses}
@@ -447,9 +404,15 @@ export function MapView() {
           />
           )}
           </ErrorBoundary>
-          {backgroundMayBeCovered && <div className="map-background-notice" role="status" data-testid="background-covered-warning">
+          {drawingStack.length === 0 && <div className="map-background-notice" role="status" data-testid="empty-layer-view">
+            <Icon name="layers" size={16} aria-hidden="true" />
+            <span>{t('overlays.noLayersInView', 'No enabled layers are assigned to this view. Choose layers in Offline maps.')}</span>
+            <Button size="sm" variant="secondary" onClick={() => navigate('/map-data')}>{t('map.manageLayers', 'Manage layers')}</Button>
+          </div>}
+
+          {mayCoverLayers && <div className="map-background-notice" role="status" data-testid="layer-covered-warning">
             <Icon name="warning" size={16} aria-hidden="true" />
-            <span>{t('map.backgroundCovered', 'A visible raster layer may cover the selected imagery. Try turning it off in Offline maps. Imagery also depends on coverage and zoom; layer settings have not been changed.')}</span>
+            <span>{t('overlays.layersMayBeCovered', 'A raster layer may cover other enabled layers in this view. Turn it off in Offline maps if needed.')}</span>
             <Button size="sm" variant="secondary" onClick={() => navigate('/map-data')}>{t('map.manageLayers', 'Manage layers')}</Button>
           </div>}
 
