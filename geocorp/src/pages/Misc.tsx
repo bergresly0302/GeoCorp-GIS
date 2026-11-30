@@ -23,6 +23,7 @@ import { downloadBlob } from '../lib/dataExchange'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerRowControls } from '../components/map/LayerRowControls'
 import { clearSelectedLayer } from '../lib/layerSelection'
+import { readShapefileZip } from '../lib/shapefileImport'
 import { LayerImageryControls, LayerImageryLegend } from '../components/map/LayerImageryControls'
 
 /* ------------------------------- Offline maps ------------------------------ */
@@ -111,7 +112,7 @@ export function OfflineMaps() {
   const importMap = async (file: File) => {
     setBusy(true)
     try {
-      const text = await file.text()
+      const text = /\.zip$/i.test(file.name) ? JSON.stringify(await readShapefileZip(file)) : await file.text()
       await saveBasemap(file.name.replace(/\.[^.]+$/, ''), text, file)
       toast(t('overlays.importChoose', 'Map saved. Choose its view and use it to display it.'))
     } catch (error) {
@@ -225,7 +226,7 @@ export function OfflineMaps() {
               ref={fileRef}
               type="file"
               hidden
-              accept=".geojson,.topojson,.json,.kml,.gpx,application/geo+json,application/json,application/vnd.google-earth.kml+xml,application/gpx+xml"
+              accept=".geojson,.topojson,.json,.kml,.gpx,.zip,application/zip,application/geo+json,application/json,application/vnd.google-earth.kml+xml,application/gpx+xml"
               aria-label={t('maps.importMap', 'Import map…')}
               onChange={(e) => {
                 const file = e.target.files?.[0]
@@ -248,9 +249,9 @@ export function OfflineMaps() {
 
       <Card title={t('maps.formatsTitle', 'Map formats and importing')}>
         <div className="stack-2 t-xs t-muted" style={{ lineHeight: 1.65 }}>
-          <p>{t('maps.formatsVector', 'Import map accepts GeoJSON, TopoJSON, KML and GPX. KML/GPX conversion supports common geometry and attributes, not all styles or extensions. WGS84 and explicitly declared Web Mercator GeoJSON/TopoJSON are supported.')}</p>
+          <p>{t('maps.formatsVectorShp', 'Import GeoJSON, TopoJSON, KML, GPX or one zipped WGS84 shapefile with matching SHP, DBF and PRJ files. Shapefile ZIPs are limited to 64 MiB compressed and 128 MiB expanded and are read in memory. KML/GPX styles and extensions may be lost.')}</p>
           <p>{t('maps.formatsRaster', 'Import MBTiles accepts raster MBTiles containing 256-pixel JPEG, PNG or WebP tiles in Web Mercator; vector MBTiles are not supported.')}</p>
-          <p>{t('maps.formatsUnsupported', 'GeoPackage, shapefile, KMZ, geographic CSV, OSM PBF, GeoTIFF, georeferenced images, MVT and PMTiles cannot currently be imported as map layers. Convert suitable data to a supported format in GIS software first; keep your original and check the result and license.')}</p>
+          <p>{t('maps.formatsUnsupportedShp', 'GeoPackage, KMZ, geographic CSV, OSM PBF, GeoTIFF, georeferenced images, MVT and PMTiles cannot currently be imported as map layers. Convert suitable data to a supported format in GIS software first; keep your original and check the result and license.')}</p>
           <p>{t('maps.formatsLimits', 'Map imports have no fixed application size limit. Raster MBTiles are read in slices; vector files are loaded into memory. Browser memory, storage quota and device capacity remain finite, so large imports may fail or take a long time. Imports cannot be resumed. The separate downloader is limited to 1,500 tiles and 120 MiB of tile data.')}</p>
           <p>{t('overlays.viewHelp', 'Choose Satellite or Terrain for each layer, then use the toggle to enable it. The viewer shows only enabled layers assigned to its selected view.')}</p>
         </div>
@@ -324,6 +325,7 @@ export function OfflineMaps() {
                   {l.name}{' '}
                   {active && <Badge tone="success" dot>{t('maps.active', 'active')}</Badge>}{' '}
                   {l.builtin && <Badge tone="info">{t('raster.bundled', 'Bundled demo')}</Badge>}
+                  {l.source === 'sidecar' && <Badge tone="warning">{t('raster.sidecar', 'Local sidecar · read-only')}</Badge>}
                   {l.temporary && <Badge tone="warning">{t('raster.temporaryBadge', 'Temporary — lost on reload')}</Badge>}
                 </div>
                 <div className="t-2xs t-subtle">
@@ -338,8 +340,8 @@ export function OfflineMaps() {
                   onToggle={() => { const enabled = !managed.views.layers[`raster:${l.id}`]?.enabled; managed.views.setLayer(`raster:${l.id}`, { enabled }); if (enabled) { managed.raster.update(l.id, { visible: true, opacity: 1 }); managed.selectLayer('raster', l.id) } else clearSelectedLayer('raster', l.id) }} />
                 <LayerImageryControls name={l.name} view={managed.views.layers[`raster:${l.id}`]?.view ?? null} onSelect={(view) => managed.views.setLayer(`raster:${l.id}`, { view })} />
                 {l.temporary && <Button size="sm" variant="secondary" disabled={rasterBusy} onClick={() => guard('maps.import', () => void saveTemporary(l.id))}>{t('raster.saveTemporary', 'Save map')}</Button>}
-                {!l.builtin && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => void exportRaster(l))}>{t('raster.pair.export', 'Export package')}</Button>}
-                <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${l.name}`} onClick={() => guard('maps.delete', () => setRemovingRaster(l))}>{t('action.remove')}</Button>
+                {!l.builtin && l.source !== 'sidecar' && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => void exportRaster(l))}>{t('raster.pair.export', 'Export package')}</Button>}
+                {l.source !== 'sidecar' && <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${l.name}`} onClick={() => guard('maps.delete', () => setRemovingRaster(l))}>{t('action.remove')}</Button>}
               </div>
             </div>
           )

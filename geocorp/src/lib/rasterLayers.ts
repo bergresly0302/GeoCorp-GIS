@@ -21,7 +21,7 @@ export interface RasterLayer {
   /** User-declared classification of a single unclassified raster, never inferred or embedded in the file. */
   declaredKind?: BackgroundKind
   /** Where the bytes live: bundled file in the app, or imported/downloaded pack in device-local browser storage. */
-  source: 'bundled' | 'mbtiles'
+  source: 'bundled' | 'mbtiles' | 'sidecar'
   attribution: string
   minZoom: number
   maxZoom: number
@@ -372,6 +372,18 @@ const layerDb = (layer: RasterLayer) => {
   })
 }
 
+/** Sidecar is discovered only at the current origin; there is no browser call
+ * to another host. Normal deployments return no valid sidecar metadata. */
+async function getSidecarLayer(): Promise<RasterLayer | null> {
+  try {
+    const response = await fetch('/api/sidecar/layer', { cache: 'no-store' })
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return null
+    const v = await response.json()
+    if (!v || v.source !== 'sidecar' || typeof v.id !== 'string' || !/^sidecar-[0-9a-f]{24}$/.test(v.id) || typeof v.name !== 'string' || typeof v.attribution !== 'string' || !Number.isInteger(v.minZoom) || !Number.isInteger(v.maxZoom) || v.minZoom < 0 || v.maxZoom > 44 || v.minZoom > v.maxZoom || !Number.isSafeInteger(v.size) || v.size < 0) return null
+    return v as RasterLayer
+  } catch { return null }
+}
+
 /* --------------------------- Public API -------------------------------- */
 export const listLayers = async (): Promise<RasterLayer[]> => {
   const indexed = (await idbAll()).map((record) => ({ ...record, storageBackend: 'indexeddb' as const }))
@@ -389,7 +401,8 @@ export const listLayers = async (): Promise<RasterLayer[]> => {
         attribution: terrainView.attribution, packageId: record.id, tileTable: 'geocorp_terrain_tiles' as const },
     ]
   })
-  return [...bundledLayers(), ...imported]
+  const sidecar = await getSidecarLayer()
+  return [...bundledLayers(), ...imported, ...(sidecar ? [sidecar] : [])]
 }
 
 export const getLayer = async (id: string): Promise<RasterLayer | null> =>
@@ -581,6 +594,7 @@ export const saveTemporaryRaster = async (id: string): Promise<boolean> => {
 
 /** Find an existing layer's coverage and real zooms, even when its metadata is missing. */
 export const getRasterExtent = async (layer: RasterLayer): Promise<{ bounds: [number, number, number, number]; minZoom: number; maxZoom: number }> => {
+  if (layer.source === 'sidecar') { if (!layer.bounds) throw new Error('Coverage metadata is unavailable'); return { bounds: layer.bounds, minZoom: layer.minZoom, maxZoom: layer.maxZoom } }
   const db = await layerDb(layer)
   const table = layer.tileTable === 'geocorp_terrain_tiles' ? 'geocorp_terrain_tiles' : 'tiles'
   const zooms = (await db.query(`SELECT MIN(zoom_level), MAX(zoom_level) FROM ${table}`))[0]
@@ -613,6 +627,11 @@ export const getRasterExtent = async (layer: RasterLayer): Promise<{ bounds: [nu
 /** One tile as raw bytes from an opened pack (XYZ y is flipped to TMS on the way in). */
 export const getTileBytes = async (layer: RasterLayer, z: number, x: number, y: number): Promise<Uint8Array | null> => {
   try {
+    if (layer.source === 'sidecar') {
+      if (![z, x, y].every(Number.isSafeInteger) || z < layer.minZoom || z > layer.maxZoom || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return null
+      const response = await fetch(`/api/sidecar/tile/${layer.id}/${z}/${x}/${y}`, { cache: 'no-store' })
+      return response.ok ? new Uint8Array(await response.arrayBuffer()) : null
+    }
     const db = await layerDb(layer)
     // Exponentiation avoids JavaScript's signed 32-bit bitwise overflow at z31+.
     const tmsY = (2 ** z) - 1 - y

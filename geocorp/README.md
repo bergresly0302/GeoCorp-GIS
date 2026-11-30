@@ -96,8 +96,7 @@ Offline maps and map screens, select the sample and allow its imagery to load,
 then confirm the service worker is active. Production builds precache all
 shipped app chunks, assets, samples and SQLite WASM before installation finishes.
 An automated simulation tests offline access to the build, but a real-browser
-cold restart has not yet been verified. Test with network disabled and reload
-on each device. The first install requires connectivity and sufficient quota;
+cold restart has been exercised in headless Chromium on Linux with the server stopped; test offline behavior on each intended device and browser. The first install requires connectivity and sufficient quota;
 browser data may still be cleared or evicted. The single MBTiles file can also be imported with the MBTiles
 import button; raster imports are stored in browser storage (IndexedDB, with an origin-private file storage fallback where supported).
 
@@ -271,6 +270,7 @@ for anything not represented. Explicitly declared EPSG:3857/900913 GeoJSON or
 TopoJSON coordinates are reprojected to WGS84; unknown CRSs are rejected.
 Coordinates outside Web Mercator are not displayed. Import roads, building
 footprints or boundaries in **Offline maps**; detailed data is not provided.
+A ZIP containing exactly one shapefile with matching `.shp`, `.dbf` and WGS84 `.prj` is also supported; optional `.cpg` declares attribute text encoding. ZIPs are limited to 64 MiB compressed and 128 MiB expanded, are CRC-checked, and are parsed entirely in memory. Other projections must be reprojected externally first. The original ZIP is retained. Import only trusted files; the parser has not been security-audited.
 The importer is not a large-file streaming or vector-tile renderer and its
 browser memory and storage limits still apply. Other formats, comprehensive CRS
 support and advanced styling remain future work.
@@ -278,7 +278,7 @@ support and advanced styling remain future work.
 ### How to add map formats
 
 1. Open **Offline maps**. Use **Import map** for supported GeoJSON, TopoJSON,
-   KML or GPX. Each file becomes one vector overlay, even when it contains many
+   KML, GPX or a ZIP containing one WGS84 shapefile. Each file becomes one vector overlay, even when it contains many
    features. Reimport separate files if independent layer controls are needed.
 2. Use **Import MBTiles** for raster MBTiles with Web Mercator 256 × 256
    JPEG/PNG/WebP tiles. The importer checks a sample tile; this is not complete
@@ -295,14 +295,15 @@ support and advanced styling remain future work.
 | GeoJSON / TopoJSON | Yes, WGS84 or explicitly declared EPSG:3857/900913 | Import map |
 | KML / GPX | Common geometry and properties | Import map; original preserved, some styles/extensions are not rendered |
 | Raster MBTiles | 256-pixel JPEG/PNG/WebP in Web Mercator | Import MBTiles |
-| GeoPackage, shapefile, geographic CSV | No | In suitable GIS software export the desired feature layer as WGS84 GeoJSON, then import it; verify attributes, geometry and CRS |
+| Shapefile ZIP | Yes, one WGS84 layer with matching `.shp`, `.dbf` and `.prj` | Import map; 64 MiB ZIP / 128 MiB expanded limit, full-memory parsing |
+| GeoPackage, geographic CSV | No | In suitable GIS software export the desired feature layer as WGS84 GeoJSON, then import it; verify attributes, geometry and CRS |
 | KMZ | No | Safely extract a local KML and any required assets, then import KML; linked images, network links and styles may not survive |
 | GeoTIFF, georeferenced PNG/JPEG | No | Reproject and tile to a compatible Web Mercator raster MBTiles with suitable GIS software; verify alignment and resolution |
 | OSM PBF, vector MBTiles, standalone MVT, PMTiles | No | Use an appropriate external GIS/tiling pipeline to extract supported vector features or render compatible raster MBTiles; conversion depends on the data, style and license |
 
 Conversion may lose styles, metadata, geometry or detail; retain originals and
 inspect the results. A file extension alone does not establish compatibility.
-There is no fixed application size limit for map file imports. Raster imports
+There is no fixed application size limit for raster MBTiles imports. The separate Shapefile ZIP importer has the memory-safety limits above. Raster imports
 are saved in IndexedDB, with an origin-private file system (OPFS) fallback when
 available if IndexedDB fails. OPFS and IndexedDB are both device-local site
 storage and can be restricted, share a quota, or be cleared. The app asks the
@@ -561,7 +562,7 @@ need a code explain themselves instead of sitting there dead.
 
 ## Known scope boundaries
 
-Seeded data stands in for the server API; there is no backend in this build.
+Seeded data stands in for the synchronization API; there is no sync backend in this build. The optional read-only map sidecar does not provide synchronization.
 Everything that would hit the network is simulated in `store.tsx` (sync,
 connectivity, storage quota) and is clearly labelled as such in the UI.
 
@@ -575,8 +576,7 @@ and removing the layer does not delete the original. The existing **Import MBTil
 button still copies the archive into browser-managed storage. Both paths currently
 support raster JPEG/PNG/WebP MBTiles only, not vector MBTiles. Validation can scan
 tables, so a dense archive may take considerable time. Browser, OS and disk behavior
-may prevent access or limit performance. A 200 GB dataset has **not** been tested or
-certified, and no local companion or arbitrary path service is included yet.
+may prevent access or limit performance. A dense 200 GB dataset has **not** been tested or certified. The optional read-only sidecar described below is a separate local path; it does not expose an arbitrary path API.
 
 New and edited records are marked pending; the local demo does not connect to a sync
 server and Sync now no longer marks them synchronized. The queue/conflict examples on
@@ -620,3 +620,53 @@ verified server connection. Remote/background sync is unavailable in the demo.
 
 ### Local form-definition history
 The Forms screen previews a schematic of the one local definition and retains snapshots from the first new publication onward. Restoring a snapshot creates a new version; it does not rewrite company records. These snapshots live in browser storage, are not a backup or authoritative audit, and cannot recreate older unrecorded versions. Publishing and restoring require the local demo `forms.publish` permission; storage errors and stale registry writes are rejected. The form-definition builder is **not connected** to the separate company editor's `geocorp.fields.v1` settings, and does not implement form submissions, multiple forms, or the removed placeholder validation and submission switches.
+
+### Optional local MBTiles sidecar (experimental)
+
+This Python 3 standard-library sidecar serves the production app and one file
+explicitly selected on the command line. From the `geocorp` directory:
+
+```sh
+npm ci
+npm run build
+python3 sidecar/geocorp_sidecar.py --map /absolute/path/to/your-map.mbtiles
+```
+
+Open the printed URL **on that same computer**. In Offline maps, assign the
+read-only sidecar layer to Satellite or Terrain and enable it. Stop the process
+with Ctrl+C; the layer becomes unavailable until it is started again. Sidecar
+maps are not copied to browser storage and cannot be removed or exported through
+the UI. A different port is a different browser origin with separate local data. If the file changes, restart the sidecar and select the new layer again.
+This is not a server for synchronization, and no map from the sidecar is sent
+into the hosted preview. The browser uses same-origin relative API requests.
+
+Only indexed raster MBTiles with `tiles` and `metadata` tables, explicit
+`minzoom`, `maxzoom`, and a PNG/JPEG/WebP `format` are supported. Tile coordinates
+use MBTiles TMS; an index beginning with `(zoom_level, tile_column, tile_row)`
+is required to avoid scanning the whole archive. Zooms are limited to z0–44,
+and individual tile data to 10 MiB. Supply 256-pixel Web Mercator tiles;
+metadata and every image are not exhaustively validated. The optional `bounds`
+and `center` metadata improve navigation. The special second terrain table in
+paired packages is not exposed by this sidecar; use a separate compatible
+archive. Attribution comes from the file's metadata.
+
+The server binds only to IPv4 loopback, serves only packaged assets and the one
+selected map, enforces the expected Host and same-origin browser requests, and
+opens SQLite read-only. It does not provide a path-selection API, encryption or
+user authentication: **other local users and processes may access the served
+map**. Do not run it on shared/untrusted machines, expose it through a proxy, or
+use it as a production security boundary. Treat the selected archive as trusted;
+this prototype has not undergone a security audit. Browser site data on this
+origin is separate from an existing hosted version. The sidecar APIs are not
+service-worker cached, so a stopped sidecar cannot serve its map.
+
+`npm run test:sidecar` checks tile lookups, index requirements and request guards.
+`npm run test:sidecar-browser` exercises the sidecar in Chromium and verifies actual tile drawing. On a Linux filesystem known to support sparse files, set `GEOCORP_TEST_SPARSE=1` to use a sparse logical 201 GiB fixture. That fixture is mostly
+empty and does **not** establish that a dense 200 GB dataset will work; disk
+performance, browser behavior and platform packaging require further testing.
+The sidecar has only been exercised here on Linux with headless Chromium; no
+Windows/macOS installers or platform certification are provided.
+
+### Real-browser offline smoke test
+
+After `npm run build`, run `CHROMIUM_PATH=/path/to/chromium npm run test:browser-offline` with a compatible Chromium and its system libraries installed. The test creates a temporary browser profile, imports a small WGS84 shapefile, enables sample maps, closes the browser and stops the local production server, then reopens Chromium offline to check persisted layers and raster pixels. It cleans up the profile; screenshots are written under `node_modules/.cache/browser-smoke`. This is a Linux/headless Chromium smoke test, not certification for other browsers, mobile devices, dense 200 GB data, or all offline scenarios.

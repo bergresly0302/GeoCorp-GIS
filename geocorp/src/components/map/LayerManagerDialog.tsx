@@ -34,8 +34,8 @@ export function LayerManagerDialog({ state, onImport, onZoom }: { state: Managed
                 onToggle={() => { const enabled = !state.views.layers[entry.key]?.enabled; state.views.setLayer(entry.key, { enabled }); if (enabled) { if (raster) state.raster.update(entry.id, { visible: true, opacity: 1 }); else state.vector.update(entry.id, { visible: true, ...(vector?.opacity === 0 ? { opacity: 1 } : {}) }); state.selectLayer(entry.kind, entry.id) } else clearSelectedLayer(entry.kind, entry.id) }} />
               <LayerImageryControls name={name} view={state.views.layers[entry.key]?.view ?? null} onSelect={(view) => state.views.setLayer(entry.key, { view })} />
               {onZoom && <Button size="sm" variant="secondary" aria-label={`${t('overlays.zoomToLayer', 'Zoom to layer')} — ${name}`} onClick={() => onZoom(entry.kind, entry.id)}>{t('overlays.zoomToLayer', 'Zoom to layer')}</Button>}
-              <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${name}`}
-                onClick={() => guard('maps.delete', () => setRemoving(raster ? { type: 'raster', layer: raster.layer } : { type: 'vector', id: entry.id, name }))} />
+              {raster?.layer.source !== 'sidecar' && <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${name}`}
+                onClick={() => guard('maps.delete', () => setRemoving(raster ? { type: 'raster', layer: raster.layer } : { type: 'vector', id: entry.id, name }))} />}
             </div></div>
           </section>
         })}
