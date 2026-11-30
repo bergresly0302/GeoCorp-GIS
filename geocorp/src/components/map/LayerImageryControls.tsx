@@ -1,6 +1,6 @@
 import { Icon } from '../ui/Icon'
 import { useT } from '../../lib/i18n'
-import { getActiveBackgroundContext, getActiveBackgroundKind, pickLayerForKind, setActiveRasterId, type BackgroundKind, type RasterLayer } from '../../lib/rasterLayers'
+import { getActiveBackgroundContext, getActiveBackgroundKind, pickRowBackground, setActiveRasterId, type BackgroundKind, type RasterLayer } from '../../lib/rasterLayers'
 
 /** A row requests a real imagery background, preferring its paired view. */
 export function LayerImageryControls({ name, layer, layers, activeId, context }: {
@@ -13,10 +13,7 @@ export function LayerImageryControls({ name, layer, layers, activeId, context }:
   const t = useT()
   const activeKind = getActiveBackgroundKind(activeId)
   const activeContext = getActiveBackgroundContext(activeId)
-  const viewFor = (kind: BackgroundKind) =>
-    (layer?.packageId ? layers.find((item) => item.packageId === layer.packageId && item.kind === kind) : undefined)
-      ?? (layer?.kind === kind ? layer : undefined)
-      ?? pickLayerForKind(layers, kind)
+  const viewFor = (kind: BackgroundKind) => pickRowBackground(layers, kind, layer)
   return <div className="layer-panel__kind" role="group" aria-label={t('overlays.layerBackground', { name })}>
     {(['satellite', 'terrain'] as const).map((kind) => {
       const view = viewFor(kind)

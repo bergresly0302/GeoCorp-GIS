@@ -8,7 +8,9 @@ import { WorldMap } from '../components/map/WorldMap'
 import { TileMap } from '../components/map/TileMap'
 import { getRasterExtent, setActiveRasterId } from '../lib/rasterLayers'
 import { vectorBounds, type LayerFocus } from '../lib/layerExtent'
+import { useSelectedLayer } from '../components/map/useSelectedLayer'
 import { useManagedLayers } from '../components/map/useManagedLayers'
+import { BasemapToggle } from '../components/map/BasemapToggle'
 import { DetailsPanel } from '../components/map/DetailsPanel'
 import { CompanyForm } from '../components/CompanyForm'
 import { markerColor } from '../components/map/geo'
@@ -61,14 +63,18 @@ export function MapView() {
   const [layerFocus, setLayerFocus] = useState<LayerFocus | null>(null)
   const lastLayerRequest = useRef('')
   const layerRequestSequence = useRef(0)
-  const focusKind = params.get('layerKind')
-  const focusId = params.get('layerId')
+  const selectedLayerRequest = useSelectedLayer()
+  const linkedKind = params.get('layerKind')
+  const linkedId = params.get('layerId')
+  const selectedRequest = !params.get('focus') && !(linkedKind && linkedId) ? selectedLayerRequest : null
+  const focusKind = linkedKind ?? selectedRequest?.kind ?? null
+  const focusId = linkedId ?? selectedRequest?.id ?? null
   useEffect(() => {
     if ((focusKind !== 'raster' && focusKind !== 'vector') || !focusId) {
       if (lastLayerRequest.current) { layerRequestSequence.current++; lastLayerRequest.current = '' }
       return
     }
-    const key = `${focusKind}:${focusId}`
+    const key = `${focusKind}:${focusId}:${selectedRequest?.token ?? 'link'}`
     if (lastLayerRequest.current && lastLayerRequest.current !== key) { layerRequestSequence.current++; lastLayerRequest.current = '' }
     const raster = focusKind === 'raster' ? managed.raster.overlays.find((item) => item.layer.id === focusId) : undefined
     const vector = focusKind === 'vector' ? managed.vector.overlays.find((item) => item.id === focusId) : undefined
@@ -78,14 +84,18 @@ export function MapView() {
     const sequence = ++layerRequestSequence.current
     void (async () => {
       try {
-        const extent = raster ? await getRasterExtent(raster.layer) : vector ? { bounds: vectorBounds(vector.data) } : null
+        // Explicit Use this map actions use metadata only: deriving bounds by
+        // scanning an unindexed, very large archive could stall the viewer.
+        const bounds = raster?.layer.bounds
+        const metadataBounds = bounds && bounds.every(Number.isFinite) && bounds[0] >= -180 && bounds[2] <= 180 && bounds[0] < bounds[2] && bounds[1] >= -85.05112878 && bounds[3] <= 85.05112878 && bounds[1] < bounds[3] ? bounds : null
+        const extent = raster ? (selectedRequest ? metadataBounds ? { bounds: metadataBounds, minZoom: raster.layer.minZoom, maxZoom: raster.layer.maxZoom } : null : await getRasterExtent(raster.layer)) : vector ? { bounds: vectorBounds(vector.data) } : null
         if (!extent?.bounds) throw new Error('No drawable extent')
         if (sequence === layerRequestSequence.current) setLayerFocus({ ...extent, bounds: extent.bounds, token: sequence })
       } catch {
-        if (sequence === layerRequestSequence.current) toast(t('overlays.extentError', 'Could not determine this layer’s coverage. Check that its data is available and valid.'), 'error')
+        if (sequence === layerRequestSequence.current) toast(selectedRequest ? t('overlays.selectedExtentMissing', 'The layer is active, but its coverage is unknown. Pan and zoom to its location manually.') : t('overlays.extentError', 'Could not determine this layer’s coverage. Check that its data is available and valid.'), 'warning')
       }
     })()
-  }, [focusKind, focusId, managed.raster.overlays, managed.vector.overlays, t, toast])
+  }, [focusKind, focusId, selectedRequest, managed.raster.overlays, managed.vector.overlays, t, toast])
   useEffect(() => () => { layerRequestSequence.current++; lastLayerRequest.current = '' }, [])
   const [gcps, setGcps] = useState<ControlPoint[]>(() => loadControlPoints())
   const [gcpCrs, setGcpCrs] = useState<string>(() => loadControlPointCrs())
@@ -167,9 +177,15 @@ export function MapView() {
     }
   }, [companies, selectedId])
 
+  // A raster overlay may conceal the background, but selecting imagery must not
+  // alter any saved layer visibility, opacity, or ordering.
+  const backgroundMayBeCovered = Boolean(activeLayer && displayedRasters.some((item) =>
+    item.visible && item.opacity > 0 && item.layer.id !== activeLayer.id))
+
   /* Background choice is independent of the overlay stack. */
   const viewerControls = (
     <div className="map-hud" role="toolbar" aria-label={t('map.displayControls', 'Map display controls')}>
+      <BasemapToggle />
       <button
         className="map-hud__pill"
         data-on={markersOn}
@@ -431,7 +447,11 @@ export function MapView() {
           />
           )}
           </ErrorBoundary>
-
+          {backgroundMayBeCovered && <div className="map-background-notice" role="status" data-testid="background-covered-warning">
+            <Icon name="warning" size={16} aria-hidden="true" />
+            <span>{t('map.backgroundCovered', 'A visible raster layer may cover the selected imagery. Try turning it off in Offline maps. Imagery also depends on coverage and zoom; layer settings have not been changed.')}</span>
+            <Button size="sm" variant="secondary" onClick={() => navigate('/map-data')}>{t('map.manageLayers', 'Manage layers')}</Button>
+          </div>}
 
           {/* ------------------ Control points workbench ------------------- */}
           {gcpOpen && (

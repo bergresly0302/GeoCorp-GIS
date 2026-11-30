@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { Icon } from '../ui/Icon'
 import { useT } from '../../lib/i18n'
-import { getActiveBackgroundKind, pickLayerForKind, setActiveRasterId } from '../../lib/rasterLayers'
+import { getActiveBackgroundContext, getActiveBackgroundKind, pickLayerForKind, pickRowBackground, setActiveRasterId } from '../../lib/rasterLayers'
 import { useRasterLayers } from './useRasterLayers'
 
 /**
@@ -28,7 +28,15 @@ export function BasemapToggle({ className, onSelect }: { className?: string; onS
 
   const pick = (target: 'satellite' | 'terrain') => {
     const layer = target === 'satellite' ? satellite : terrain
-    if (layer) onSelect ? onSelect(layer.id) : setActiveRasterId(layer.id, target)
+    if (!layer) return
+    if (onSelect) { onSelect(layer.id); return }
+    // Keep the initiating row selected when its corresponding view is the
+    // same source. Do not attach an unrelated background to that row.
+    const context = getActiveBackgroundContext(activeLayer?.id ?? null)
+    const row = context?.startsWith('raster:') ? layers.find((item) => item.id === context.slice('raster:'.length)) : undefined
+    const validContext = context && (context.startsWith('vector:') || row)
+      && pickRowBackground(layers, target, row)?.id === layer.id ? context : undefined
+    setActiveRasterId(layer.id, target, validContext)
   }
 
   const btn = (target: 'satellite' | 'terrain', icon: 'image' | 'layers', label: string, layer: typeof satellite) => (

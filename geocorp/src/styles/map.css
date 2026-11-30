@@ -1382,5 +1382,10 @@
   .layer-panel { max-height: 380px; }
 }
 
-.map-layer-settings > summary { cursor: pointer; padding: var(--sp-3) var(--sp-4); font-weight: 600; color: var(--fg); }
-.map-layer-settings > .layer-panel { max-height: 480px; }
+
+@media (max-width: 720px), (pointer: coarse) { .map-hud .basemap-toggle__btn { height: auto; min-height: 42px; } }
+.map-background-notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); color: var(--fg); background: var(--bg-raised); font-size: var(--fs-xs); }
+.map-background-notice > span { flex: 1 1 220px; }
+.layer-row-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.layer-row-actions__selected { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 8px; font-size: var(--fs-2xs); font-weight: 600; color: var(--fg); background: var(--bg-raised); border: 1px solid var(--line); }
+@media (max-width: 720px), (pointer: coarse) { .layer-row-actions .btn { min-height: 42px; } }

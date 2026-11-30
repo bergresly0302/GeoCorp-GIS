@@ -241,13 +241,18 @@ Newly imported maps are enabled as overlays in the main map, dashboard, company
 map, and company location picker. Changes to their layer settings are shared
 across these viewers on the same device and browser. Existing disabled layers
 remain disabled until you choose **Use this map**. On **Offline maps**, select
-**Use this map** on each layer to enable it; select
-**Stop using this map** to turn it off without deleting its data. Multiple
-raster and vector layers can be enabled together. The Interactive Maps page
-no longer displays the layer-management panel; order, opacity, color, labels
-and zoom-to-layer remain under **Layer order and display settings** on Offline
-maps. Zoom opens the Interactive Map at the selected layer.
-An opaque overlay may cover the selected background. Importing a raster does
+**Use this map** on each layer to enable it and bring it above other enabled
+layers. Multiple raster and vector layers can remain active together. Use the
+same button again to show an already active layer on top; **Showing** marks the
+last selection. **Stop using this map** turns off that layer without deleting it.
+Activating a raster sets its overlay opacity to 100%; other layers remain active
+and keep their settings. The Interactive Maps page does not display layer-order
+or display controls. The viewer fits a selected layer when its coverage is known;
+if coverage metadata is missing, pan and zoom manually. It does not scan a large
+archive for bounds automatically. Satellite and Terrain background buttons are
+also available in the map viewer.
+A visible raster overlay may cover the selected background; the map warns when
+this is possible and does not change layer settings. Importing a raster does
 not replace the background. Each viewer has its own camera; imagery is visible
 only within the archive’s tile coverage and available zoom levels.
 

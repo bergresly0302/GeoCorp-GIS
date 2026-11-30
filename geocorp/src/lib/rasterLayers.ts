@@ -208,6 +208,13 @@ export const pickLayerForKind = (layers: RasterLayer[], kind: RasterKind, active
   ?? ((kind === 'satellite' || kind === 'terrain') && sources[kind] ? layers.find((l) => l.id === sources[kind] && l.kind === kind) : undefined)
   ?? layers.find((l) => l.kind === kind && l.builtin) ?? layers.find((l) => l.kind === kind) ?? null
 
+/** Resolve a row's real matching view, or an installed background when the row
+ * has no paired view. This does not classify or convert the row's source. */
+export const pickRowBackground = (layers: RasterLayer[], kind: BackgroundKind, row?: RasterLayer): RasterLayer | null =>
+  (row?.packageId ? layers.find((item) => item.packageId === row.packageId && item.kind === kind) : undefined)
+  ?? (row?.kind === kind ? row : undefined)
+  ?? pickLayerForKind(layers, kind)
+
 /* --------------------------- IndexedDB --------------------------------- */
 interface StoredLayer extends RasterLayer {
   data: Blob

@@ -22,7 +22,8 @@ import {
 import { downloadBlob } from '../lib/dataExchange'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerRowControls } from '../components/map/LayerRowControls'
-import { LayerManagerDialog } from '../components/map/LayerManagerDialog'
+import { useSelectedLayer } from '../components/map/useSelectedLayer'
+import { clearSelectedLayer } from '../lib/layerSelection'
 import { LayerImageryControls, LayerImageryLegend } from '../components/map/LayerImageryControls'
 
 /* ------------------------------- Offline maps ------------------------------ */
@@ -42,8 +43,8 @@ export function OfflineMaps() {
   const t = useT()
   const toast = useToast()
   const guard = useGuardedAction()
-  const navigate = useNavigate()
   const managed = useManagedLayers()
+  const selectedLayer = useSelectedLayer()
   const fileRef = useRef<HTMLInputElement>(null)
   const [basemaps, setBasemaps] = useState<StoredBasemap[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -57,7 +58,6 @@ export function OfflineMaps() {
   const [saveFailure, setSaveFailure] = useState<{ file?: File; layerId?: string; reason: string } | null>(null)
   const [removingRaster, setRemovingRaster] = useState<RasterLayer | null>(null)
   const [downloadOpen, setDownloadOpen] = useState(false)
-  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [dl, setDl] = useState({ name: '', preset: 'custom', west: '34.268009', south: '29.497084', east: '35.900936', north: '33.364033', zMin: 0, zMax: 6, satelliteUrl: '', terrainUrl: '', satelliteAttribution: '', terrainAttribution: '', averageTileKiB: '', rightsConfirmed: false })
   const [downloading, setDownloading] = useState<{ done: number; total: number } | null>(null)
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(null)
@@ -291,7 +291,7 @@ export function OfflineMaps() {
           <p>{t('maps.formatsRaster', 'Import MBTiles accepts raster MBTiles containing 256-pixel JPEG, PNG or WebP tiles in Web Mercator; vector MBTiles are not supported.')}</p>
           <p>{t('maps.formatsUnsupported', 'GeoPackage, shapefile, KMZ, geographic CSV, OSM PBF, GeoTIFF, georeferenced images, MVT and PMTiles cannot currently be imported as map layers. Convert suitable data to a supported format in GIS software first; keep your original and check the result and license.')}</p>
           <p>{t('maps.formatsLimits', 'Map imports have no fixed application size limit. Raster MBTiles are read in slices; vector files are loaded into memory. Browser memory, storage quota and device capacity remain finite, so large imports may fail or take a long time. Imports cannot be resumed. The separate downloader is limited to 1,500 tiles and 120 MiB of tile data.')}</p>
-          <p>{t('maps.vectorPreviewNote', 'Use this map turns each layer on or off independently on the main map.')}</p>
+          <p>{t('maps.vectorPreviewNote', 'Use this map activates and shows that layer on top. Other active layers stay enabled; select Stop using this map to turn one off.')}</p>
         </div>
       </Card>
 
@@ -313,7 +313,7 @@ export function OfflineMaps() {
               const stack = managed.layout.items.find((item) => item.key === `vector:${b.id}`)
               const overlay = managed.vector.overlays.find((item) => item.id === b.id)
               return (
-                <div key={b.id} className="basemap-row">
+                <div key={b.id} className="basemap-row" data-layer-kind="vector" data-layer-id={b.id}>
                   <span className="basemap-row__icon"><Icon name="map" size={18} /></span>
                   <div className="basemap-row__meta">
                     <div className="t-sm" style={{ fontWeight: 620 }}>{b.name} {active && <Badge tone="success" dot>{t('maps.active', 'active')}</Badge>}</div>
@@ -323,8 +323,9 @@ export function OfflineMaps() {
                   </div>
                   <div className="basemap-row__actions">
                     {b.original && <Button size="sm" variant="ghost" icon="download" onClick={() => guard('maps.download', () => downloadBlob(b.original!, b.originalName || 'map'))}>{t('maps.exportOriginal', 'Export original')}</Button>}
-                    <LayerRowControls name={b.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
-                      onVisible={(visible) => managed.vector.update(b.id, { visible })}
+                    <LayerRowControls name={b.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} selected={selectedLayer?.kind === 'vector' && selectedLayer.id === b.id} ready={Boolean(stack && overlay)}
+                      onVisible={(visible) => { managed.vector.update(b.id, { visible, ...(visible && overlay?.opacity === 0 ? { opacity: 1 } : {}) }); if (!visible) clearSelectedLayer('vector', b.id) }}
+                      onActivate={() => managed.selectLayer('vector', b.id)}
                       onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
                     <LayerImageryControls name={b.name} context={`vector:${b.id}`} layers={rasterLayers} activeId={rasterActiveId} />
                     <Button size="sm" variant="ghost" icon="trash" aria-label={`${t('overlays.delete', 'Delete layer')} — ${b.name}`} onClick={() => guard('maps.delete', () => setRemoving(b))}>
@@ -337,17 +338,6 @@ export function OfflineMaps() {
           </div>
         )}
       </Card>
-
-      <details className="map-layer-settings" onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}>
-        <summary>{t('overlays.advancedSettings', 'Layer order and display settings')}</summary>
-        {advancedOpen && <LayerManagerDialog state={managed} onImport={() => guard('maps.import', () => fileRef.current?.click())} onZoom={(kind, id) => {
-          const entry = managed.layout.items.find((item) => item.kind === kind && item.id === id)
-          if (entry && !entry.inStack) managed.layout.patch(entry.key, { inStack: true })
-          if (kind === 'raster') managed.raster.update(id, { visible: true })
-          else managed.vector.update(id, { visible: true })
-          navigate(`/map?layerKind=${kind}&layerId=${encodeURIComponent(id)}`)
-        }} />}
-      </details>
 
       <Card title={t('imagery.legendTitle', 'Imagery key')}><LayerImageryLegend showTitle={false} /></Card>
       <p className="t-xs t-muted">{t('overlays.rowBackgroundHelp', 'The buttons choose a real installed imagery background for this map. A paired view is preferred; otherwise the matching installed imagery is used. They do not convert the layer. Use this map controls the layer separately, and an opaque layer can hide the background.')}</p>
@@ -368,7 +358,7 @@ export function OfflineMaps() {
           const stack = managed.layout.items.find((item) => item.key === `raster:${l.id}`)
           const overlay = managed.raster.overlays.find((item) => item.layer.id === l.id)
           return (
-            <div key={l.id} className="basemap-row">
+            <div key={l.id} className="basemap-row" data-layer-kind="raster" data-layer-id={l.id}>
               <span className="basemap-row__icon"><Icon name={l.kind === 'terrain' ? 'layers' : 'image'} size={18} /></span>
               <div className="basemap-row__meta">
                 <div className="t-sm" style={{ fontWeight: 620 }}>
@@ -385,8 +375,9 @@ export function OfflineMaps() {
                 <div className="t-2xs t-subtle" style={{ marginTop: 2 }}>{l.attribution}</div>
               </div>
               <div className="basemap-row__actions">
-                <LayerRowControls name={l.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} ready={Boolean(stack && overlay)}
-                  onVisible={(visible) => managed.raster.update(l.id, { visible })}
+                <LayerRowControls name={l.name} inStack={stack?.inStack ?? true} visible={overlay?.visible ?? false} selected={selectedLayer?.kind === 'raster' && selectedLayer.id === l.id} ready={Boolean(stack && overlay)}
+                  onVisible={(visible) => { managed.raster.update(l.id, { visible, ...(visible ? { opacity: 1 } : {}) }); if (!visible) clearSelectedLayer('raster', l.id) }}
+                  onActivate={() => managed.selectLayer('raster', l.id)}
                   onAdd={() => stack && managed.layout.patch(stack.key, { inStack: true })} />
                 <LayerImageryControls name={l.name} context={`raster:${l.id}`} layer={l} layers={rasterLayers} activeId={rasterActiveId} />
                 {l.temporary && <Button size="sm" variant="secondary" disabled={rasterBusy} onClick={() => guard('maps.import', () => void saveTemporary(l.id))}>{t('raster.saveTemporary', 'Save map')}</Button>}
