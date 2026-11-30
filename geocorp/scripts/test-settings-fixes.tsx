@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Simulate } from 'react-dom/test-utils'
 import { MemoryRouter } from 'react-router-dom'
 import { I18nProvider } from '../src/lib/i18n'
 import { StoreProvider } from '../src/lib/store'
@@ -46,6 +47,24 @@ await act(async () => { Array.from(document.querySelector('[role="dialog"]')!.qu
 assert.ok(document.body.textContent?.includes('Could not clear the app shell cache'))
 assert.ok(caches.has('geocorp-shell-new'))
 await click('Cancel')
+await click('Organization')
+const orgInput = document.querySelector<HTMLInputElement>('#org-name')!
+const setInput = async (input: HTMLInputElement, value: string) => {
+  await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, value); Simulate.change(input) })
+}
+await setInput(orgInput, 'New organization')
+await click('Reset')
+assert.equal(orgInput.value, 'Acme Holding', 'reset discards the draft')
+await setInput(orgInput, 'New organization')
+await click('Save changes')
+assert.equal(JSON.parse(localStorage.getItem('geocorp.organization.v1')!).name, 'New organization', 'organization is actually saved')
+await setInput(orgInput, 'Another draft')
+await click('Reset')
+assert.equal(orgInput.value, 'New organization', 'reset returns to the last saved profile')
+await click('Notifications')
+assert.ok(document.body.textContent?.includes('Notification delivery preferences are not available'))
+const notificationsCard = Array.from(document.querySelectorAll('.card')).find((card) => card.textContent?.includes('Notification delivery preferences are not available'))!
+assert.equal(notificationsCard.querySelectorAll('[role="switch"]').length, 0, 'unimplemented notification switches are not presented as functioning')
 await click('About')
 let result: Blob | null = null
 const oldCreate = URL.createObjectURL

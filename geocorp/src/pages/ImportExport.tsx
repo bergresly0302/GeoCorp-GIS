@@ -159,7 +159,7 @@ export function ImportExport() {
   const TARGET_FIELDS = [
     ...BASE_TARGET_FIELDS.map((f) => ({ ...f, label: t(`export.col.${f.key}`, f.label) })),
     ...fieldDefs
-      .filter((d) => d.target === 'custom' && !d.private)
+      .filter((d) => d.target === 'custom' && !d.private && d.type !== 'password')
       .map((d) => ({ key: `custom:${d.key}`, label: `${d.label} (${t('export.customSuffix', 'custom')})`, required: false })),
   ]
 
@@ -1025,7 +1025,7 @@ export function ImportExport() {
                   />
                   <ToggleRow
                     title={t('io.includeCustom')}
-                    description={t('io.includeCustomHint')}
+                    description={t('io.safeCustomHint', 'Includes visible, defined custom fields. Passwords, private fields and values without a current definition are excluded.')}
                     checked={includeCustomFields}
                     onChange={setIncludeCustomFields}
                   />

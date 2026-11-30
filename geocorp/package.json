@@ -21,6 +21,8 @@
     "test:service-worker": "node scripts/test-service-worker.mjs",
     "test:built-offline": "node scripts/test-built-offline.mjs",
     "test:form-versions": "node scripts/test-form-versions.mjs",
+    "test:browser-workflows": "node scripts/test-browser-workflows.mjs",
+    "test:company-workflows": "node scripts/test-company-workflows.mjs",
     "test:form-design": "node scripts/test-company-form-design.mjs",
     "test:interface-design": "node scripts/test-interface-design.mjs",
     "test:shared-ui": "node scripts/test-shared-ui.mjs",

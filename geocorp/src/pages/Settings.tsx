@@ -8,6 +8,24 @@ import { useGuardedAction } from '../components/ui/PermissionGate'
 import { useI18n, LANGS } from '../lib/i18n'
 import { downloadBlob } from '../lib/dataExchange'
 
+type OrgProfile = { name: string; country: string; currency: string; units: 'metric' | 'imperial'; dateFormat: string }
+const ORG_KEY = 'geocorp.organization.v1'
+const DEFAULT_ORG: OrgProfile = { name: 'Acme Holding', country: 'Bulgaria', currency: 'EUR', units: 'metric', dateFormat: 'DD MMM YYYY' }
+function readOrganization(): OrgProfile {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(ORG_KEY) || 'null')
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return { ...DEFAULT_ORG }
+    const p = value as Partial<OrgProfile>
+    return {
+      name: typeof p.name === 'string' ? p.name : DEFAULT_ORG.name,
+      country: typeof p.country === 'string' ? p.country : DEFAULT_ORG.country,
+      currency: ['EUR', 'USD', 'GBP', 'CHF'].includes(p.currency ?? '') ? p.currency! : DEFAULT_ORG.currency,
+      units: p.units === 'imperial' ? 'imperial' : 'metric',
+      dateFormat: ['DD MMM YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY'].includes(p.dateFormat ?? '') ? p.dateFormat! : DEFAULT_ORG.dateFormat,
+    }
+  } catch { return { ...DEFAULT_ORG } }
+}
+
 type Section = 'appearance' | 'interface' | 'formLayout' | 'organization' | 'offline' | 'notifications' | 'security' | 'about'
 
 const sections: { id: Section; label: string; i18n: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
@@ -25,12 +43,24 @@ export function Settings() {
   const toast = useToast()
   const guard = useGuardedAction()
   const {
-    theme, setTheme, density, setDensity, online, setOnline, companies,
+    theme, setTheme, density, setDensity, online, setOnline, companies, categories, form,
     formLayout, setFormLayout, appearance, setAppearance,
   } = useStore()
   const { t, lang, setLang, dir } = useI18n()
   const [section, setSection] = useState<Section>('appearance')
-  const [org, setOrg] = useState({ name: 'Acme Holding', country: 'Bulgaria', currency: 'EUR', units: 'metric' as 'metric' | 'imperial', dateFormat: 'DD MMM YYYY' })
+  const [savedOrg, setSavedOrg] = useState<OrgProfile>(readOrganization)
+  const [org, setOrg] = useState<OrgProfile>(() => ({ ...savedOrg }))
+  const orgDirty = JSON.stringify(org) !== JSON.stringify(savedOrg)
+  const saveOrganization = () => guard('settings.organization.manage', () => {
+    if (!org.name.trim()) { toast(t('settings.orgNameRequired', 'Enter an organization name.'), 'warning'); return }
+    const next = { ...org, name: org.name.trim(), country: org.country.trim() }
+    try {
+      localStorage.setItem(ORG_KEY, JSON.stringify(next))
+      setSavedOrg(next)
+      setOrg(next)
+      toast(t('settings.orgSaved', 'Organization profile saved on this device.'))
+    } catch { toast(t('settings.orgSaveFailed', 'Could not save the profile on this device.'), 'error') }
+  })
   const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null)
   const [storageLoading, setStorageLoading] = useState(false)
   const [cacheBusy, setCacheBusy] = useState(false)
@@ -64,10 +94,7 @@ export function Settings() {
   }
   const formatStorage = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`
   const [confirmClear, setConfirmClear] = useState(false)
-  const [prefs, setPrefs] = useState({
-    conflictNotify: true, digest: false,
-    twoFactor: true, sessionTimeout: '30' as '15' | '30' | '60' | 'never',
-  })
+
 
   return (
     <main className="page">
@@ -80,7 +107,7 @@ export function Settings() {
       <div className="settings-layout">
         <nav className="settings-nav" aria-label={t('settings.sections')}>
           {sections.map((s) => (
-            <button key={s.id} className="settings-nav__item" data-active={section === s.id} onClick={() => setSection(s.id)}>
+            <button key={s.id} className="settings-nav__item" aria-current={section === s.id ? 'page' : undefined} data-active={section === s.id} onClick={() => setSection(s.id)}>
               <Icon name={s.icon} size={15} />
               {t(s.i18n, s.label)}
             </button>
@@ -387,9 +414,11 @@ export function Settings() {
                       </select>
                     </Field>
                   </div>
-                  <div className="row" style={{ gap: 'var(--sp-3)' }}>
-                    <Button variant="primary" icon="check" onClick={() => guard('settings.organization.manage', () => toast(t('settings.saved')))}>{t('action.saveChanges')}</Button>
-                    <Button variant="ghost" onClick={() => toast(t('settings.discarded'), 'info')}>{t('action.reset')}</Button>
+                  <p className="t-xs t-subtle">{t('settings.orgLocalScope', 'Saved only in this browser. These profile preferences are not yet applied to formatting throughout the app.')}</p>
+                  <div className="row" style={{ gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                    <Button variant="primary" icon="check" disabled={!orgDirty} onClick={saveOrganization}>{t('action.saveChanges')}</Button>
+                    <Button variant="ghost" disabled={!orgDirty} onClick={() => setOrg({ ...savedOrg })}>{t('action.reset')}</Button>
+                    {orgDirty && <span className="t-xs t-subtle" role="status">{t('designer.unsaved')}</span>}
                   </div>
                 </div>
               </Card>
@@ -397,9 +426,9 @@ export function Settings() {
                 <div className="stack-3">
                   {[
                     [t('common.companies'), String(companies.filter((c) => !c.archived).length)],
-                    [t('nav.categories'), '6'],
-                    [t('settings.formDefinition'), t('settings.formVersion')],
-                    [t('settings.residency'), t('settings.residencyValue')],
+                    [t('nav.categories'), String(categories.length)],
+                    [t('settings.formDefinition'), `v${form.version}`],
+                    [t('settings.residency'), t('settings.localResidency', 'This browser')],
                   ].map(([k, v]) => (
                     <div key={k} className="row-between t-xs">
                       <span className="t-subtle">{k}</span>
@@ -446,10 +475,8 @@ export function Settings() {
           {section === 'notifications' && (
             <Card title={t('settings.notifications')}>
               <div className="stack-2">
-                <ToggleRow title={t('settings.syncConflicts')} description={t('settings.syncConflictsDesc')} checked={prefs.conflictNotify} onChange={(v) => setPrefs({ ...prefs, conflictNotify: v })} />
-                <ToggleRow title={t('settings.dailyDigest')} description={t('settings.dailyDigestDesc')} checked={prefs.digest} onChange={(v) => setPrefs({ ...prefs, digest: v })} />
-                <ToggleRow title={t('settings.importCompletion')} description={t('settings.importCompletionDesc')} checked={true} onChange={() => toast(t('settings.saved'))} />
-                <ToggleRow title={t('settings.storageWarnings')} description={t('settings.storageWarningsDesc', 'Warn at 80% of the device quota')} checked={true} onChange={() => toast(t('settings.saved'))} />
+                <p className="banner" data-tone="warning" role="status">{t('settings.notificationsUnavailable', 'Notification delivery preferences are not available in this local demo. Sync conflict, digest, import completion and storage warning controls are not active.')}</p>
+                <p className="t-xs t-muted">{t('settings.notificationsLocal', 'The in-app notification list can still show local account and company events.')}</p>
               </div>
             </Card>
           )}

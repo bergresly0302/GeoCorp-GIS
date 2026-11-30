@@ -189,7 +189,7 @@ export const CORE_FIELDS: CustomFieldDef[] = [
   // Access
   { id: 'cf-ipAddress', key: 'ipAddress', label: 'IP address', type: 'ip', target: 'ipAddress', builtin: true, placeholder: 'e.g. 192.0.2.1' },
   { id: 'cf-username', key: 'username', label: 'Username', type: 'short_text', target: 'username', builtin: true, placeholder: 'Enter username' },
-  { id: 'cf-password', key: 'password', label: 'Password', type: 'password', target: 'password', help: 'This preview does not store or transmit passwords.', private: true, builtin: true, placeholder: 'Enter password' },
+  { id: 'cf-password', key: 'password', label: 'Password', type: 'password', target: 'password', help: 'Stored unencrypted on this device. Export only with care.', private: true, builtin: true, placeholder: 'Enter password' },
 
   // Classification
   { id: 'cf-importance', key: 'importance', label: 'Importance', type: 'select', target: 'importance', options: ['Low', 'Medium', 'High', 'Critical'], builtin: true, placeholder: 'Select importance' },
@@ -324,6 +324,8 @@ export interface FieldDraft {
   options: string[]
   required: boolean
   help: string
+  formWidth?: CustomFieldDef['formWidth']
+  formSectionId?: string
   /** Existing definition when editing rather than creating. */
   id?: string
 }
@@ -353,6 +355,9 @@ export function makeField(draft: FieldDraft, existing: CustomFieldDef[]): Custom
     target: 'custom',
     options: fieldTypeMeta(draft.type).choice ? draft.options.map((o) => o.trim()).filter(Boolean) : undefined,
     required: draft.required,
+    private: draft.type === 'password' ? true : undefined,
+    formWidth: draft.formWidth,
+    formSectionId: draft.formSectionId,
     help: draft.help.trim() || undefined,
   }
 }
@@ -440,7 +445,7 @@ export function validateValue(
   t: (key: string, fallback: string) => string = (_k, fallback) => fallback,
   label?: string,
 ): string | null {
-  const empty = value === null || value === undefined || value === ''
+  const empty = value === null || value === undefined || value === '' || (typeof value === 'string' && value.trim() === '')
     || (Array.isArray(value) && value.length === 0)
     || (typeof value === 'object' && !Array.isArray(value) && !(value as AttachedFile).src)
   if (empty) {

@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { Button, Field, Modal } from './ui/primitives'
+import { Button, Field, Modal, useToast } from './ui/primitives'
 import { Icon } from './ui/Icon'
-import { useT } from '../lib/i18n'
+import { useI18n, useT } from '../lib/i18n'
+import { useStore } from '../lib/store'
 import {
   CUSTOM_FIELD_TYPES,
   fieldTypeMeta,
+  companySectionTitle,
   makeField,
   validateDraft,
   type CustomFieldDef,
@@ -37,7 +39,9 @@ export function FieldEditor({
   onSubmit: (draft: FieldDraft) => void
   onDelete?: () => void
 }) {
-  const t = useT()
+  const { t, lang } = useI18n()
+  const toast = useToast()
+  const { formLayout } = useStore()
   const [draft, setDraft] = useState<EditorDraft>(EMPTY)
   const [optionsText, setOptionsText] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -56,6 +60,8 @@ export function FieldEditor({
             required: Boolean(editing.required),
             help: editing.help ?? '',
             options: editing.options ?? [],
+            formWidth: editing.formWidth,
+            formSectionId: editing.formSectionId,
           }
         : EMPTY,
     )
@@ -70,6 +76,7 @@ export function FieldEditor({
   const submit = () => {
     if (!draft.type) {
       setErrors({ type: t('fields.typeRequired') })
+      toast(t('form.errors').replace('{n}', '1'), 'error')
       return
     }
     const options = choice
@@ -77,7 +84,7 @@ export function FieldEditor({
       : []
     const next = validateDraft({ ...draft, type: draft.type, options }, existing, editing?.id)
     setErrors(next)
-    if (Object.keys(next).length) return
+    if (Object.keys(next).length) { toast(t('form.errors').replace('{n}', String(Object.keys(next).length)), 'error'); return }
     onSubmit({ ...draft, type: draft.type, options })
     onClose()
   }
@@ -173,6 +180,20 @@ export function FieldEditor({
             onChange={(e) => setDraft((d) => ({ ...d, help: e.target.value }))}
           />
         </Field>
+
+        <div className="form-grid-2">
+          <Field label={t('designer.section')} htmlFor="fe-section">
+            <select id="fe-section" className="select" value={formLayout.sections.some((section) => section.id === draft.formSectionId) ? draft.formSectionId : ''} onChange={(e) => setDraft((d) => ({ ...d, formSectionId: e.target.value || undefined }))}>
+              <option value="">{t('designer.ungrouped')}</option>
+              {formLayout.sections.map((section) => <option key={section.id} value={section.id}>{companySectionTitle(section, lang) || t('designer.untitled')}</option>)}
+            </select>
+          </Field>
+          <Field label={t('designer.width')} htmlFor="fe-width">
+            <select id="fe-width" className="select" value={draft.formWidth ?? 'auto'} onChange={(e) => setDraft((d) => ({ ...d, formWidth: e.target.value as CustomFieldDef['formWidth'] }))}>
+              <option value="auto">{t('designer.widthAuto')}</option><option value="standard">{t('designer.widthStandard')}</option><option value="full">{t('designer.widthFull')}</option>
+            </select>
+          </Field>
+        </div>
 
         <label className="checkbox">
           <input
@@ -273,6 +294,8 @@ export function FieldListBar({
                     <button
                       type="button"
                       aria-label={t(def.hidden ? 'fields.show' : 'fields.hide', { name })}
+                      disabled={def.key === 'name'}
+                      title={def.key === 'name' ? t('designer.nameRequired') : undefined}
                       onClick={() => onToggleHidden(def.id, !def.hidden)}
                     >
                       <Icon name={def.hidden ? 'eyeOff' : 'eye'} size={13} />
@@ -280,6 +303,8 @@ export function FieldListBar({
                     <button
                       type="button"
                       aria-label={t('fields.remove', { name })}
+                      disabled={def.key === 'name'}
+                      title={def.key === 'name' ? t('designer.nameRequired') : undefined}
                       onClick={() => onRemove(def)}
                     >
                       <Icon name="trash" size={13} />

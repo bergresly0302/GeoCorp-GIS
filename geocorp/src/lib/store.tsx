@@ -262,7 +262,7 @@ interface Store {
 
   /* company fields — one ordered definition list drives every screen */
   fieldDefs: CustomFieldDef[]
-  addField: (draft: FieldDraft) => CustomFieldDef
+  addField: (draft: FieldDraft) => void
   updateField: (id: string, patch: Partial<CustomFieldDef>) => void
   removeField: (id: string) => void
   reorderField: (id: string, delta: number) => void
@@ -810,13 +810,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   /* ---------------------------- Field definitions --------------------------- */
   const addField = useCallback((draft: FieldDraft) => {
-    let created: CustomFieldDef | null = null
-    setFieldDefs((prev) => {
-      created = makeField(draft, prev)
-      return [...prev, created]
-    })
-    /* `created` is assigned synchronously inside the updater above */
-    return created as unknown as CustomFieldDef
+    setFieldDefs((prev) => [...prev, makeField(draft, prev)])
   }, [])
 
   const updateField = useCallback((id: string, patch: Partial<CustomFieldDef>) => {

@@ -509,7 +509,7 @@ itself from an ordered definition list (`lib/customFields.ts`, persisted as
   on a saved record — the option is written back to the definition and offered next time.
 
 The same definitions drive the details panel, validation, export columns (one column
-per user field, labelled the user's way) and import auto-mapping. The built-in company `password` field is masked in the UI and excluded from exports by default. It can be explicitly selected for export, in which case it is written in plain text. Image naming also excludes it by default; selecting it can reveal it in filenames. Authoring is permission-enforced —
+per user field, labelled the user's way) and import auto-mapping. Custom password and private fields are excluded from exports, including the combined custom-fields column. Custom values without a current field definition are also excluded because their privacy cannot be determined; they remain on the local record. The built-in company `password` field is masked in the UI and excluded from exports by default. It can be explicitly selected for export, in which case it is written in plain text. Image naming also excludes it by default; selecting it can reveal it in filenames. Authoring is permission-enforced —
 `fields.create` / `fields.edit` / `fields.remove` — so a Company Editor can add records
 but not reshape the form.
 

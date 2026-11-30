@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, Field, Modal, useToast } from './ui/primitives'
 import { Icon } from './ui/Icon'
@@ -15,6 +15,7 @@ import { useI18n } from '../lib/i18n'
 import { categoryLabel } from '../lib/categoryLabels'
 import {
   fieldTypeMeta,
+  SEED_FIELD_DEFS,
   formFieldWide,
   groupCompanyFormFields,
   companySectionTitle,
@@ -50,10 +51,11 @@ const MANAGEABLE = (type: string) => type === 'select' || type === 'radio' || ty
  * removing the gallery/logo definitions can never make uploads disappear.
  */
 export function CompanyForm({
-  open, company, onClose, onSaved,
+  open, company, duplicate, onClose, onSaved,
 }: {
   open: boolean
   company: Company | null
+  duplicate?: Company | null
   onClose: () => void
   onSaved?: (company: Company) => void
 }) {
@@ -68,6 +70,7 @@ export function CompanyForm({
   const { t, lang } = useI18n()
   const navigate = useNavigate()
 
+  const initialDraft = useRef('')
   const [values, setValues] = useState<Draft>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -83,15 +86,23 @@ export function CompanyForm({
   useEffect(() => {
     if (!open) return
     setErrors({})
-    setPhotos(company?.photos ?? [])
-    setPrimaryPhotoId(company?.primaryPhotoId ?? null)
+    const source = company ?? duplicate
+    const initialPhotos = source?.photos ?? []
+    const initialPrimary = source?.primaryPhotoId ?? null
+    setPhotos(initialPhotos)
+    setPrimaryPhotoId(initialPrimary)
     setPickerOpen(false)
     const seed: Draft = {}
-    for (const def of fieldDefs) seed[def.id] = company ? readField(company, def) : null
-    seed.cat = company?.categoryId ?? 'technology'
+    for (const def of effectiveDefs) seed[def.id] = source ? readField(source, def) : null
+    if (duplicate) {
+      const name = effectiveDefs.find((d) => d.key === 'name')
+      if (name) seed[name.id] = `${duplicate.name} (copy)`
+    }
+    seed.cat = source?.categoryId ?? 'technology'
+    initialDraft.current = JSON.stringify({ values: seed, photos: initialPhotos, primaryPhotoId: initialPrimary })
     setValues(seed)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, company])
+  }, [open, company, duplicate])
 
   /* A field added while the panel is open starts empty rather than undefined. */
   useEffect(() => {
@@ -110,7 +121,18 @@ export function CompanyForm({
 
   const setValue = (id: string) => (next: FieldValue) => setValues((v) => ({ ...v, [id]: next }))
 
-  const visible = useMemo(() => fieldDefs.filter((d) => !d.hidden), [fieldDefs])
+  // Identity and media remain usable even if older saved definitions removed them.
+  const effectiveDefs = useMemo(() => {
+    const defs = fieldDefs.map((d) => d.key === 'name' ? { ...d, hidden: false, required: true } : d)
+    for (const key of ['name', 'logo']) {
+      if (!defs.some((d) => d.key === key)) {
+        const fallback = SEED_FIELD_DEFS.find((d) => d.key === key)
+        if (fallback) key === 'name' ? defs.unshift(fallback) : defs.push(fallback)
+      }
+    }
+    return defs
+  }, [fieldDefs])
+  const visible = useMemo(() => effectiveDefs.filter((d) => !d.hidden), [effectiveDefs])
   /* Settings → Form layout controls field ordering in the panel: definition
      order (default), required fields first, or alphabetical by localized label. */
   const ordered = useMemo(() => {
@@ -125,13 +147,17 @@ export function CompanyForm({
     }
     return list
   }, [visible, formLayout.fieldOrder, t])
-  const logoDef = fieldDefs.find((d) => d.key === 'logo')
+  const logoDef = effectiveDefs.find((d) => d.key === 'logo')
   const latDef = fieldDefs.find((d) => d.key === 'lat')
   const lngDef = fieldDefs.find((d) => d.key === 'lng')
   const canManageOptions = can('fields.edit')
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!can(company ? 'companies.edit' : 'companies.create')) {
+      guard(company ? 'companies.edit' : 'companies.create', () => {})
+      return
+    }
     const next: Record<string, string> = {}
     for (const def of visible) {
       const message = validateValue(def, values[def.id], (key, fallback) => t(key, fallback), (def.formLabel || t(`field.${def.key}`, def.label)))
@@ -154,9 +180,10 @@ export function CompanyForm({
     }
 
     const patch: Partial<Company> = {
+      ...(duplicate ?? {}),
       photos,
       primaryPhotoId: primaryPhotoId && photos.some((p) => p.id === primaryPhotoId) ? primaryPhotoId : photos[0]?.id ?? null,
-      customFields: { ...(company?.customFields ?? {}) },
+      customFields: { ...((company ?? duplicate)?.customFields ?? {}) },
     }
     for (const def of visible) {
       const raw = values[def.id]
@@ -200,6 +227,10 @@ export function CompanyForm({
     patch.categoryId = String(values.cat ?? company?.categoryId ?? 'technology') || 'technology'
     if (!patch.statusId) patch.statusId = company?.statusId ?? 'active'
 
+    if (duplicate) {
+      // Preserve fields not represented in the editable form without copying identity.
+      Object.assign(patch, { contacts: duplicate.contacts, documents: duplicate.documents })
+    }
     if (company) {
       updateCompany(company.id, patch)
       toast(t('form.updated').replace('{name}', String(patch.name ?? company.name)))
@@ -251,14 +282,21 @@ export function CompanyForm({
       updateField(editingField.id, {
         label: draft.label.trim(),
         type: draft.type,
+        private: editingField.private || editingField.type === 'password' || draft.type === 'password' ? true : undefined,
         required: draft.required,
+        formWidth: draft.formWidth,
+        formSectionId: draft.formSectionId,
         help: draft.help.trim() || undefined,
         options: fieldTypeMeta(draft.type).choice ? draft.options : undefined,
       })
+      if (editingField.key === 'lat' || editingField.key === 'lng') {
+        const other = fieldDefs.find((d) => d.key === (editingField.key === 'lat' ? 'lng' : 'lat'))
+        if (other) updateField(other.id, { formSectionId: draft.formSectionId })
+      }
       toast(t('fields.updated').replace('{name}', draft.label.trim()))
     } else {
-      const created = addField(draft)
-      toast(t('fields.added').replace('{name}', created.label))
+      addField(draft)
+      toast(t('fields.added').replace('{name}', draft.label.trim()))
     }
   }
 
@@ -317,10 +355,23 @@ export function CompanyForm({
     )
   }
 
+  const dirty = Boolean(initialDraft.current && JSON.stringify({ values, photos, primaryPhotoId }) !== initialDraft.current)
+  useEffect(() => {
+    if (!open || !dirty) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [open, dirty])
+
+  const requestClose = () => {
+    if (dirty && !window.confirm(t('form.discardDraft', 'Discard your unsaved company changes? Field and option changes are saved separately.'))) return
+    onClose()
+  }
+
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       size={formLayout.columns >= 2 ? 'xl' : 'lg'}
       title={company ? t('form.editTitle').replace('{name}', company.name) : t('form.newTitle')}
       description={company ? t('form.editDesc') : t('form.newDesc')}
@@ -329,8 +380,8 @@ export function CompanyForm({
           <span className="t-xs t-subtle" style={{ marginRight: 'auto' }}>
             <span className="t-num" style={{ color: 'var(--fg-muted)' }}>{pct}%</span> {t('form.progress')}
           </span>
-          <Button variant="ghost" onClick={onClose}>{t('action.cancel')}</Button>
-          <Button variant="primary" icon="check" onClick={submit}>
+          <Button variant="ghost" onClick={requestClose}>{t('action.cancel')}</Button>
+          <Button variant="primary" icon="check" onClick={submit} disabled={!asText(values[effectiveDefs.find((d) => d.key === 'name')?.id ?? '']).trim()}>
             {company ? t('action.saveChanges') : t('action.createCompany')}
           </Button>
         </>
@@ -432,7 +483,7 @@ export function CompanyForm({
             <span className="media-section__icon"><Icon name="image" size={16} /></span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="media-section__title">{t('section.media', 'Images & attachments')}</div>
-              <div className="t-xs t-subtle">{t('media.hint', 'Upload a company logo and as many images as you need. Replace or delete any of them at any time.')}</div>
+              <div className="t-xs t-subtle">{t('media.limitHint', 'Upload a logo and up to 12 gallery images. Replace or remove them at any time.')}</div>
             </div>
             <span className="badge badge--neutral t-num">{photos.length} / 12</span>
           </div>
@@ -452,6 +503,7 @@ export function CompanyForm({
           <div className="stack-2">
             <span className="field__label">{t('media.gallery', 'Company images')}</span>
             <PhotoManager
+              permission={company ? 'companies.edit' : 'companies.create'}
               photos={photos}
               onChange={setPhotos}
               name={asText(values['cf-name']) || t('form.company')}

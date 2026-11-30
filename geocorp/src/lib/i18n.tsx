@@ -25,6 +25,17 @@ export const dirOf = (lang: Lang): 'ltr' | 'rtl' => (lang === 'ar' ? 'rtl' : 'lt
 /* ------------------------------- Dictionary ------------------------------- */
 /* eslint-disable max-lines */
 const en: Record<string, string> = {
+  'io.safeCustomHint': 'Includes visible, defined custom fields. Passwords, private fields and values without a current definition are excluded.',
+  'form.discardDraft': 'Discard your unsaved company changes? Field and option changes are saved separately.',
+  'media.limitHint': 'Upload a logo and up to 12 gallery images. Replace or remove them at any time.',
+  'settings.orgNameRequired': 'Enter an organization name.',
+  'settings.orgSaved': 'Organization profile saved on this device.',
+  'settings.orgSaveFailed': 'Could not save the profile on this device.',
+  'settings.orgLocalScope': 'Saved only in this browser. These profile preferences are not yet applied to formatting throughout the app.',
+  'settings.localResidency': 'This browser',
+  'settings.notificationsUnavailable': 'Notification delivery preferences are not available in this local demo. Sync conflict, digest, import completion and storage warning controls are not active.',
+  'settings.notificationsLocal': 'The in-app notification list can still show local account and company events.',
+
   'raster.declareKind': 'This raster contains (user declared)',
   'raster.unclassified': 'Unclassified',
   'raster.declareKindHelp': 'Only identify a view you know this raster contains. This label is your declaration; the app does not verify or convert the imagery. A single raster has only one view.',
@@ -616,7 +627,7 @@ const en: Record<string, string> = {
   'help.logo': 'Upload an image, or promote one of the photos below',
   'help.lat': 'Coordinates are optional. Enter both values to specify a location.',
   'help.lng': 'WGS84, −180 to 180',
-  'help.password': 'This preview does not store or transmit passwords.',
+  'help.password': 'Stored unencrypted on this device. Export only with care.',
 
   /* sections */
   'section.identity': 'Identity',
@@ -980,7 +991,7 @@ const en: Record<string, string> = {
   'settings.importCompletionDesc': 'Notify when a bulk import finishes',
   'lang.en': 'English',
   'lang.ar': 'Arabic',
-  'settings.description': 'Preferences apply to this device; organization settings apply to every member.',
+  'settings.description': 'Customize this browser’s appearance, forms and local preferences.',
   'settings.organization': 'Organization',
   'settings.offline': 'Offline & storage',
   'settings.security': 'Security & session',
@@ -2371,6 +2382,17 @@ const en: Record<string, string> = {
 }
 
 const ar: Record<string, string> = {
+  'io.safeCustomHint': 'يشمل الحقول المخصصة الظاهرة والمعرّفة. تُستثنى كلمات المرور والحقول الخاصة والقيم التي ليس لها تعريف حالي.',
+  'form.discardDraft': 'هل تريد تجاهل تغييرات الشركة غير المحفوظة؟ يتم حفظ تغييرات الحقول والخيارات بشكل منفصل.',
+  'media.limitHint': 'حمّل شعارًا وما يصل إلى 12 صورة في المعرض. يمكنك استبدالها أو إزالتها في أي وقت.',
+  'settings.orgNameRequired': 'أدخل اسم المؤسسة.',
+  'settings.orgSaved': 'تم حفظ ملف المؤسسة على هذا الجهاز.',
+  'settings.orgSaveFailed': 'تعذر حفظ ملف المؤسسة على هذا الجهاز.',
+  'settings.orgLocalScope': 'يُحفظ في هذا المتصفح فقط. لا تُطبّق هذه التفضيلات على التنسيق في جميع أنحاء التطبيق بعد.',
+  'settings.localResidency': 'هذا المتصفح',
+  'settings.notificationsUnavailable': 'تفضيلات إرسال الإشعارات غير متاحة في هذا الإصدار المحلي. إعدادات تعارض المزامنة والملخص اليومي واكتمال الاستيراد وتحذيرات التخزين غير فعّالة.',
+  'settings.notificationsLocal': 'قد تعرض قائمة الإشعارات داخل التطبيق أحداث الحسابات والشركات المحلية.',
+
   'raster.declareKind': 'يحتوي هذا الراستر على (تحديد المستخدم)',
   'raster.unclassified': 'غير مصنف',
   'raster.declareKindHelp': 'حدّد العرض فقط إذا كنت تعرف أن هذا الراستر يحتوي عليه. التصنيف من اختيارك؛ التطبيق لا يتحقق من الصور ولا يحولها. يحتوي الراستر الفردي على عرض واحد فقط.',
@@ -2962,7 +2984,7 @@ const ar: Record<string, string> = {
   'help.logo': 'ارفع صورة، أو رقِّ إحدى الصور أدناه إلى شعار',
   'help.lat': 'الإحداثيات اختيارية. أدخل القيمتين لتحديد الموقع.',
   'help.lng': 'نظام WGS84، من −180 إلى 180',
-  'help.password': 'هذا المعاينة لا تخزن كلمات المرور ولا ترسلها.',
+  'help.password': 'تُخزّن دون تشفير على هذا الجهاز. انتبه عند التصدير.',
 
   /* sections */
   'section.identity': 'الهوية',
@@ -3409,7 +3431,7 @@ const ar: Record<string, string> = {
   'settings.importCompletionDesc': 'التنبيه عند انتهاء استيراد كبير',
   'lang.en': 'الإنجليزية',
   'lang.ar': 'العربية',
-  'settings.description': 'تُطبَّق التفضيلات على هذا الجهاز؛ أما إعدادات المؤسسة فتُطبَّق على كل الأعضاء.',
+  'settings.description': 'خصّص مظهر هذا المتصفح والنماذج والتفضيلات المحلية.',
   'settings.organization': 'المؤسسة',
   'settings.offline': 'العمل دون اتصال والتخزين',
   'settings.security': 'الأمان والجلسة',

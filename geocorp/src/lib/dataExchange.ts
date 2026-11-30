@@ -168,7 +168,14 @@ export const ZIP_PARTS: ExportFormat[] = ['csv', 'xlsx', 'json', 'geojson', 'kml
  * The built-in company password remains separately selectable, but is not a default field.
  */
 const exportableDefs = (defs: CustomFieldDef[]) =>
-  defs.filter((d) => !d.private && !d.hidden && d.type !== 'logo')
+  defs.filter((d) => !d.private && !d.hidden && d.type !== 'password' && d.type !== 'logo')
+
+// A removed definition may have contained a secret. Unknown keys must not be
+// guessed safe merely because their schema is no longer present.
+function safeCustomValues(company: Company, defs: CustomFieldDef[]): Record<string, unknown> {
+  const allowed = new Set(exportableDefs(defs).filter((d) => d.target === 'custom').map((d) => d.key))
+  return Object.fromEntries(Object.entries(company.customFields).filter(([key]) => allowed.has(key)))
+}
 
 function tableRows(companies: Company[], options: ExportOptions, defs: CustomFieldDef[] = [], imagePlan?: ImagePlan) {
   const fields = EXPORT_FIELDS.filter((f) => options.fields.includes(f.key))
@@ -199,7 +206,7 @@ function tableRows(companies: Company[], options: ExportOptions, defs: CustomFie
     ...companies.map((c) => [
       ...fields.map((f) => f.read(c)),
       ...(options.includeCustomFields
-        ? [Object.entries(c.customFields).map(([k, v]) => `${k}=${v}`).join(' | ')]
+        ? [Object.entries(safeCustomValues(c, defs)).map(([k, v]) => `${k}=${v}`).join(' | ')]
         : []),
       ...custom.map((d) => formatFieldValue(d, readField(c, d))),
       ...(attachments
@@ -215,14 +222,7 @@ function recordObject(c: Company, options: ExportOptions, defs: CustomFieldDef[]
   const out: Record<string, unknown> = {}
   for (const f of fields) out[f.key] = f.read(c)
   if (options.includeCustomFields) {
-    /* Private values are dropped rather than masked, so nothing leaks. */
-    const safe: Record<string, unknown> = {}
-    for (const [key, value] of Object.entries(c.customFields)) {
-      const def = defs.find((d) => d.target === 'custom' && d.key === key)
-      if (def?.private) continue
-      safe[key] = value
-    }
-    out.customFields = safe
+    out.customFields = safeCustomValues(c, defs)
   }
   if (options.includePhotos) {
     const primaryId = resolvePrimaryPhotoId(c)

@@ -222,8 +222,9 @@ export function Companies() {
   }
   const [selected, setSelected] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
-  const [formOpen, setFormOpen] = useState(params.get('new') === '1')
+  const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Company | null>(null)
+  const [duplicate, setDuplicate] = useState<Company | null>(null)
 
   useEffect(() => {
     const t = window.setTimeout(() => setLoading(false), 420)
@@ -232,7 +233,7 @@ export function Companies() {
 
   useEffect(() => {
     if (params.get('new') === '1') {
-      setFormOpen(true)
+      guard('companies.create', () => setFormOpen(true))
       params.delete('new')
       setParams(params, { replace: true })
     }
@@ -441,7 +442,7 @@ export function Companies() {
                 </>
               )}
             </Menu>
-            <Button size="sm" variant="secondary" icon="copy" onClick={() => { selected.forEach(duplicateCompany); toast(t('list.duplicated', 'Records duplicated')); setSelected([]) }}>{t('action.duplicate')}</Button>
+            <Button size="sm" variant="secondary" icon="copy" onClick={() => guard('companies.create', () => { selected.forEach(duplicateCompany); toast(t('list.duplicated', 'Records duplicated')); setSelected([]) })}>{t('action.duplicate')}</Button>
             <Button size="sm" variant="danger" icon="archive" onClick={() => setBulkArchiveOpen(true)}>{t('action.archive')}</Button>
             <Button size="sm" variant="ghost" onClick={() => setSelected([])}>{t('action.cancel')}</Button>
           </div>
@@ -538,13 +539,13 @@ export function Companies() {
                               <button className="menu__item" onClick={() => { close(); navigate(`/companies/${c.id}`) }}>
                                 <Icon name="eye" size={14} /> {t('action.view')}
                               </button>
-                              <button className="menu__item" onClick={() => { close(); setEditing(c); setFormOpen(true) }}>
+                              <button className="menu__item" onClick={() => { close(); guard('companies.edit', () => { setDuplicate(null); setEditing(c); setFormOpen(true) }) }}>
                                 <Icon name="edit" size={14} /> {t('action.edit')}
                               </button>
                               <button className="menu__item" onClick={() => { close(); navigate(`/map?focus=${c.id}`) }}>
                                 <Icon name="pin" size={14} /> {t('nav.map')}
                               </button>
-                              <button className="menu__item" onClick={() => { close(); duplicateCompany(c.id); toast(t('list.duplicatedOne')) }}>
+                              <button className="menu__item" onClick={() => { close(); guard('companies.create', () => { setEditing(null); setDuplicate(c); setFormOpen(true) }) }}>
                                 <Icon name="copy" size={14} /> {t('action.duplicate')}
                               </button>
                               <div className="menu__sep" />
@@ -648,7 +649,8 @@ export function Companies() {
       <CompanyForm
         open={formOpen}
         company={editing}
-        onClose={() => { setFormOpen(false); setEditing(null) }}
+        duplicate={duplicate}
+        onClose={() => { setFormOpen(false); setEditing(null); setDuplicate(null) }}
       />
     </main>
   )
