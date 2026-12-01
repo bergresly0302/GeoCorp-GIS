@@ -24,6 +24,7 @@ const request = async (path, mode = 'cors') => {
   handlers.get('fetch')({ request: { method: 'GET', url: `https://example.test${path}`, mode }, respondWith: (p) => { response = p } })
   return response
 }
+assert.equal(await request('/api/profile/records'), undefined, 'project profile API never uses the cache')
 assert.equal((await request('/missing.js')).type, 'error', 'missing binary resources must not receive the HTML shell')
 assert.match(await (await request('/offline-route', 'navigate')).text(), /offline/)
 network = async () => new Response('module', { status: 200 })

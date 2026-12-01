@@ -32,7 +32,9 @@
     "test:shapefile": "node scripts/test-shapefile.mjs",
     "test:sidecar": "python3 scripts/test-sidecar.py",
     "test:sidecar-browser": "node scripts/test-sidecar-browser.mjs",
-    "test:profile-store": "python3 scripts/test-profile-store.py"
+    "test:profile-store": "python3 scripts/test-profile-store.py",
+    "test:profile-host": "python3 scripts/test-profile-host.py",
+    "test:profile-browser": "node scripts/test-profile-browser.mjs"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "2.0.10",

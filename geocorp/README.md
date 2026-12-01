@@ -584,8 +584,8 @@ may prevent access or limit performance. A dense 200 GB dataset has **not** been
 
 The company create/edit form writes the registry before reporting success and
 keeps the draft open on storage failure or a detected stale registry/record. The
-check is best-effort browser-local protection, not a database transaction or a
-substitute for backup. Other legacy editing and import paths do not all use this
+check is best-effort in browser mode. In project-volume mode each record write is
+transactional and revision-checked. Neither is a substitute for backup. Other legacy editing and import paths do not all use this
 confirmed-save path.
 
 New and edited records are marked pending; the local demo does not connect to a sync
@@ -593,16 +593,16 @@ server and Sync now no longer marks them synchronized. The queue/conflict exampl
 the sync page are not a real remote queue. Role permission changes and notifications
 are stored locally; they do not provide secure organization-wide authorization.
 Company passwords are excluded from default exports and filenames, but can still be
-selected explicitly and are then exposed in plain text. Existing image-naming settings are retained, but password tokens from the old settings are removed on migration. Complete backup/restore and secure multi-device security remain unavailable. The browser-local activity history is not a secure, complete or authoritative audit trail.
+selected explicitly and are then exposed in plain text. Existing image-naming settings are retained, but password tokens from the old settings are removed on migration. Complete backup/restore and secure multi-device security remain unavailable. Local activity history is not a secure, complete or authoritative audit trail.
 
-### Browser-local activity history
+### Local activity history
 
 Company changes saved on this device produce a best-effort local history (up to
 5,000 events). It begins with changes made after this feature is installed; it
 does not reconstruct older activity. It records record names, actions, actor
 names and timestamps, but not changed field values. Activity may be coalesced
 when changes are batched, and history storage can fail independently of the
-registry. It is editable/clearable by anyone with access to site storage, not
+registry. It is editable/clearable by anyone with access to the browser storage or project profile, not
 tamper-resistant, not centralized, and not a complete or authoritative audit.
 Export downloads the currently filtered local history as CSV.
 
@@ -610,8 +610,8 @@ Export downloads the currently filtered local history as CSV.
 
 Company detail accepts up to ten documents per record, at most 1 MiB per file
 and 3 MiB in total. Files are stored unencrypted with the local registry and
-can fail to save if browser storage is unavailable or full. Keep original files;
-site storage is not a backup and can be cleared. Download and confirmed removal
+can fail to save if the active local storage is unavailable or full. Keep original files;
+the browser store or project volume is not a backup. Download and confirmed removal
 operate on the stored files. Seed document entries have no file contents and
 cannot be downloaded. When document export is selected, the archive contains
 available files and a manifest marking entries without stored bytes as missing.
@@ -629,7 +629,7 @@ contents, credentials or map files. Browser connectivity is only a hint, not a
 verified server connection. Remote/background sync is unavailable in the demo.
 
 ### Local form-definition history
-The Forms screen previews a schematic of the one local definition and retains snapshots from the first new publication onward. Restoring a snapshot creates a new version; it does not rewrite company records. These snapshots live in browser storage, are not a backup or authoritative audit, and cannot recreate older unrecorded versions. Publishing and restoring require the local demo `forms.publish` permission; storage errors and stale registry writes are rejected. The form-definition builder is **not connected** to the separate company editor's `geocorp.fields.v1` settings, and does not implement form submissions, multiple forms, or the removed placeholder validation and submission switches.
+The Forms screen previews a schematic of the one local definition and retains snapshots from the first new publication onward. Restoring a snapshot creates a new version; it does not rewrite company records. These snapshots live in the active local record store, are not a backup or authoritative audit, and cannot recreate older unrecorded versions. Publishing and restoring require the local demo `forms.publish` permission; storage errors and stale registry writes are rejected. The form-definition builder is **not connected** to the separate company editor's `geocorp.fields.v1` settings, and does not implement form submissions, multiple forms, or the removed placeholder validation and submission switches.
 
 ### Optional local MBTiles sidecar (experimental)
 
@@ -683,18 +683,30 @@ After `npm run build`, run `CHROMIUM_PATH=/path/to/chromium npm run test:browser
 
 ### Manual local record snapshot (not a complete backup)
 
-Backup → Save record snapshot makes an unencrypted JSON copy of `geocorp.*` localStorage values for the current browser origin, excluding the legacy session key. It includes any sensitive data stored in those values, such as company credentials, local account records and private messages. Protect the file and restrict access. Save it to the desired project folder when prompted; where the browser does not support the file picker it starts a normal download instead. A picker write is read back to verify its bytes; a download cannot be verified by the app. Pause edits in other tabs during capture: the consistency check detects some concurrent changes but is not an atomic transaction. Unsaved in-memory data is not included.
+Backup → Save record snapshot makes an unencrypted JSON copy of the current `geocorp.*` record values (from browser localStorage in browser mode, or the project profile in volume mode), excluding the legacy session key. It includes any sensitive data stored in those values, such as company credentials, local account records and private messages. Protect the file and restrict access. Save it to the desired project folder when prompted; where the browser does not support the file picker it starts a normal download instead. A picker write is read back to verify its bytes; a download cannot be verified by the app. Pause edits in other tabs during capture: the consistency check detects some concurrent changes but is not an atomic transaction. Unsaved in-memory data is not included.
 
-This is a point-in-time manual copy, **not** automatic file-based persistence, migration, sync, or a complete backup. IndexedDB, origin-private files (including imported map data), caches, bundled/external assets and session tokens are excluded; retained local history is limited and may be incomplete. There is currently no in-app restore for this snapshot. The live preview runs remotely and cannot automatically write to a project folder on your own device. Browser storage may be cleared or evicted, and files on one device are not protected from device failure; use independent protected copies.
+This is a point-in-time manual copy, **not** continuous backup, sync, or a complete backup. It can be explicitly imported into a new, empty project volume as described below. IndexedDB, origin-private files (including imported map data), caches, bundled/external assets and session tokens are excluded; retained local history is limited and may be incomplete. There is currently no in-app restore for this snapshot. The live preview runs remotely and cannot automatically write to a project folder on your own device. Browser storage may be cleared or evicted, and files on one device are not protected from device failure; use independent protected copies.
 
-### Record profile storage foundation (not connected to the app yet)
+### Experimental project volume (local host only)
 
-`sidecar/profile_store.py` provides an experimental SQLite record-profile primitive for a future local host. It creates `geocorp-profile.sqlite3` only in an explicitly supplied, existing writable folder, refuses to replace an existing profile, and uses full-synchronous transactions and revision checks to reject stale concurrent writes. Values are unencrypted. Do not place confidential files in a shared or unprotected folder. Windows typically restricts writes under `C:\Program Files`; use a writable project folder instead.
+The project volume mode runs the built application from a Python program on the same computer. It stores `geocorp.*` record values (company records, embedded images and documents, definitions, settings, local accounts, local messages and the available local history) in the managed file `geocorp/volume/geocorp-profile.sqlite3`. There is no folder picker: the volume is inside the app's own project folder. Moving or deleting the project folder also moves or deletes its volume. The local host uses `http://127.0.0.1:43122/`; the remote Arena preview and ordinary Vite/browser mode still use browser site storage and cannot write to your computer's project folder.
 
-**This is not yet used by GeoCorp's UI.** Company records still save to browser storage, and no automatic file saves or import/migration/restore from the browser into this profile exist. IndexedDB and OPFS maps are not covered. There is no Windows installer and this code has not been tested on Windows. Run `npm run test:profile-store` to exercise the storage primitive on the current system. A single profile file alone is not a backup; SQLite may use journal files during transactions, so do not copy a live database as a backup.
+**Setup on Windows (source checkout):** Install Python 3 with the Windows `py` launcher and Node.js/npm. In the `geocorp` folder, run `npm ci` and `npm run build`, then double-click `Start-GeoCorp-Volume.cmd`. Keep the command window open while using the app; open `http://127.0.0.1:43122/` if the browser does not open automatically. Use a writable project folder (Windows usually protects `C:\Program Files`). A fresh volume starts with the demo's bundled sample records and accounts; it does not automatically see records from another browser origin. There is no Windows installer yet and this mode has not been tested on Windows.
 
-The profile foundation also provides `open_project_profile(project_root)`, which uses a managed `volume/geocorp-profile.sqlite3` under the local project root without a folder picker. It refuses an invalid existing profile rather than replacing it. **The app does not call it yet**; it does not enable autosave. The containing project directory must be writable, and moving or deleting it also moves or deletes its volume. The current prototype is bounded to 64 MiB of record values and is not a large-media or map volume; large storage and streaming remain future work.
+**Bring existing browser records over before first use:** In the original app/origin, open Backup → Save record snapshot and keep the unencrypted JSON file safe. Before opening the new volume in a browser, run from the `geocorp` folder:
+
+```powershell
+py -3 sidecar\geocorp_profile_host.py --import-records "C:\path\to\geocorp-records.json" --open
+```
+
+Replace the snapshot path with the file you saved. Import only works for a new, empty volume; it refuses to overwrite an existing profile, verifies the imported entries, and leaves the source file unchanged. It does not transfer maps, session tokens, caches or other excluded assets. If you already initialized the volume, do not delete or replace it to force an import: preserve both copies and use a separately planned migration. In-app merge/restore is not yet available. The account you previously used may need to sign in again.
+
+The green “Project volume active” indicator means this local host opened the profile. Record writes use local transactions and revision checks; if a write fails or another tab changes the profile, the app shows a persistent warning and stops further profile writes in that tab. Copy unsaved work before reloading. Two editing tabs are not merged; use one tab at a time. A failure after a request was sent may have committed even if its acknowledgement was lost, so check the record after restarting. Some older actions have best-effort history; history is capped and is not a complete or tamper-proof audit. There is no remote sync.
+
+**Limits and security:** This is an experimental record volume, not yet an unbounded large-data volume. A single stored value (including the entire company registry with embedded images) is limited to 64 MiB; all stored record values together are limited to 256 MiB and 10,000 keys. Requests are bounded, large values are processed in memory and may pause the UI, and free disk space remains finite. Image and document limits still apply. Imported raster/vector maps and basemap packages use the browser's IndexedDB/OPFS, not the project volume; the separate existing read-only MBTiles streaming mode can be enabled with `py -3 sidecar\geocorp_profile_host.py --map "C:\path\to\map.mbtiles" --open`. This does not copy that map into the profile.
+
+Records and snapshots are **unencrypted**, the demo accounts/permissions are not production security, and other programs/users with access to this folder can read or change the data. The host binds only to loopback and checks host, origin and a per-run token, but it is not a hardened multi-user service. Restrict Windows folder permissions. To back up the SQLite file, stop GeoCorp first and copy the project volume to a separate protected device; never rely on one device or copy a live database as a backup. Test restore procedures independently. Running `npm run test:profile-store`, `npm run test:profile-host`, and `CHROMIUM_PATH=/path/to/chromium npm run test:profile-browser` tests this mode on the current system; it does not certify Windows or large/dense map workloads.
 
 ### Company images and map details
 
-Company logos and gallery uploads accept BMP, JPEG, PNG, WebP, GIF and AVIF when the browser can decode them. Empty, corrupt and unsupported images are reported without replacing a logo; image uploads are limited to 2.5 MiB each and 40 megapixels, with at most 12 gallery images. Browser storage limits may prevent saving well before the image-count limit. BMP and AVIF file types are preserved in image archives. On Interactive Maps, the company details panel displays the currently visible field definitions (including user-added fields) as read-only; edit the company in the Companies area instead.
+Company logos and gallery uploads accept BMP, JPEG, PNG, WebP, GIF and AVIF when the browser can decode them. Empty, corrupt and unsupported images are reported without replacing a logo; image uploads are limited to 2.5 MiB each and 40 megapixels, with at most 12 gallery images. Browser or project-volume limits may prevent saving well before the image-count limit. BMP and AVIF file types are preserved in image archives. On Interactive Maps, the company details panel displays the currently visible field definitions (including user-added fields) as read-only; edit the company in the Companies area instead.

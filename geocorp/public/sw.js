@@ -25,9 +25,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event
   const url = new URL(request.url)
-  // Local sidecar data is live, read-only and may be hundreds of GB. Never
-  // cache it or treat it as available after the sidecar has stopped.
-  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/sidecar/')) return
+  // Local sidecar maps and live project-profile APIs must never be cached.
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/sidecar/') || url.pathname.startsWith('/api/profile/')) return
   event.respondWith(
     caches.open(CACHE).then((cache) => cache.match(request)).then((hit) => {
       if (hit) return hit

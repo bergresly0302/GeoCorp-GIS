@@ -429,7 +429,7 @@ export function Settings() {
                     [t('common.companies'), String(companies.filter((c) => !c.archived).length)],
                     [t('nav.categories'), String(categories.length)],
                     [t('settings.formDefinition'), `v${form.version}`],
-                    [t('settings.residency'), t('settings.localResidency', 'This browser')],
+                    [t('settings.residency'), window.__GEOCORP_PROFILE_MODE__ ? t('settings.projectVolume', 'Project volume') : t('settings.localResidency', 'This browser')],
                   ].map(([k, v]) => (
                     <div key={k} className="row-between t-xs">
                       <span className="t-subtle">{k}</span>

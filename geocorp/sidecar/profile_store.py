@@ -1,8 +1,7 @@
-"""Transactional on-disk record profile for the future local desktop host.
+"""Transactional on-disk record profile for the local project-volume host.
 
-This module is not connected to the browser app. It never imports browser data
-or changes existing profiles implicitly. Values are opaque strings so records
-from older app versions are not silently normalized or discarded.
+Values are opaque strings so records from older app versions are not silently
+normalized or discarded. Browser data is imported only by explicit host action.
 """
 import os
 import pathlib
@@ -11,8 +10,8 @@ import sqlite3
 PROFILE_FILENAME = 'geocorp-profile.sqlite3'
 FORMAT = 'geocorp-record-profile-v1'
 MAX_KEY = 512
-MAX_VALUE_BYTES = 32 * 1024 * 1024
-MAX_PROFILE_BYTES = 64 * 1024 * 1024
+MAX_VALUE_BYTES = 64 * 1024 * 1024
+MAX_PROFILE_BYTES = 256 * 1024 * 1024
 MAX_ENTRIES = 10000
 
 
@@ -95,6 +94,15 @@ class ProfileStore:
             raise ProfileError('Unrecognized or damaged profile')
         return row[1]
 
+    def current_revision(self):
+        db = self._connect()
+        try:
+            return self._revision(db)
+        except (sqlite3.Error, UnicodeError) as exc:
+            raise ProfileError('Could not read profile') from exc
+        finally:
+            db.close()
+
     def read(self):
         db = self._connect()
         try:
@@ -126,7 +134,7 @@ class ProfileStore:
                 raise ProfileConflict('Profile changed elsewhere; no write was made')
             # Never erase malformed/unrecognized existing values on replace.
             _checked_entries(dict(db.execute('SELECT key, value FROM entries').fetchall()))
-            if revision >= 2**63 - 1:
+            if revision >= 2**53 - 1:
                 raise ProfileError('Profile revision limit reached')
             db.execute('DELETE FROM entries')
             db.executemany('INSERT INTO entries (key, value) VALUES (?, ?)', sorted(entries.items()))
@@ -137,6 +145,41 @@ class ProfileStore:
             raise ProfileError('Could not save profile; no change was committed') from exc
         finally:
             db.close()  # closing rolls back any uncommitted transaction
+
+    def change(self, expected_revision, key, value):
+        """Atomically change one entry. None deletes it; stale revisions fail."""
+        if isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or expected_revision < 0:
+            raise ProfileError('Invalid expected revision')
+        _checked_entries({key: '' if value is None else value})
+        db = self._connect()
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            revision = self._revision(db)
+            if revision != expected_revision:
+                raise ProfileConflict('Profile changed elsewhere; no write was made')
+            if revision >= 2**53 - 1:
+                raise ProfileError('Profile revision limit reached')
+            count, size = db.execute('SELECT COUNT(*), COALESCE(SUM(length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))), 0) FROM entries').fetchone()
+            old = db.execute('SELECT value FROM entries WHERE key = ?', (key,)).fetchone()
+            if old is not None:
+                size -= len(key.encode('utf-8')) + len(old[0].encode('utf-8'))
+            elif value is not None:
+                count += 1
+            if value is not None:
+                size += len(key.encode('utf-8')) + len(value.encode('utf-8'))
+            if count > MAX_ENTRIES or size > MAX_PROFILE_BYTES:
+                raise ProfileError('Profile is too large')
+            if value is None:
+                db.execute('DELETE FROM entries WHERE key = ?', (key,))
+            else:
+                db.execute('INSERT INTO entries (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', (key, value))
+            db.execute('UPDATE profile SET revision = ? WHERE id = 1', (revision + 1,))
+            db.commit()
+            return revision + 1
+        except (sqlite3.Error, UnicodeError) as exc:
+            raise ProfileError('Could not save profile; no change was committed') from exc
+        finally:
+            db.close()
 
 
 def open_project_profile(project_root):

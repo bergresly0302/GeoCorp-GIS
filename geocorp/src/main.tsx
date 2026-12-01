@@ -9,7 +9,9 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary'
 import './styles/index.css'
 
 /* The service worker is production-only so local development never serves stale bundles. */
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+declare global { interface Window { __GEOCORP_PROFILE_MODE__?: boolean; __GEOCORP_PROFILE_BOOT_FAILED__?: boolean; __GEOCORP_VOLUME_FAILED__?: boolean } }
+
+if (import.meta.env.PROD && !window.__GEOCORP_PROFILE_MODE__ && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {
       /* offline shell is optional — the app still runs online */
@@ -18,7 +20,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
+  window.__GEOCORP_PROFILE_BOOT_FAILED__ ? null : <React.StrictMode>
     <BrowserRouter>
       {/* Outermost boundary: a failure anywhere still leaves the user a way out. */}
       <ErrorBoundary scope="boundary.application">

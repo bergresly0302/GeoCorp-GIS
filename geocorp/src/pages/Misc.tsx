@@ -556,9 +556,9 @@ export function Backup() {
       <PageHeader eyebrow={t('nav.operations')} title={t('nav.backup')} description={t('backup.description')} />
       <Card title={t('backup.snapshotTitle', 'Save a local record snapshot')}>
         <div className="stack-3">
-          <p className="t-sm">{t('backup.snapshotScope', 'Save a copy of this browser’s GeoCorp local records, including companies, field definitions and available local history. Choose your project folder when the browser offers a save dialog.')}</p>
+          <p className="t-sm">{t('backup.snapshotScope', 'Save a copy of the current local records, including companies, field definitions and available local history. Choose a folder when the browser offers a save dialog.')}</p>
           <p className="banner" data-tone="warning" role="status">{t('backup.snapshotWarning', 'The file is unencrypted and may contain company passwords, account data and private messages. Keep it in a protected location. It is a manual snapshot, not automatic project-file storage.')}</p>
-          <p className="t-xs t-muted">{t('backup.snapshotLimit', 'Imported maps, browser caches, external or bundled assets and session tokens are not included. History is limited to what this browser retained. Pause edits in other tabs while saving; unsaved in-memory changes are excluded. In-app restore and a complete backup are not yet available.')}</p>
+          <p className="t-xs t-muted">{t('backup.snapshotLimit', 'Imported maps, browser caches, external or bundled assets and session tokens are not included. History is limited to what the app retained. Pause edits in other tabs while saving; unsaved in-memory changes are excluded. In-app restore and a complete backup are not yet available.')}</p>
           <div><Button variant="primary" icon="download" loading={busy} onClick={() => guard('backup.create', () => setConfirmSnapshot(true))}>{t('backup.snapshotAction', 'Save record snapshot')}</Button></div>
         </div>
       </Card>

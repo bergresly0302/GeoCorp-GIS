@@ -85,3 +85,17 @@ with tempfile.TemporaryDirectory() as tmp:
     with sqlite3.connect(managed.path) as db:
         assert db.execute('SELECT value FROM entries').fetchone() == ('stored',)
 print('Managed project volume creation and invalid-profile preservation passed.')
+
+with tempfile.TemporaryDirectory() as tmp:
+    store = open_project_profile(tmp)
+    assert store.change(0, 'geocorp.records.v1', 'company') == 1
+    assert store.change(1, 'geocorp.local-audit.v1', 'history') == 2
+    expect(ProfileConflict, lambda: store.change(1, 'geocorp.records.v1', 'stale'))
+    assert store.read() == (2, {'geocorp.local-audit.v1': 'history', 'geocorp.records.v1': 'company'})
+    assert store.change(2, 'geocorp.local-audit.v1', None) == 3
+    assert store.read() == (3, {'geocorp.records.v1': 'company'})
+    with sqlite3.connect(store.path) as db:
+        db.execute("CREATE TRIGGER reject_update BEFORE UPDATE ON entries WHEN NEW.key = 'geocorp.records.v1' BEGIN SELECT RAISE(ABORT, 'simulated failure'); END")
+    expect(ProfileError, lambda: store.change(3, 'geocorp.records.v1', 'not saved'))
+    assert store.read() == (3, {'geocorp.records.v1': 'company'})
+print('Incremental profile writes and stale-write rejection passed.')
