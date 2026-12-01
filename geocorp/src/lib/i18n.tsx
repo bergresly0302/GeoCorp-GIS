@@ -71,6 +71,8 @@ const en: Record<string, string> = {
   'backup.mirrorDownloaded': 'Browser-copy download started. Check your downloads; it may be older than the project volume.',
   'backup.mirrorFailed': 'Could not read the browser copy. No records were changed.',
 
+  'settings.durabilityVolume': 'Project volume active: companies are stored in a SQLite file in your project folder on this device. Clearing browser data (Ctrl+Shift+Delete) does not delete them — after clearing, log in again and your records return.',
+  'settings.durabilityBrowser': 'Warning: this browser stores companies only in browser storage. Clearing browsing data (Ctrl+Shift+Delete) permanently deletes them, and the app cannot recover them. For storage in a project file that survives clearing, run the local GeoCorp program (Start-GeoCorp-Volume.cmd on Windows). Download regular snapshots from Settings → Backup.',
   'settings.browserStorageLimits': 'Browser quotas are controlled by the browser and device. Requesting persistent storage may reduce automatic eviction, but does not increase the company registry limit or protect against clearing site data.',
   'settings.persistenceGranted': 'Persistent browser storage granted for this site.',
   'settings.persistenceDenied': 'The browser did not grant persistent storage.',
@@ -2544,6 +2546,8 @@ const ar: Record<string, string> = {
   'backup.mirrorDownloaded': 'بدأ تنزيل نسخة المتصفح. تحقق من التنزيلات؛ قد تكون أقدم من وحدة المشروع.',
   'backup.mirrorFailed': 'تعذرت قراءة نسخة المتصفح. لم تتغير أي سجلات.',
 
+  'settings.durabilityVolume': 'وحدة تخزين المشروع نشطة: تُحفظ الشركات في ملف SQLite داخل مجلد مشروعك على هذا الجهاز. مسح بيانات المتصفح (Ctrl+Shift+Delete) لا يحذفها — بعد المسح، سجّل الدخول مجددًا وستعود سجلاتك.',
+  'settings.durabilityBrowser': 'تحذير: يخزّن هذا المتصفح الشركات في تخزين المتصفح فقط. مسح بيانات التصفح (Ctrl+Shift+Delete) يحذفها نهائيًا ولا يستطيع التطبيق استرجاعها. لتخزين يصمد داخل ملف مشروع، شغّل برنامج GeoCorp المحلي (Start-GeoCorp-Volume.cmd على ويندوز). حمّل لقطات احتياطية منتظمة من الإعدادات ← النسخ الاحتياطي.',
   'settings.browserStorageLimits': 'يتحكم المتصفح والجهاز في حدود التخزين. قد يقلل طلب التخزين الدائم من الحذف التلقائي، لكنه لا يزيد حد سجل الشركات ولا يحمي من مسح بيانات الموقع.',
   'settings.persistenceGranted': 'تم منح التخزين الدائم لهذا الموقع.',
   'settings.persistenceDenied': 'لم يمنح المتصفح التخزين الدائم.',

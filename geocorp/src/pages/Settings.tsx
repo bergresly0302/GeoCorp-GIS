@@ -480,6 +480,11 @@ export function Settings() {
               </Card>
               <Card title={t('settings.storage')}>
                 <div className="stack-4">
+                  {window.__GEOCORP_PROFILE_MODE__ ? (
+                    <p className="banner" data-tone="info" role="status">{t('settings.durabilityVolume', 'Project volume active: companies are stored in a SQLite file in your project folder on this device. Clearing browser data (Ctrl+Shift+Delete) does not delete them — after clearing, log in again and your records return.')}</p>
+                  ) : (
+                    <p className="banner" data-tone="warning" role="alert">{t('settings.durabilityBrowser', 'Warning: this browser stores companies only in browser storage. Clearing browsing data (Ctrl+Shift+Delete) permanently deletes them, and the app cannot recover them. For storage in a project file that survives clearing, run the local GeoCorp program (Start-GeoCorp-Volume.cmd on Windows). Download regular snapshots from Settings → Backup.')}</p>
+                  )}
                   {storage ? <div>
                     <div className="row-between" style={{ marginBottom: 6 }}>
                       <span className="t-xs t-muted">{t('settings.storageUsed')}</span>

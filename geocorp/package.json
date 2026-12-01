@@ -41,7 +41,8 @@
     "test:import-commit": "node scripts/test-import-commit.mjs",
     "test:image-archives": "node scripts/test-image-archives.mjs",
     "test:classification-ui": "node scripts/test-classification-ui.mjs",
-    "test:media-store": "node scripts/test-media-store.mjs"
+    "test:media-store": "node scripts/test-media-store.mjs",
+    "test:volume-survival": "node scripts/test-volume-survival.mjs"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "2.0.10",
