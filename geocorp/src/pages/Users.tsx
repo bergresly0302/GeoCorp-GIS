@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, IconButton, Menu, Modal, PageHeader, Toggle, useToast } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { hashColor, initials, relative } from '../lib/format'
@@ -520,50 +520,61 @@ export function AuditHistory() {
 export function Archive() {
   const t = useT()
   const toast = useToast()
-  const { companies, restoreCompany } = useStore()
-  const rows = companies
-    .filter((c) => c.archived)
-    .map((c) => ({
-      id: c.id,
-      name: c.name,
-      city: c.city,
-      at: c.updatedAt,
-    }))
+  const guard = useGuardedAction()
+  const { companies, commitArchiveAction } = useStore()
+  const [selected, setSelected] = useState<string[]>([])
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string; snapshot: string }[] | null>(null)
+  const selectAllRef = useRef<HTMLInputElement>(null)
+  const archived = companies.filter((company) => company.archived)
+  const rows = archived.map((company) => ({ id: company.id, name: company.name, city: company.city, at: company.updatedAt, company }))
+  const target = (row: typeof rows[number]) => ({ id: row.id, name: row.name, snapshot: JSON.stringify(row.company) })
+  const selectedRows = rows.filter((row) => selected.includes(row.id))
+  const allSelected = rows.length > 0 && selectedRows.length === rows.length
+  useEffect(() => { if (selectAllRef.current) selectAllRef.current.indeterminate = selectedRows.length > 0 && !allSelected }, [selectedRows.length, allSelected])
+
+  const perform = (targets: { id: string; name: string; snapshot: string }[], mode: 'delete' | 'restore') => {
+    const result = commitArchiveAction(targets, mode)
+    if (!result.ok) {
+      const message = result.reason === 'denied' ? t('archive.denied', 'You do not have permission for this action.')
+        : result.reason === 'stale' ? t('archive.stale', 'The registry or selected records changed. Reload and review them before trying again; nothing was changed.')
+          : t('archive.saveFailed', 'Could not save the archive change. No records were changed.')
+      toast(message, 'error')
+      return
+    }
+    setSelected((ids) => ids.filter((id) => !targets.some((target) => target.id === id)))
+    setPendingDelete(null)
+    toast(mode === 'delete' ? t('archive.deletedCount', { n: result.count }, '{n} archived record(s) permanently deleted.') : t('archive.restored', { name: targets[0].name }), mode === 'delete' ? 'warning' : 'success')
+  }
 
   return (
     <main className="page">
-      <PageHeader
-        eyebrow={t('nav.operations')}
-        title={t('nav.archive')}
-        description={t('archive.description')}
-        actions={<Button variant="secondary" icon="download" onClick={() => { const csv = toCsv([[t('archive.record'), t('common.city'), t('archive.archivedCol'), t('audit.companyId', 'Record ID')], ...rows.map((r) => [r.name, r.city, r.at, r.id])]); downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), `geocorp-archive-${new Date().toISOString().slice(0, 10)}.csv`) }}>{t('archive.exportManifest')}</Button>}
-      />
+      <PageHeader eyebrow={t('nav.operations')} title={t('nav.archive')} description={t('archive.description')}
+        actions={<Button variant="secondary" icon="download" onClick={() => { const csv = toCsv([[t('archive.record'), t('common.city'), t('archive.archivedCol'), t('audit.companyId', 'Record ID')], ...rows.map((r) => [r.name, r.city, r.at, r.id])]); downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), `geocorp-archive-${new Date().toISOString().slice(0, 10)}.csv`) }}>{t('archive.exportManifest')}</Button>} />
       <Card flush>
-        {rows.length === 0 ? (
-          <EmptyState icon="archive" title={t('archive.nothing')} text={t('archive.nothingText')} />
-        ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>{t('archive.record')}</th><th>{t('common.city')}</th><th>{t('archive.archivedCol')}</th><th style={{ width: 110 }} /></tr></thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.id}>
-                    <td style={{ fontWeight: 550 }}>{r.name}</td>
-                    <td className="t-muted">{r.city}</td>
-
-                    <td className="t-xs t-muted">{relative(r.at)}</td>
-                    <td>
-                      <Button size="sm" variant="ghost" icon="backup" onClick={() => { restoreCompany(r.id); toast(t('archive.restored', { name: r.name })) }}>
-                        {t('archive.restore')}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {rows.length === 0 ? <EmptyState icon="archive" title={t('archive.nothing')} text={t('archive.nothingText')} /> : <>
+          <div className="toolbar" style={{ gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+            <span className="t-sm t-muted" aria-live="polite">{t('archive.selectedCount', { n: selectedRows.length }, '{n} selected')}</span>
+            <Button size="sm" variant="danger" icon="trash" disabled={!selectedRows.length} onClick={() => guard('companies.delete', () => setPendingDelete(selectedRows.map(target)))}>
+              {t('archive.deleteSelected', 'Delete selected permanently')}
+            </Button>
           </div>
-        )}
+          <div className="table-wrap"><table className="table">
+            <thead><tr><th><input ref={selectAllRef} type="checkbox" checked={allSelected} aria-label={t('archive.selectAll', 'Select all archived companies')} onChange={(event) => setSelected(event.target.checked ? rows.map((row) => row.id) : [])} /></th><th>{t('archive.record')}</th><th>{t('common.city')}</th><th>{t('archive.archivedCol')}</th><th>{t('common.actions')}</th></tr></thead>
+            <tbody>{rows.map((row) => <tr key={row.id}>
+              <td><input type="checkbox" checked={selected.includes(row.id)} aria-label={t('archive.selectNamed', { name: row.name }, 'Select {name}')} onChange={(event) => { const checked = event.target.checked; setSelected((ids) => checked ? [...ids, row.id] : ids.filter((id) => id !== row.id)) }} /></td>
+              <td style={{ fontWeight: 550 }}>{row.name}</td><td className="t-muted">{row.city}</td><td className="t-xs t-muted">{relative(row.at)}</td>
+              <td><div className="row" style={{ gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                <Button size="sm" variant="ghost" icon="backup" onClick={() => guard('companies.archive', () => perform([target(row)], 'restore'))}>{t('archive.restore')}</Button>
+                <Button size="sm" variant="danger" icon="trash" onClick={() => guard('companies.delete', () => setPendingDelete([target(row)]))} aria-label={t('archive.deleteNamed', { name: row.name }, 'Delete {name} permanently')}>{t('archive.delete', 'Delete permanently')}</Button>
+              </div></td>
+            </tr>)}</tbody>
+          </table></div>
+        </>}
       </Card>
+      <ConfirmDialog open={Boolean(pendingDelete)} title={t('archive.deleteTitle', 'Permanently delete archived records?')}
+        body={<><p>{t('archive.deleteBody', { n: pendingDelete?.length ?? 0 }, 'Permanently delete {n} archived record(s), including their stored images and documents? This cannot be undone in the app. Existing backups, exports and local history may still contain information.')}</p><ul>{pendingDelete?.map((row) => <li key={row.id}>{row.name}</li>)}</ul></>}
+        confirmLabel={t('archive.delete', 'Delete permanently')} onCancel={() => setPendingDelete(null)}
+        onConfirm={() => guard('companies.delete', () => { if (pendingDelete) perform(pendingDelete, 'delete') })} />
     </main>
   )
 }

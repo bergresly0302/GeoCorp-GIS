@@ -14,7 +14,8 @@ const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, sessionStorage: dom.window.sessionStorage, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true })
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator })
 window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
-Object.defineProperty(navigator, 'storage', { configurable: true, value: { estimate: async () => ({ usage: 5 * 1024 ** 2, quota: 20 * 1024 ** 2 }) } })
+let persistenceGranted = false
+Object.defineProperty(navigator, 'storage', { configurable: true, value: { estimate: async () => ({ usage: 5 * 1024 ** 2, quota: 20 * 1024 ** 2 }), persisted: async () => persistenceGranted, persist: async () => persistenceGranted } })
 const caches = new Set(['geocorp-shell-current', 'geocorp-shell-old', 'another-app'])
 const removed: string[] = []
 let fail = false
@@ -31,6 +32,11 @@ await click('Offline & storage')
 assert.ok(document.body.textContent?.includes('5.0 MiB / 20.0 MiB'), 'storage values come from the browser')
 assert.ok(document.body.textContent?.includes('no remote sync'))
 assert.ok(!document.body.textContent?.includes('176 MB'), 'sample storage breakdown is removed')
+await click('Request persistent browser storage')
+assert.ok(document.body.textContent?.includes('The browser did not grant persistent storage.'))
+persistenceGranted = true
+await click('Request persistent browser storage')
+assert.ok(document.body.textContent?.includes('Persistent browser storage granted for this site.'))
 await click('Clear app shell cache')
 assert.ok(document.body.textContent?.includes('Offline startup may stop working'))
 await click('Cancel')

@@ -77,6 +77,8 @@ with tempfile.TemporaryDirectory() as tmp:
     project = pathlib.Path(tmp)
     managed = open_project_profile(project)
     assert managed.path == project / 'volume' / PROFILE_FILENAME
+    identity = managed.identity()
+    assert len(identity) == 32 and open_project_profile(project).identity() == identity
     assert managed.replace(0, {'geocorp.records.v1': 'stored'}) == 1
     assert open_project_profile(project).read() == (1, {'geocorp.records.v1': 'stored'})
     with sqlite3.connect(managed.path) as db:

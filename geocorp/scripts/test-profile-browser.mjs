@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
@@ -47,6 +47,13 @@ try {
   assert.equal(await blockedPage.evaluate(() => window.__GEOCORP_PROFILE_BOOT_FAILED__), true)
   assert.equal(await blockedPage.locator('#root').innerText(), '', 'app does not start using browser storage when the volume cannot be read')
   await blocked.close()
+  const noMirror = await browser.newContext({ baseURL: `http://127.0.0.1:${port}` })
+  await noMirror.addInitScript(() => { Object.defineProperty(window, 'indexedDB', { configurable: true, value: { open() { throw new DOMException('Denied', 'SecurityError') } } }) })
+  const noMirrorPage = await noMirror.newPage()
+  await login(noMirrorPage)
+  await noMirrorPage.getByText(/Browser copy failed or is newer/).waitFor()
+  assert.ok(await noMirrorPage.getByText('Project volume active · records auto-save locally').isVisible(), 'a failed browser copy does not turn off project storage')
+  await noMirror.close()
   const ctx = await browser.newContext({ baseURL: `http://127.0.0.1:${port}` })
   let page = await ctx.newPage()
   const errors = []
@@ -65,8 +72,51 @@ try {
   await draft.getByRole('button', { name: 'Create company' }).click()
   await page.waitForURL((url) => /^\/companies\/c-/.test(url.pathname))
   assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('geocorp.records.v1')).companies.some((c) => c.name === 'Volume Company')))
+  await page.getByText('Browser copy saved', { exact: true }).waitFor()
+  const mirrored = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => { const request = indexedDB.open('geocorp-project-browser-mirror-v1', 1); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+    const row = await new Promise((resolve, reject) => { const request = db.transaction('profiles', 'readonly').objectStore('profiles').get(window.__GEOCORP_PROFILE_ID__); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+    db.close(); return row
+  })
+  assert.ok(JSON.parse(mirrored.entries['geocorp.records.v1']).companies.some((company) => company.name === 'Volume Company'), 'browser IndexedDB holds the committed record')
+  await page.goto('/backup', { waitUntil: 'domcontentloaded' })
+  await page.getByRole('button', { name: 'Download browser copy' }).click()
+  const mirrorDialog = page.getByRole('dialog', { name: 'Browser copy of project records' })
+  const downloadPromise = page.waitForEvent('download')
+  await mirrorDialog.getByRole('button', { name: 'Download browser copy' }).click()
+  const download = await downloadPromise
+  const mirrorFile = JSON.parse(await readFile(await download.path(), 'utf8'))
+  assert.equal(mirrorFile.format, 'geocorp-local-record-snapshot')
+  assert.ok(JSON.parse(mirrorFile.entries['geocorp.records.v1']).companies.some((company) => company.name === 'Volume Company'))
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => { const r = indexedDB.open('geocorp-project-browser-mirror-v1', 1); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) })
+    await new Promise((resolve, reject) => { const tx = db.transaction('profiles', 'readwrite'); tx.objectStore('profiles').put({ profileId: '11111111111111111111111111111111', revision: 7, savedAt: new Date().toISOString(), entries: { 'geocorp.records.v1': 'older project copy' } }); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error) }); db.close()
+  })
+  const mirrorCard = page.locator('.card').filter({ hasText: 'Browser copy of project records' })
+  await mirrorCard.getByRole('button', { name: 'Refresh' }).click()
+  await page.locator('#browser-copy-select').selectOption('11111111111111111111111111111111')
+  await mirrorCard.getByRole('button', { name: 'Download browser copy' }).click()
+  const oldCopyDownload = page.waitForEvent('download')
+  await mirrorDialog.getByRole('button', { name: 'Download browser copy' }).click()
+  const oldCopy = JSON.parse(await readFile(await (await oldCopyDownload).path(), 'utf8'))
+  assert.equal(oldCopy.entries['geocorp.records.v1'], 'older project copy', 'a previous project browser copy can be exported independently')
   await page.evaluate(() => localStorage.setItem('geocorp.test.large', 'x'.repeat(7 * 1024 * 1024)))
   assert.equal(await page.evaluate(() => localStorage.getItem('geocorp.test.large').length), 7 * 1024 * 1024, 'project volume can save a value larger than a typical browser localStorage quota')
+  await page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('geocorp.records.v1'))
+    const source = data.companies.find((company) => company.name === 'Volume Company')
+    data.companies.push({ ...source, id: 'test-archive-delete', name: 'Archived Volume Copy', archived: true })
+    localStorage.setItem('geocorp.records.v1', JSON.stringify(data))
+  })
+  await page.goto('/archive', { waitUntil: 'domcontentloaded' })
+  await page.getByRole('checkbox', { name: 'Select Archived Volume Copy' }).check()
+  await page.getByRole('button', { name: 'Delete selected permanently' }).click()
+  const deleteDialog = page.getByRole('dialog', { name: 'Permanently delete archived records?' })
+  await deleteDialog.getByRole('button', { name: 'Delete permanently' }).click()
+  await page.getByText('1 archived record(s) permanently deleted.').waitFor()
+  await page.getByText('Browser copy saved', { exact: true }).waitFor()
+  const mirrorAfterDelete = await page.evaluate(async () => { const db = await new Promise((resolve, reject) => { const r = indexedDB.open('geocorp-project-browser-mirror-v1', 1); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) }); const row = await new Promise((resolve, reject) => { const r = db.transaction('profiles').objectStore('profiles').get(window.__GEOCORP_PROFILE_ID__); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) }); db.close(); return row })
+  assert.ok(!JSON.parse(mirrorAfterDelete.entries['geocorp.records.v1']).companies.some((company) => company.id === 'test-archive-delete'), 'archived deletion is saved in browser copy')
   const browserRecord = await page.evaluate(() => {
     const frame = document.createElement('iframe'); document.body.appendChild(frame)
     const record = frame.contentWindow.localStorage.getItem('geocorp.records.v1'); frame.remove(); return record
@@ -97,6 +147,17 @@ try {
   page = await ctx3.newPage(); await login(page)
   const records = await page.evaluate(() => JSON.parse(localStorage.getItem('geocorp.records.v1')).companies.map((c) => c.name))
   assert.ok(records.includes('Fresh Company') && !records.includes('Stale Company'))
+  await page.getByText('Browser copy saved', { exact: true }).waitFor()
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => { const request = indexedDB.open('geocorp-project-browser-mirror-v1', 1); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+    await new Promise((resolve, reject) => { const tx = db.transaction('profiles', 'readwrite'); const store = tx.objectStore('profiles'); const get = store.get(window.__GEOCORP_PROFILE_ID__); get.onsuccess = () => { const row = get.result; row.revision += 1000; row.entries['geocorp.future'] = 'preserve'; store.put(row) }; tx.oncomplete = resolve; tx.onerror = () => reject(tx.error) })
+    db.close()
+  })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.getByText(/Browser copy failed or is newer/).waitFor()
+  assert.ok(await page.getByText('Project volume active · records auto-save locally').isVisible(), 'mirror conflict does not claim project volume failed')
+  const protectedCopy = await page.evaluate(async () => { const db = await new Promise((resolve, reject) => { const req = indexedDB.open('geocorp-project-browser-mirror-v1', 1); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error) }); const value = await new Promise((resolve, reject) => { const req = db.transaction('profiles').objectStore('profiles').get(window.__GEOCORP_PROFILE_ID__); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error) }); db.close(); return value })
+  assert.equal(protectedCopy.entries['geocorp.future'], 'preserve', 'newer browser copy is not overwritten')
   const unsaved = await openDraft(page, 'Offline Company')
   await stop()
   await unsaved.getByRole('button', { name: 'Create company' }).click()

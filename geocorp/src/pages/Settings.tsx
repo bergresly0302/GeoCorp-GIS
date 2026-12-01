@@ -65,6 +65,15 @@ export function Settings() {
   const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null)
   const [storageLoading, setStorageLoading] = useState(false)
   const [cacheBusy, setCacheBusy] = useState(false)
+  const [persistence, setPersistence] = useState<'unknown' | 'granted' | 'denied' | 'unsupported'>('unknown')
+  const [persistenceBusy, setPersistenceBusy] = useState(false)
+  const requestPersistence = async () => {
+    if (!navigator.storage?.persist) { setPersistence('unsupported'); return }
+    setPersistenceBusy(true)
+    try { setPersistence(await navigator.storage.persist() ? 'granted' : 'denied') }
+    catch { setPersistence('denied') }
+    finally { setPersistenceBusy(false); void refreshStorage() }
+  }
   const refreshStorage = useCallback(async () => {
     setStorageLoading(true)
     try {
@@ -75,6 +84,13 @@ export function Settings() {
     finally { setStorageLoading(false) }
   }, [])
   useEffect(() => { if (section === 'offline' || section === 'about') void refreshStorage() }, [section, refreshStorage])
+  useEffect(() => {
+    if (section !== 'offline') return
+    let mounted = true
+    if (!navigator.storage?.persisted) { setPersistence('unsupported'); return }
+    void navigator.storage.persisted().then((value) => { if (mounted) setPersistence(value ? 'granted' : 'unknown') }).catch(() => { if (mounted) setPersistence('unsupported') })
+    return () => { mounted = false }
+  }, [section])
   const clearShellCache = async () => {
     setCacheBusy(true)
     try {
@@ -464,8 +480,11 @@ export function Settings() {
                     <div className="form-progress"><span style={{ width: `${Math.min(100, storage.usage / storage.quota * 100)}%` }} /></div>
                   </div> : <p className="t-xs t-muted">{storageLoading ? t('settings.measuringStorage', 'Measuring storage…') : t('maps.storageUnavailable', 'Browser storage estimates are unavailable on this device.')}</p>}
                   <p className="t-xs t-muted">{t('maps.storageCaveat', 'Estimates include all data for this site and may change; they are not a guarantee of free disk space or persistent storage.')}</p>
+                  <p className="t-xs t-muted">{t('settings.browserStorageLimits', 'Browser quotas are controlled by the browser and device. Requesting persistent storage may reduce automatic eviction, but does not increase the company registry limit or protect against clearing site data.')}</p>
+                  <p className="t-xs" role="status">{persistence === 'granted' ? t('settings.persistenceGranted', 'Persistent browser storage granted for this site.') : persistence === 'denied' ? t('settings.persistenceDenied', 'The browser did not grant persistent storage.') : persistence === 'unsupported' ? t('settings.persistenceUnsupported', 'This browser does not offer a persistent-storage request.') : t('settings.persistenceUnknown', 'Persistent browser storage is not granted.')}</p>
                   <div className="row" style={{ gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
                     <Button variant="secondary" icon="trash" disabled={cacheBusy || !('caches' in window)} onClick={() => guard('settings.map.manage', () => setConfirmClear(true))}>{t('settings.clearShellCache', 'Clear app shell cache')}</Button>
+                    <Button variant="secondary" icon="database" loading={persistenceBusy} disabled={persistence === 'granted' || persistence === 'unsupported'} onClick={() => void requestPersistence()}>{t('settings.requestPersistence', 'Request persistent browser storage')}</Button>
                     <Button variant="ghost" icon="refresh" loading={storageLoading} onClick={() => void refreshStorage()}>{t('maps.storageRefresh', 'Refresh')}</Button>
                   </div>
                 </div>

@@ -5,6 +5,9 @@
   let failed = false
   let badge
   let activeBadge
+  let mirrorBadge
+  let mirrorState = 'pending'
+  let mirrorDetail = ''
   const isArabic = () => document.documentElement.lang === 'ar'
   const activeText = () => isArabic() ? 'وحدة تخزين المشروع نشطة · تُحفظ السجلات محليًا تلقائيًا' : 'Project volume active · records auto-save locally'
   function showProblem(message, arabic) {
@@ -37,10 +40,74 @@
   window.__GEOCORP_PROFILE_MODE__ = true
   try {
     const snapshot = request('GET')
-    if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || !snapshot.entries || typeof snapshot.entries !== 'object' || Array.isArray(snapshot.entries)) throw new Error('invalid')
+    if (!/^[0-9a-f]{32}$/.test(snapshot.profileId) || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || !snapshot.entries || typeof snapshot.entries !== 'object' || Array.isArray(snapshot.entries)) throw new Error('invalid')
     let revision = snapshot.revision
+    window.__GEOCORP_PROFILE_ID__ = snapshot.profileId
     const entries = new Map(Object.entries(snapshot.entries))
     for (const [key, value] of entries) if (!key.startsWith('geocorp.') || typeof value !== 'string') throw new Error('invalid')
+    // A second, asynchronous browser copy. It is not part of the volume
+    // transaction: the visible state distinguishes queued, saved and failed.
+    let mirrorDbPromise
+    let mirrorQueue = Promise.resolve()
+    let mirrorTimer
+    function mirrorText() {
+      const ar = isArabic()
+      if (mirrorState === 'saved') return ar ? 'نسخة المتصفح محفوظة' : 'Browser copy saved'
+      if (mirrorState === 'pending') return ar ? 'جارٍ حفظ نسخة المتصفح…' : 'Saving browser copy…'
+      return ar ? 'تعذر حفظ نسخة المتصفح أو توجد نسخة أحدث. وحدة المشروع مستقلة؛ تحقق من مساحة المتصفح واحتفظ بنسخة احتياطية.' : 'Browser copy failed or is newer. Project volume is separate; check browser storage and keep a backup.'
+    }
+    function renderMirror() {
+      if (!mirrorBadge) return
+      mirrorBadge.textContent = mirrorText()
+      mirrorBadge.setAttribute('role', mirrorState === 'failed' ? 'alert' : 'status')
+      mirrorBadge.style.background = mirrorState === 'failed' ? '#991b1b' : mirrorState === 'pending' ? '#92400e' : '#1e3a8a'
+      mirrorBadge.title = mirrorDetail
+    }
+    function openMirror() {
+      if (!mirrorDbPromise) mirrorDbPromise = new Promise((resolve, reject) => {
+        const request = indexedDB.open('geocorp-project-browser-mirror-v1', 1)
+        request.onupgradeneeded = () => request.result.createObjectStore('profiles', { keyPath: 'profileId' })
+        request.onsuccess = () => { const db = request.result; db.onversionchange = () => { db.close(); mirrorDbPromise = undefined }; resolve(db) }
+        request.onerror = () => reject(request.error || new Error('Browser database unavailable'))
+        request.onblocked = () => reject(new Error('Browser database blocked'))
+      }).catch((error) => { mirrorDbPromise = undefined; throw error })
+      return mirrorDbPromise
+    }
+    const sortedEntries = (data) => Object.fromEntries(Object.entries(data).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+    function saveMirror(rev, data) {
+      return openMirror().then((db) => new Promise((resolve, reject) => {
+        const tx = db.transaction('profiles', 'readwrite')
+        const store = tx.objectStore('profiles')
+        let conflict = false
+        const existing = store.get(snapshot.profileId)
+        existing.onsuccess = () => {
+          const old = existing.result
+          if (old && (!Number.isSafeInteger(old.revision) || !old.entries || typeof old.entries !== 'object' || Array.isArray(old.entries) || old.revision > rev || (old.revision === rev && JSON.stringify(sortedEntries(old.entries)) !== JSON.stringify(sortedEntries(data))))) {
+            conflict = true; tx.abort(); return
+          }
+          store.put({ profileId: snapshot.profileId, revision: rev, entries: data, savedAt: new Date().toISOString() })
+        }
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error || new Error('Browser copy failed'))
+        tx.onabort = () => reject(new Error(conflict ? 'A newer or different browser copy was preserved' : 'Browser copy failed'))
+      }))
+    }
+    function scheduleMirror() {
+      mirrorState = 'pending'; mirrorDetail = ''; renderMirror()
+      clearTimeout(mirrorTimer)
+      mirrorTimer = setTimeout(() => {
+        const rev = revision
+        const data = Object.fromEntries(entries)
+        mirrorQueue = mirrorQueue.catch(() => {}).then(() => saveMirror(rev, data)).then(() => {
+          // A later volume commit may already be awaiting its own mirror write.
+          if (rev === revision) { mirrorState = 'saved'; mirrorDetail = ''; renderMirror() }
+        }).catch((error) => {
+          mirrorState = 'failed'; mirrorDetail = String(error?.message || error); renderMirror()
+        })
+      }, 250)
+    }
+    scheduleMirror()
+    window.addEventListener('beforeunload', (event) => { if (mirrorState !== 'saved') { event.preventDefault(); event.returnValue = '' } })
     const storage = {
       get length() { return entries.size },
       key(index) { return Array.from(entries.keys())[Number(index)] ?? null },
@@ -61,7 +128,8 @@
         if (!Number.isSafeInteger(reply.revision) || reply.revision !== revision + 1) throw new Error('invalid')
         revision = reply.revision
         if (value === null) entries.delete(key); else entries.set(key, value)
-        if (key === 'geocorp.lang.v1' && activeBadge) activeBadge.textContent = value === 'ar' ? 'وحدة تخزين المشروع نشطة · تُحفظ السجلات محليًا تلقائيًا' : 'Project volume active · records auto-save locally'
+        scheduleMirror()
+        if (key === 'geocorp.lang.v1') { if (activeBadge) activeBadge.textContent = value === 'ar' ? 'وحدة تخزين المشروع نشطة · تُحفظ السجلات محليًا تلقائيًا' : 'Project volume active · records auto-save locally'; renderMirror() }
       } catch (error) {
         saveFailed()
         throw new DOMException('Project volume write failed or changed elsewhere', 'InvalidStateError')
@@ -85,6 +153,10 @@
       label.textContent = activeText()
       label.style.cssText = 'position:fixed;bottom:8px;right:8px;z-index:1000;background:#065f46;color:white;padding:5px 9px;border-radius:6px;font:12px sans-serif;pointer-events:none'
       document.body.appendChild(label)
+      mirrorBadge = document.createElement('div')
+      mirrorBadge.style.cssText = 'position:fixed;bottom:38px;right:8px;z-index:1000;color:white;padding:5px 9px;border-radius:6px;font:12px sans-serif;max-width:min(90vw, 420px)'
+      document.body.appendChild(mirrorBadge)
+      renderMirror()
     }, { once: true })
   } catch (error) {
     window.__GEOCORP_PROFILE_BOOT_FAILED__ = true

@@ -246,6 +246,7 @@ interface Store {
   restoreCompanies: (snapshot: Company[]) => void
   archiveCompany: (id: string) => void
   restoreCompany: (id: string) => void
+  commitArchiveAction: (targets: { id: string; snapshot: string }[], mode: 'delete' | 'restore') => ArchiveActionResult
   duplicateCompany: (id: string) => void
   categories: Category[]
   addCategory: (draft: { name: string; description?: string; color: string; icon: Category['icon'] }) => Category
@@ -295,6 +296,7 @@ interface Store {
 }
 
 export type FieldDraftResult = { ok: true; fields: CustomFieldDef[] } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
+export type ArchiveActionResult = { ok: true; count: number } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
 export type CompanySaveResult = { ok: true; company: Company } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
 
 export type NotificationAction =
@@ -857,6 +859,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
+  /** Checked archive mutations: never report deletion/restoration before storage commits. */
+  const commitArchiveAction = useCallback((targets: { id: string; snapshot: string }[], mode: 'delete' | 'restore'): ArchiveActionResult => {
+    const permission = mode === 'delete' ? 'companies.delete' : 'companies.archive'
+    if (!getSession() || !permissionsFor(readActor(), rolesRef.current).has(permission)) return { ok: false, reason: 'denied' }
+    if (!targets.length || new Set(targets.map((target) => target.id)).size !== targets.length) return { ok: false, reason: 'invalid' }
+    const current = companiesRef.current
+    for (const target of targets) {
+      const company = current.find((item) => item.id === target.id)
+      if (!company || !company.archived || JSON.stringify(company) !== target.snapshot) return { ok: false, reason: 'stale' }
+    }
+    const ids = new Set(targets.map((target) => target.id))
+    const now = new Date().toISOString()
+    const next = mode === 'delete' ? current.filter((company) => !ids.has(company.id))
+      : current.map((company) => ids.has(company.id) ? { ...company, archived: false, updatedAt: now, syncState: 'pending' as const } : company)
+    try {
+      const raw = localStorage.getItem(DATA_KEY)
+      if (dataBlocked.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
+      const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
+      if (JSON.stringify(stored.companies) !== JSON.stringify(current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
+      const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
+      localStorage.setItem(DATA_KEY, serialized)
+      dataToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    companiesRef.current = next
+    setCompanies(next)
+    return { ok: true, count: targets.length }
+  }, [])
+
   const duplicateCompany = useCallback((id: string) => {
     setCompanies((prev) => {
       const src = prev.find((c) => c.id === id)
@@ -1061,6 +1091,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       restoreCompanies,
       archiveCompany,
       restoreCompany,
+      commitArchiveAction,
       duplicateCompany,
       categories: categoryList.map((cat) => ({
         ...cat,
@@ -1100,7 +1131,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       canAny: (codes: PermissionCode[]) => canAny(actor, codes, roles),
     }),
     [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, companies, updateCompany, saveCompanyForm, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
-      archiveCompany, restoreCompany, duplicateCompany, pendingCount, conflictCount, form, formVersions, publishForm, restoreFormVersion, fieldDefs,
+      archiveCompany, restoreCompany, commitArchiveAction, duplicateCompany, pendingCount, conflictCount, form, formVersions, publishForm, restoreFormVersion, fieldDefs,
       addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden, applyFieldDesign, applyFieldDraft,
       setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, applyInterfaceDesign, notifications, markAllRead, clearNotification, pushNotification, pendingUsers, reviewAccount, syncNow,
       actor, roles, setRolePermissions, permissions],

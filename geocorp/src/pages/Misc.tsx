@@ -21,6 +21,7 @@ import {
 } from '../lib/rasterLayers'
 import { downloadBlob } from '../lib/dataExchange'
 import { createRecordSnapshot } from '../lib/recordSnapshot'
+import { listBrowserMirrors, readBrowserMirror } from '../lib/browserMirror'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerRowControls } from '../components/map/LayerRowControls'
 import { clearSelectedLayer } from '../lib/layerSelection'
@@ -527,6 +528,26 @@ export function Backup() {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const [confirmSnapshot, setConfirmSnapshot] = useState(false)
+  const [confirmMirror, setConfirmMirror] = useState(false)
+  const [mirrorList, setMirrorList] = useState<Awaited<ReturnType<typeof listBrowserMirrors>>>([])
+  const [mirrorSelection, setMirrorSelection] = useState(window.__GEOCORP_PROFILE_ID__ ?? '')
+  const refreshMirrors = async () => {
+    try { const copies = await listBrowserMirrors(); setMirrorList(copies); setMirrorSelection((current) => copies.some((copy) => copy.profileId === current) ? current : copies[0]?.profileId ?? '') }
+    catch { toast(t('backup.mirrorFailed', 'Could not read the browser copy. No records were changed.'), 'error') }
+  }
+  useEffect(() => { if (window.__GEOCORP_PROFILE_MODE__) void refreshMirrors() }, [])
+  const exportMirror = async () => {
+    setBusy(true)
+    try {
+      if (!mirrorSelection) throw new Error('No browser copy selected')
+      const mirror = await readBrowserMirror(mirrorSelection)
+      const snapshot = { format: 'geocorp-local-record-snapshot', version: 1, createdAt: mirror.savedAt,
+        entries: mirror.entries, excludes: ['Session tokens', 'IndexedDB and origin-private files, including imported maps', 'Caches, bundled and externally referenced assets'], browserMirrorRevision: mirror.revision }
+      downloadBlob(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }), `geocorp-browser-copy-${mirror.savedAt.slice(0, 10)}.json`)
+      toast(t('backup.mirrorDownloaded', 'Browser-copy download started. Check your downloads; it may be older than the project volume.'), 'info')
+    } catch { toast(t('backup.mirrorFailed', 'Could not read the browser copy. No records were changed.'), 'error') }
+    finally { setBusy(false) }
+  }
   const saveSnapshot = async () => {
     setBusy(true)
     try {
@@ -562,6 +583,16 @@ export function Backup() {
           <div><Button variant="primary" icon="download" loading={busy} onClick={() => guard('backup.create', () => setConfirmSnapshot(true))}>{t('backup.snapshotAction', 'Save record snapshot')}</Button></div>
         </div>
       </Card>
+      {window.__GEOCORP_PROFILE_MODE__ && <Card title={t('backup.mirrorTitle', 'Browser copy of project records')}>
+        <div className="stack-3"><p className="t-sm">{t('backup.mirrorScope', 'Download the last browser copy independently of the project file. It can lag behind the project volume and excludes imported maps. It is unencrypted and may contain passwords and private data.')}</p>
+          <label className="t-sm" htmlFor="browser-copy-select">{t('backup.mirrorSelect', 'Choose a browser copy')}</label>
+          <select id="browser-copy-select" className="select" value={mirrorSelection} onChange={(event) => setMirrorSelection(event.target.value)}>
+            {mirrorList.length === 0 && <option value="">{t('backup.mirrorNone', 'No browser copies found yet')}</option>}
+            {mirrorList.map((copy) => <option key={copy.profileId} value={copy.profileId}>{copy.profileId === window.__GEOCORP_PROFILE_ID__ ? t('backup.mirrorCurrent', 'Current project') : t('backup.mirrorOther', 'Other project')} · {copy.profileId.slice(0, 8)} · {copy.savedAt} · r{copy.revision}</option>)}
+          </select>
+          <div className="row" style={{ gap: 'var(--sp-2)', flexWrap: 'wrap' }}><Button variant="secondary" icon="download" disabled={!mirrorSelection} loading={busy} onClick={() => guard('backup.create', () => setConfirmMirror(true))}>{t('backup.mirrorAction', 'Download browser copy')}</Button><Button variant="ghost" icon="refresh" onClick={() => void refreshMirrors()}>{t('maps.storageRefresh', 'Refresh')}</Button></div>
+        </div>
+      </Card>}
       <Card title={t('backup.unavailableTitle', 'Backup and restore unavailable')}>
         <div className="stack-3">
           <p className="t-sm" role="status">{t('backup.unavailableBody', 'This local demo does not yet create or restore complete backups. Automatic backups, encryption and verification are not available. Do not rely on this screen to protect your data.')}</p>
@@ -569,6 +600,10 @@ export function Backup() {
           <div><Button variant="secondary" icon="download" onClick={() => navigate('/import-export')}>{t('nav.importExport')}</Button></div>
         </div>
       </Card>
+      <ConfirmDialog open={confirmMirror} title={t('backup.mirrorTitle', 'Browser copy of project records')}
+        body={t('backup.mirrorScope', 'Download the last browser copy independently of the project file. It can lag behind the project volume and excludes imported maps. It is unencrypted and may contain passwords and private data.')}
+        confirmLabel={t('backup.mirrorAction', 'Download browser copy')} tone="primary" onCancel={() => setConfirmMirror(false)}
+        onConfirm={() => guard('backup.create', () => { setConfirmMirror(false); if (!busy) void exportMirror() })} />
       <ConfirmDialog open={confirmSnapshot} title={t('backup.snapshotConfirmTitle', 'Save unencrypted local records?')}
         body={t('backup.snapshotConfirmBody', 'The file may contain passwords, personal data and private messages. Anyone who can read it can see them. This manual snapshot does not replace automatic storage or a complete backup.')}
         confirmLabel={t('backup.snapshotAction', 'Save record snapshot')} tone="primary" onCancel={() => setConfirmSnapshot(false)}

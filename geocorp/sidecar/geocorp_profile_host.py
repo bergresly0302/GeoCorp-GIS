@@ -41,6 +41,7 @@ def migrate_snapshot(store, source):
 
 
 def make_handler(store, token, map_path=None, map_layer=None):
+    profile_id = store.identity()
     if map_path is not None:
         stat = map_path.stat()
         map_fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
@@ -89,7 +90,7 @@ def make_handler(store, token, map_path=None, map_layer=None):
                 if not self.auth(): return self.send_error(403)
                 try:
                     revision, entries = store.read()
-                    return self.reply(200, {'revision': revision, 'entries': entries})
+                    return self.reply(200, {'revision': revision, 'entries': entries, 'profileId': profile_id})
                 except ProfileError:
                     return self.reply(503, {'error': 'profile unavailable'})
             if path.startswith('/api/sidecar/') and map_path is not None and map_layer is not None:
@@ -138,6 +139,10 @@ def make_handler(store, token, map_path=None, map_layer=None):
                 return self.reply(409, {'error': 'profile changed elsewhere'})
             except (ProfileError, ValueError, UnicodeError, OSError):
                 return self.reply(503, {'error': 'profile write failed'})
+
+        def handle(self):
+            try: super().handle()
+            except (BrokenPipeError, ConnectionResetError): pass
 
         def log_message(self, *_args):
             pass

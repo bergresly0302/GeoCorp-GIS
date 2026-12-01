@@ -6,6 +6,7 @@ normalized or discarded. Browser data is imported only by explicit host action.
 import os
 import pathlib
 import sqlite3
+import uuid
 
 PROFILE_FILENAME = 'geocorp-profile.sqlite3'
 FORMAT = 'geocorp-record-profile-v1'
@@ -93,6 +94,28 @@ class ProfileStore:
         if not row or row[0] != FORMAT or not isinstance(row[1], int) or row[1] < 0:
             raise ProfileError('Unrecognized or damaged profile')
         return row[1]
+
+    def identity(self):
+        """Stable identifier for independent browser mirrors; never regenerate a bad identity."""
+        db = self._connect()
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            self._revision(db)
+            db.execute('CREATE TABLE IF NOT EXISTS volume_identity (id INTEGER PRIMARY KEY CHECK(id = 1), value TEXT NOT NULL)')
+            rows = db.execute('SELECT id, value FROM volume_identity').fetchall()
+            if not rows:
+                value = uuid.uuid4().hex
+                db.execute('INSERT INTO volume_identity VALUES (1, ?)', (value,))
+            elif len(rows) == 1 and rows[0][0] == 1 and isinstance(rows[0][1], str) and len(rows[0][1]) == 32 and all(c in '0123456789abcdef' for c in rows[0][1]):
+                value = rows[0][1]
+            else:
+                raise ProfileError('Invalid volume identity')
+            db.commit()
+            return value
+        except sqlite3.Error as exc:
+            raise ProfileError('Could not open volume identity') from exc
+        finally:
+            db.close()
 
     def current_revision(self):
         db = self._connect()
