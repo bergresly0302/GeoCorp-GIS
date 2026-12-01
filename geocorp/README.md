@@ -338,7 +338,9 @@ guarantee of available disk space.
 
 **Settings → Interface studio** offers an isolated preview and draft/apply flow
 for standard button height, shared card padding, table row spacing, and sidebar
-link visibility and ordering within groups. Small/large buttons, flush cards and
+link visibility, pinning and ordering within groups. The same navigation draft is
+also available from **Settings → Navigation**. Pinned destinations appear at the
+top of the sidebar only when visible and permitted for the signed-in role. Small/large buttons, flush cards and
 explicit compact tables keep their own layouts. Dashboard and Settings links
 cannot be hidden. Hiding a navigation link is not an access control: existing
 route and action permissions still apply. Applying the studio settings requires
@@ -499,14 +501,16 @@ Field authoring is not confined to the Form Builder. The create/edit panel gener
 itself from an ordered definition list (`lib/customFields.ts`, persisted as
 `geocorp.fields.v1`) and exposes an inline **Fields in this form** manager:
 
-- **+ Add field** — name it, pick one of 20 types, mark it required, add help text and,
-  for choice types, type the first options. It appears in the form immediately.
-- **Rename / reorder / hide** any field, including built-ins — a rename keeps every
-  stored value because values are addressed by the immutable field key.
-- **Remove** a user-defined field: the definition and its values are deleted together.
-  Built-ins can be hidden but not removed, so a record can never lose its core data.
-- **Add option** on `select` / `radio` / `multiselect` fields, in the create panel *and*
-  on a saved record — the option is written back to the definition and offered next time.
+- **+ Add field** — name it, select a type, set its section, width, help text and
+  required status, and enter initial options for choices.
+- **Rename, reorder, hide, mark required or remove** definitions in a draft. Drag a
+  row, use its arrow buttons, or press Alt and an arrow key while focused on a row
+  control. Name stays visible and required. Removing a definition does not erase
+  saved company values. Restore resets presentation defaults, not field membership.
+- **Apply** writes the draft on this device; **Discard** restores the last saved
+  definitions. A conflicting field update or storage failure prevents applying and
+  leaves the draft open. Company changes cannot be saved while a field draft is
+  pending. Option/category management outside the field manager remains separate.
 
 The same definitions drive the details panel, validation, export columns (one column
 per user field, labelled the user's way) and import auto-mapping. Custom password and private fields are excluded from exports, including the combined custom-fields column. Custom values without a current field definition are also excluded because their privacy cannot be determined; they remain on the local record. The built-in company `password` field is masked in the UI and excluded from exports by default. It can be explicitly selected for export, in which case it is written in plain text. Image naming also excludes it by default; selecting it can reveal it in filenames. Authoring is permission-enforced —
@@ -577,6 +581,12 @@ button still copies the archive into browser-managed storage. Both paths current
 support raster JPEG/PNG/WebP MBTiles only, not vector MBTiles. Validation can scan
 tables, so a dense archive may take considerable time. Browser, OS and disk behavior
 may prevent access or limit performance. A dense 200 GB dataset has **not** been tested or certified. The optional read-only sidecar described below is a separate local path; it does not expose an arbitrary path API.
+
+The company create/edit form writes the registry before reporting success and
+keeps the draft open on storage failure or a detected stale registry/record. The
+check is best-effort browser-local protection, not a database transaction or a
+substitute for backup. Other legacy editing and import paths do not all use this
+confirmed-save path.
 
 New and edited records are marked pending; the local demo does not connect to a sync
 server and Sync now no longer marks them synchronized. The queue/conflict examples on

@@ -47,9 +47,19 @@ export function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () 
   const groups = navGroups
     .map((g) => ({ ...g, items: orderNavigation(g.items.filter((i) => (!['/users', '/social-admin'].includes(i.to) || actor.roleId === 'admin') && !interfaceDesign.hiddenRoutes.includes(i.to) && canAny(i.permissions as never[])), interfaceDesign.navOrder[g.id] ?? []) }))
     .filter((g) => g.items.length > 0)
+  const eligible = groups.flatMap((group) => group.items)
+  const pinned = interfaceDesign.pinnedRoutes.flatMap((route) => {
+    const item = eligible.find((entry) => entry.to === route)
+    return item ? [item] : []
+  })
+  const unpinnedGroups = groups.map((group) => ({ ...group, items: group.items.filter((item) => !interfaceDesign.pinnedRoutes.includes(item.to)) })).filter((group) => group.items.length > 0)
   return (
     <nav className="sidebar__nav" aria-label={t('nav.overview', 'Main navigation')}>
-      {groups.map((group) => (
+      {pinned.length > 0 && <div className="nav-group">
+        <div className="nav-group__label">{t('studio.pinned')}</div><div className="nav-group__divider" />
+        {pinned.map((item) => <NavRow key={item.to} item={item} pending={pendingCount} conflicts={conflictCount} pendingUsers={pendingUsers} unreadMessages={unreadMessages} collapsed={collapsed} onNavigate={onNavigate} />)}
+      </div>}
+      {unpinnedGroups.map((group) => (
         <div key={group.id} className="nav-group">
           <div className="nav-group__label">{t(group.i18n, group.label)}</div>
           <div className="nav-group__divider" />

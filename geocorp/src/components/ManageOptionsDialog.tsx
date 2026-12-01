@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Button, Modal, useToast } from './ui/primitives'
 import { Icon } from './ui/Icon'
 import { useStore } from '../lib/store'
-import { optionUsage, type CustomFieldDef } from '../lib/customFields'
+import { displayFieldLabel, optionUsage, type CustomFieldDef } from '../lib/customFields'
 import { useT } from '../lib/i18n'
 
 /**
@@ -67,7 +67,7 @@ export function ManageOptionsDialog({
       return
     }
     onSave(cleaned)
-    toast(t('options.saved').replace('{field}', t(`field.${def.key}`, def.label)))
+    toast(t('options.saved').replace('{field}', displayFieldLabel(def, (key, fallback) => t(key, fallback))))
     onClose()
   }
 
@@ -81,7 +81,7 @@ export function ManageOptionsDialog({
       onClose={onClose}
       size="md"
       title={t('options.title')}
-      description={t('options.subtitle').replace('{field}', t(`field.${def.key}`, def.label))}
+      description={t('options.subtitle').replace('{field}', displayFieldLabel(def, (key, fallback) => t(key, fallback)))}
       footer={
         confirming ? (
           <>

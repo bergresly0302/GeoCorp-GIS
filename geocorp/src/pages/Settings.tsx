@@ -26,11 +26,12 @@ function readOrganization(): OrgProfile {
   } catch { return { ...DEFAULT_ORG } }
 }
 
-type Section = 'appearance' | 'interface' | 'formLayout' | 'organization' | 'offline' | 'notifications' | 'security' | 'about'
+type Section = 'appearance' | 'interface' | 'navigation' | 'formLayout' | 'organization' | 'offline' | 'notifications' | 'security' | 'about'
 
 const sections: { id: Section; label: string; i18n: string; icon: Parameters<typeof Icon>[0]['name'] }[] = [
   { id: 'appearance', label: 'Appearance', i18n: 'settings.appearance', icon: 'sun' },
   { id: 'interface', label: 'Interface studio', i18n: 'studio.title', icon: 'grid' },
+  { id: 'navigation', label: 'Navigation', i18n: 'studio.navigation', icon: 'list' },
   { id: 'formLayout', label: 'Form layout', i18n: 'settings.formLayout', icon: 'grid' },
   { id: 'organization', label: 'Organization', i18n: 'settings.organization', icon: 'building' },
   { id: 'offline', label: 'Offline & storage', i18n: 'settings.offline', icon: 'database' },
@@ -287,7 +288,7 @@ export function Settings() {
             </>
           )}
 
-          <div hidden={section !== 'interface'} className="designer-container"><InterfaceStudio /></div>
+          <div hidden={section !== 'interface' && section !== 'navigation'} className="designer-container"><InterfaceStudio navigationOnly={section === 'navigation'} /></div>
 
           <div hidden={section !== 'formLayout'} className="stack-5 designer-container">
               <CompanyFormDesigner />

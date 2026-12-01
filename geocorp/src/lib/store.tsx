@@ -226,7 +226,7 @@ interface Store {
   appearance: AppearanceSettings
   setAppearance: (patch: Partial<AppearanceSettings>) => void
   interfaceDesign: InterfaceDesign
-  applyInterfaceDesign: (design: InterfaceDesign) => void
+  applyInterfaceDesign: (design: InterfaceDesign) => { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' }
 
   /* connectivity */
   online: boolean
@@ -237,6 +237,7 @@ interface Store {
   /* data */
   companies: Company[]
   updateCompany: (id: string, patch: Partial<Company>) => void
+  saveCompanyForm: (input: Partial<Company>, expected?: { id: string; snapshot: string }) => CompanySaveResult
   saveCompanyDocuments: (id: string, change: { add: AttachedFile } | { removeId: string }) => boolean
   addPhoto: (id: string, photo: AttachedFile) => void
   removePhoto: (id: string, photoId: string) => void
@@ -270,6 +271,7 @@ interface Store {
   removeOption: (fieldId: string, option: string) => void
   setFieldHidden: (id: string, hidden: boolean) => void
   applyFieldDesign: (draft: CustomFieldDef[]) => void
+  applyFieldDraft: (baseline: CustomFieldDef[], draft: CustomFieldDef[]) => FieldDraftResult
 
   /* access control */
   actor: Actor
@@ -291,6 +293,9 @@ interface Store {
   /** Approve or reject a pending registration; keeps bell notifications in step. */
   reviewAccount: (accountId: string, decision: 'approve' | 'reject') => { ok: boolean; name?: string }
 }
+
+export type FieldDraftResult = { ok: true; fields: CustomFieldDef[] } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
+export type CompanySaveResult = { ok: true; company: Company } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
 
 export type NotificationAction =
   | { kind: 'account-approval'; accountId: string; name: string; email: string; roleId: string }
@@ -332,9 +337,71 @@ export const useStore = () => {
   return ctx
 }
 
+/** Construct the same normalized company for regular imports and confirmed form saves. */
+function makeCompany(input: Partial<Company>, actorSnapshot: Actor, id: string): Company {
+  return normalizeCompany({
+      id,
+      name: input.name || 'Untitled company',
+      categoryId: input.categoryId || 'technology',
+      statusId: input.statusId || 'active',
+      country: input.country || '',
+      region: input.region || '',
+      city: input.city || '',
+      address: input.address || '',
+      lat: input.lat ?? null,
+      lng: input.lng ?? null,
+      phone: input.phone || '',
+      email: input.email || '',
+      website: input.website || '',
+      employees: input.employees ?? 0,
+      revenue: input.revenue ?? 0,
+      description: input.description || '',
+      tags: input.tags || [],
+      contacts: input.contacts || [],
+      formVersion: 3,
+      syncState: 'pending',
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      createdBy: actorSnapshot.name,
+      healthScore: 60,
+      photos: input.photos ?? [],
+      primaryPhotoId: input.primaryPhotoId ?? null,
+      documents: input.documents ?? [],
+      recordVersion: 1,
+      customFields: input.customFields ?? {},
+      summary: input.summary || '',
+      governorate: input.governorate || '',
+      port: input.port || '',
+      ipAddress: input.ipAddress || '',
+      username: input.username || '',
+      password: input.password || '',
+      importance: input.importance || '',
+      type: input.type || '',
+      note: input.note || '',
+      number: input.number || '',
+      serialNumber: input.serialNumber || '',
+      registerCode: input.registerCode || '',
+      logo: input.logo ?? null,
+    }, id)
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const toast = useToast()
   const [prefs, setPrefs] = useState<Prefs>(readPrefs)
+  const prefsRef = useRef(prefs)
+  prefsRef.current = prefs
+  const prefsToken = useRef<string | null | undefined>(undefined)
+  const prefsBlocked = useRef(false)
+  if (prefsToken.current === undefined && !prefsBlocked.current) {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY)
+      prefsToken.current = raw
+      if (raw !== null) {
+        const parsed: unknown = JSON.parse(raw)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) prefsBlocked.current = true
+      }
+    } catch { prefsBlocked.current = true }
+  }
   const [online, setOnlineState] = useState(() => navigator.onLine)
   const syncing = false
   const lastSyncAt: string | null = null
@@ -363,6 +430,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const formRef = useRef(form)
   formRef.current = form
   const [fieldDefs, setFieldDefs] = useState<CustomFieldDef[]>(readFields)
+  const fieldToken = useRef<string | null | undefined>(undefined)
+  const fieldsBlocked = useRef(false)
+  if (fieldToken.current === undefined && !fieldsBlocked.current) {
+    try {
+      const raw = localStorage.getItem(FIELD_KEY)
+      fieldToken.current = raw
+      if (raw !== null) {
+        const parsed: unknown = JSON.parse(raw)
+        if (!Array.isArray(parsed) || !parsed.length || parsed.some((d) => !d || typeof d.id !== 'string' || typeof d.key !== 'string')) fieldsBlocked.current = true
+      }
+    } catch { fieldsBlocked.current = true }
+  }
+  const fieldDefsRef = useRef(fieldDefs)
+  fieldDefsRef.current = fieldDefs
   const companiesRef = useRef<Company[]>(companies)
   const lastPersistedCompanies = useRef<Company[]>(companies)
   useEffect(() => { companiesRef.current = companies }, [companies])
@@ -378,17 +459,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const raw = localStorage.getItem(NOTIFICATIONS_KEY)
       if (raw) {
         const parsed = JSON.parse(raw) as NotificationItem[]
-        if (Array.isArray(parsed)) return parsed
+        if (Array.isArray(parsed)) {
+          // Remove only the four exact legacy sample notifications, not real events.
+          const samples = new Map([
+            ['n1', 'Conflict requires review'], ['n2', 'Import completed'],
+            ['n3', 'Backup verified'], ['n4', 'Storage warning'],
+          ])
+          return parsed.filter((item) => samples.get(item.id) !== item.title)
+        }
       }
     } catch {
       /* private mode — fall through to seeds */
     }
-    return [
-      { id: 'n1', title: 'Conflict requires review', body: 'MediCore Labs has 2 conflicting field edits.', at: '2026-11-22T09:10:00Z', read: false },
-      { id: 'n2', title: 'Import completed', body: '128 records imported into Companies with 3 skipped.', at: '2026-11-22T07:40:00Z', read: false },
-      { id: 'n3', title: 'Backup verified', body: 'Overnight backup of Acme Holding passed checksum verification.', at: '2026-11-21T02:00:00Z', read: false },
-      { id: 'n4', title: 'Storage warning', body: 'Offline map storage is at 78% of the device quota.', at: '2026-11-20T19:15:00Z', read: true },
-    ]
+    // No synthetic backup, import or conflict events: only actual local events
+    // should appear in the notification centre.
+    return []
   })
   useEffect(() => {
     try {
@@ -436,11 +521,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     el.dataset.uiCards = prefs.interfaceDesign.cardSpacing
     el.dataset.uiTables = prefs.interfaceDesign.tableSpacing
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+      if (prefsBlocked.current || localStorage.getItem(PREFS_KEY) !== prefsToken.current) {
+        prefsBlocked.current = true
+        toast(tx('settings.prefsStale', 'Preferences changed elsewhere or cannot be read. Reload before editing; no overwrite was made.'), 'warning')
+        return
+      }
+      const serialized = JSON.stringify(prefs)
+      localStorage.setItem(PREFS_KEY, serialized)
+      prefsToken.current = serialized
     } catch {
-      /* storage may be unavailable — preferences stay in memory */
+      toast(tx('settings.prefsStorage', 'Preferences could not be saved on this device.'), 'error')
     }
-  }, [prefs, resolvedTheme])
+  }, [prefs, resolvedTheme, toast])
 
   useEffect(() => {
     try {
@@ -479,11 +571,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(FIELD_KEY, JSON.stringify(fieldDefs))
+      if (fieldsBlocked.current || localStorage.getItem(FIELD_KEY) !== fieldToken.current) {
+        fieldsBlocked.current = true
+        toast(tx('fields.storageStale', 'Field definitions changed elsewhere or cannot be read. Reload before editing; no overwrite was made.'), 'warning')
+        return
+      }
+      const serialized = JSON.stringify(fieldDefs)
+      localStorage.setItem(FIELD_KEY, serialized)
+      fieldToken.current = serialized
     } catch {
-      /* quota exceeded — definitions stay in memory for this session */
+      toast(tx('fields.storageFailed', 'Field definitions could not be saved on this device.'), 'error')
     }
-  }, [fieldDefs])
+  }, [fieldDefs, toast])
 
   useEffect(() => {
     try {
@@ -657,49 +756,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const createCompany = useCallback((input: Partial<Company>, opts?: { silent?: boolean }) => {
     const actorSnapshot = actorRef.current
     const id = `c-${Math.floor(Math.random() * 9000) + 1000}`
-    const company: Company = normalizeCompany({
-      id,
-      name: input.name || 'Untitled company',
-      categoryId: input.categoryId || 'technology',
-      statusId: input.statusId || 'active',
-      country: input.country || '',
-      region: input.region || '',
-      city: input.city || '',
-      address: input.address || '',
-      lat: input.lat ?? null,
-      lng: input.lng ?? null,
-      phone: input.phone || '',
-      email: input.email || '',
-      website: input.website || '',
-      employees: input.employees ?? 0,
-      revenue: input.revenue ?? 0,
-      description: input.description || '',
-      tags: input.tags || [],
-      contacts: input.contacts || [],
-      formVersion: 3,
-      syncState: 'pending',
-      updatedAt: new Date().toISOString(),
-      createdAt: new Date().toISOString(),
-      createdBy: actorSnapshot.name,
-      healthScore: 60,
-      photos: input.photos ?? [],
-      documents: input.documents ?? [],
-      recordVersion: 1,
-      customFields: input.customFields ?? {},
-      summary: input.summary || '',
-      governorate: input.governorate || '',
-      port: input.port || '',
-      ipAddress: input.ipAddress || '',
-      username: input.username || '',
-      password: input.password || '',
-      importance: input.importance || '',
-      type: input.type || '',
-      note: input.note || '',
-      number: input.number || '',
-      serialNumber: input.serialNumber || '',
-      registerCode: input.registerCode || '',
-      logo: input.logo ?? null,
-    }, id)
+    const company = makeCompany(input, actorSnapshot, id)
     setCompanies((prev) => [company, ...prev])
     /* Alert administrators that a record was added — includes who and when.
        Bulk imports pass { silent: true } so a 30-row import doesn't post 30 alerts. */
@@ -719,6 +776,50 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     return company
   }, [pushNotification])
+
+  // A company form save must reach storage before reporting success or closing.
+  // Check the registry token and the opened record to avoid overwriting another tab
+  // or a newer edit in this tab. This is local best effort, not server locking.
+  const saveCompanyForm = useCallback((input: Partial<Company>, expected?: { id: string; snapshot: string }): CompanySaveResult => {
+    const acting = readActor()
+    const permission = expected ? 'companies.edit' : 'companies.create'
+    if (!getSession() || !permissionsFor(acting, rolesRef.current).has(permission)) return { ok: false, reason: 'denied' }
+    if (typeof input.name !== 'string' || !input.name.trim()) return { ok: false, reason: 'invalid' }
+    const current = companiesRef.current
+    const existing = expected ? current.find((item) => item.id === expected.id) : undefined
+    if (expected && (!existing || JSON.stringify(existing) !== expected.snapshot)) return { ok: false, reason: 'stale' }
+    let result: Company
+    if (existing) {
+      if ((input.categoryId !== undefined && !knownCategoryIds.has(input.categoryId)) || (input.statusId !== undefined && !STATUS_IDS.has(input.statusId))) return { ok: false, reason: 'invalid' }
+      result = { ...existing, ...input, id: existing.id, updatedAt: new Date().toISOString(), syncState: 'pending' }
+    } else {
+      const id = `c-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+      result = makeCompany(input, acting, id)
+    }
+    const next = existing ? current.map((item) => item.id === existing.id ? result : item) : [result, ...current]
+    try {
+      const raw = localStorage.getItem(DATA_KEY)
+      if (dataBlocked.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
+      const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
+      if (JSON.stringify(stored.companies) !== JSON.stringify(current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
+      const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
+      localStorage.setItem(DATA_KEY, serialized)
+      dataToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    companiesRef.current = next
+    setCompanies(next)
+    if (!existing) {
+      const lang = currentLang()
+      const locale = lang === 'ar' ? 'ar' : 'en-GB'
+      const stamp = new Date().toLocaleString(locale, { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      pushNotification({
+        title: translate(lang, 'notif.companyAddedTitle', { name: result.name }, `Company added — ${result.name}`),
+        body: translate(lang, 'notif.companyAddedBody', { actor: acting.name, name: result.name, date: stamp }, `${acting.name} added ${result.name} on ${stamp}.`),
+        action: { kind: 'company-added', companyId: result.id, name: result.name }, audience: 'admin',
+      })
+    }
+    return { ok: true, company: result }
+  }, [knownCategoryIds, pushNotification])
 
   const restoreCompanies = useCallback((snapshot: Company[]) => {
     setCompanies(() => snapshot)
@@ -843,6 +944,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setFieldDefs((prev) => prev.map((d) => (d.id === fieldId ? withoutOption(d, option) : d)))
   }, [])
 
+  // Apply the manager draft in one checked write; never delete saved company values.
+  const applyFieldDraft = useCallback((baseline: CustomFieldDef[], draft: CustomFieldDef[]): FieldDraftResult => {
+    if (!getSession()) return { ok: false, reason: 'denied' }
+    const permissions = permissionsFor(readActor(), rolesRef.current)
+    if (JSON.stringify(fieldDefsRef.current) !== JSON.stringify(baseline)) return { ok: false, reason: 'stale' }
+    const previous = new Map(baseline.map((d) => [d.id, d]))
+    const nextIds = new Set(draft.map((d) => d.id))
+    const nextKeys = new Set(draft.map((d) => d.key))
+    if (!draft.length || nextIds.size !== draft.length || nextKeys.size !== draft.length) return { ok: false, reason: 'invalid' }
+    if (baseline.some((d) => d.key === 'name' && !nextIds.has(d.id))) return { ok: false, reason: 'invalid' }
+    const added = draft.filter((d) => !previous.has(d.id))
+    const removed = baseline.filter((d) => !nextIds.has(d.id))
+    if (added.some((d) => d.target !== 'custom' || d.builtin)) return { ok: false, reason: 'invalid' }
+    if (draft.some((d) => { const old = previous.get(d.id); return old && (old.key !== d.key || old.target !== d.target || old.builtin !== d.builtin) })) return { ok: false, reason: 'invalid' }
+    if (added.length && !permissions.has('fields.create')) return { ok: false, reason: 'denied' }
+    if (removed.length && !permissions.has('fields.remove')) return { ok: false, reason: 'denied' }
+    const oldSurviving = baseline.filter((d) => nextIds.has(d.id))
+    const newExisting = draft.filter((d) => previous.has(d.id))
+    if (JSON.stringify(oldSurviving) !== JSON.stringify(newExisting) && !permissions.has('fields.edit')) return { ok: false, reason: 'denied' }
+    const names = new Set<string>()
+    for (const d of draft) {
+      const label = d.label.trim().toLowerCase()
+      if (!label || names.has(label)) return { ok: false, reason: 'invalid' }
+      names.add(label)
+    }
+    const next = draft.map((d) => ({ ...d, ...(d.key === 'name' ? { hidden: false, required: true } : {}), ...((d.private || d.type === 'password' || previous.get(d.id)?.private || previous.get(d.id)?.type === 'password') ? { private: true } : {}) }))
+    try {
+      const raw = localStorage.getItem(FIELD_KEY)
+      if (fieldsBlocked.current || raw !== fieldToken.current || raw !== JSON.stringify(baseline)) return { ok: false, reason: 'stale' }
+      const serialized = JSON.stringify(next)
+      localStorage.setItem(FIELD_KEY, serialized)
+      fieldToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    fieldDefsRef.current = next
+    setFieldDefs(next)
+    return { ok: true, fields: next }
+  }, [])
+
   // Commit the designer's presentation-only changes. Never replace storage keys,
   // types, options or field membership from a stale draft.
   const applyFieldDesign = useCallback((draft: CustomFieldDef[]) => {
@@ -854,10 +993,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setFieldDefs((prev) => prev.map((d) => (d.id === id ? { ...d, hidden } : d)))
   }, [])
 
-  const applyInterfaceDesign = useCallback((design: InterfaceDesign) => {
-    if (!permissionsFor(actor, roles).has('settings.organization.manage')) return
-    setPrefs((p) => ({ ...p, interfaceDesign: normalizeInterfaceDesign(design) }))
-  }, [actor, roles])
+  const applyInterfaceDesign = useCallback((design: InterfaceDesign): { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' } => {
+    if (!getSession() || !permissionsFor(readActor(), rolesRef.current).has('settings.organization.manage')) return { ok: false, reason: 'denied' }
+    const next = { ...prefsRef.current, interfaceDesign: normalizeInterfaceDesign(design) }
+    try {
+      if (prefsBlocked.current || localStorage.getItem(PREFS_KEY) !== prefsToken.current) return { ok: false, reason: 'stale' }
+      const serialized = JSON.stringify(next)
+      localStorage.setItem(PREFS_KEY, serialized)
+      prefsToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    prefsRef.current = next
+    setPrefs(next)
+    return { ok: true }
+  }, [])
 
   const syncNow = useCallback(() => {
     // No remote service exists in the local demo. Never mark records as synced
@@ -905,6 +1053,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       lastSyncAt,
       companies,
       updateCompany,
+      saveCompanyForm,
       saveCompanyDocuments,
       addPhoto,
       removePhoto,
@@ -935,6 +1084,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeOption,
       setFieldHidden,
       applyFieldDesign,
+      applyFieldDraft,
       notifications,
       markAllRead,
       clearNotification,
@@ -949,9 +1099,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       can: (code: PermissionCode) => permissions.has(code),
       canAny: (codes: PermissionCode[]) => canAny(actor, codes, roles),
     }),
-    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, companies, updateCompany, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
+    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, companies, updateCompany, saveCompanyForm, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
       archiveCompany, restoreCompany, duplicateCompany, pendingCount, conflictCount, form, formVersions, publishForm, restoreFormVersion, fieldDefs,
-      addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden, applyFieldDesign,
+      addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden, applyFieldDesign, applyFieldDraft,
       setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, applyInterfaceDesign, notifications, markAllRead, clearNotification, pushNotification, pendingUsers, reviewAccount, syncNow,
       actor, roles, setRolePermissions, permissions],
   )

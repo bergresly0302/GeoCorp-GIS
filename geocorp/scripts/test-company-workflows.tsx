@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { Simulate } from 'react-dom/test-utils'
 import { MemoryRouter } from 'react-router-dom'
 import { I18nProvider } from '../src/lib/i18n'
-import { StoreProvider } from '../src/lib/store'
+import { StoreProvider, useStore } from '../src/lib/store'
 import { ToastProvider } from '../src/components/ui/primitives'
 import { CompanyForm } from '../src/components/CompanyForm'
 import { authenticate, startSession } from '../src/lib/auth'
@@ -22,7 +22,9 @@ const login = authenticate('elena@acme-holding.com', 'demo1234'); assert.ok(logi
 localStorage.setItem('geocorp.fields.v1', JSON.stringify(SEED_FIELD_DEFS.filter((d) => !['name', 'logo'].includes(d.key))))
 const root = createRoot(document.getElementById('root')!)
 let closed = 0
-const render = async (duplicate: typeof companies[number] | null) => act(async () => root.render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><I18nProvider><ToastProvider><StoreProvider><CompanyForm open company={null} duplicate={duplicate} onClose={() => { closed++ }} /></StoreProvider></ToastProvider></I18nProvider></MemoryRouter>))
+let currentStore: ReturnType<typeof useStore>
+function Probe() { currentStore = useStore(); return null }
+const render = async (duplicate: typeof companies[number] | null, open = true) => act(async () => root.render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><I18nProvider><ToastProvider><StoreProvider><Probe /><CompanyForm open={open} company={null} duplicate={duplicate} onClose={() => { closed++ }} /></StoreProvider></ToastProvider></I18nProvider></MemoryRouter>))
 await render(null)
 const name = document.querySelector<HTMLInputElement>('#cf-name')!
 assert.ok(name, 'name recovered after removal')
@@ -38,10 +40,40 @@ assert.equal(prompts, 1); assert.equal(closed, 0, 'cancelled confirmation preser
 window.confirm = () => true
 await act(async () => { Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel')!.click() })
 assert.equal(closed, 1)
+await render(null, false)
 await render(companies[0])
 assert.equal(document.querySelector<HTMLInputElement>('#cf-name')!.value, `${companies[0].name} (copy)`, 'duplicate opens as editable new draft')
 const before = JSON.parse(localStorage.getItem('geocorp.records.v1')!).companies.length
 assert.equal(before, companies.length, 'opening duplication has not created a record')
+// A failed browser write must leave the draft open and not mutate the registry.
+const originalSetItem = dom.window.Storage.prototype.setItem
+dom.window.Storage.prototype.setItem = function (key: string, value: string) {
+  if (key === 'geocorp.records.v1') throw new dom.window.DOMException('quota', 'QuotaExceededError')
+  return originalSetItem.call(this, key, value)
+}
+const createDuplicate = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Create company')!
+await act(async () => createDuplicate.click())
+assert.equal(closed, 1, 'failed save keeps the duplicate draft open')
+assert.equal(JSON.parse(localStorage.getItem('geocorp.records.v1')!).companies.length, before)
+assert.ok(document.body.textContent?.includes('Could not save this company on this device'))
+dom.window.Storage.prototype.setItem = originalSetItem
+await act(async () => createDuplicate.click())
+assert.equal(closed, 2, 'successful durable save closes the form')
+assert.equal(JSON.parse(localStorage.getItem('geocorp.records.v1')!).companies.length, before + 1)
+const saved = currentStore!.companies[0]
+const snapshot = JSON.stringify(saved)
+await act(async () => { currentStore!.updateCompany(saved.id, { note: 'Edited in another panel' }) })
+const staleEdit = currentStore!.saveCompanyForm({ name: 'Old edit' }, { id: saved.id, snapshot })
+assert.deepEqual(staleEdit, { ok: false, reason: 'stale' }, 'a newer same-tab edit cannot be overwritten')
+assert.equal(currentStore!.companies[0].note, 'Edited in another panel')
+const photos = [
+  { id: 'first', name: 'first.jpg', src: 'data:image/jpeg;base64,QQ==', kind: 'photo' as const },
+  { id: 'second', name: 'second.jpg', src: 'data:image/jpeg;base64,Qg==', kind: 'photo' as const },
+]
+let savedWithPrimary: ReturnType<typeof currentStore.saveCompanyForm>
+await act(async () => { savedWithPrimary = currentStore!.saveCompanyForm({ name: 'Primary test', photos, primaryPhotoId: 'second' }) })
+assert.ok(savedWithPrimary!.ok)
+if (savedWithPrimary!.ok) assert.equal(savedWithPrimary!.company.primaryPhotoId, 'second', 'selected primary survives creation')
 const secret = makeField({ label: 'Secret', type: 'password', options: [], required: false, help: '' }, [])
 assert.equal(secret.private, true, 'new password fields are private')
 const normal = makeField({ label: 'Reference', type: 'short_text', options: [], required: false, help: '' }, [secret])

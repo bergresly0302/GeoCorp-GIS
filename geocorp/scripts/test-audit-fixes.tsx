@@ -21,6 +21,10 @@ assert.ok(!DEFAULT_EXPORT_FIELDS.includes('password'), 'company password is not 
 localStorage.setItem('geocorp.imageNaming.v1', JSON.stringify({ enabled: true, fields: ['name', 'password'] }))
 assert.equal(readNaming().enabled, true, 'legacy naming preference remains enabled')
 assert.ok(!readNaming().fields.includes('password'), 'default filenames omit passwords')
+localStorage.setItem('geocorp.notifications.v1', JSON.stringify([
+  { id: 'n3', title: 'Backup verified', body: 'sample', at: '2026-11-21T02:00:00Z', read: false },
+  { id: 'real', title: 'Real local event', body: 'test', at: '2026-11-21T02:00:00Z', read: false },
+]))
 function Harness() {
   const store = useStore()
   const item = store.companies.find((c) => c.name === 'New local company')
@@ -44,6 +48,8 @@ const click = (text: string) => act(async () => { const btn = Array.from(documen
 const get = (id: string) => document.getElementById(id)!.textContent
 const root = createRoot(host)
 await render(root)
+assert.ok(!localStorage.getItem('geocorp.notifications.v1')!.includes('Backup verified'), 'misleading legacy sample is removed')
+assert.ok(localStorage.getItem('geocorp.notifications.v1')!.includes('Real local event'), 'actual local events are retained')
 await click('Save role')
 await click('Create')
 assert.equal(get('company'), 'pending', 'new local changes do not claim a remote sync')

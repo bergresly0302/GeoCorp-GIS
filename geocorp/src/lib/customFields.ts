@@ -300,6 +300,13 @@ export const OPTIONAL_BUILTINS: CustomFieldDef[] = [
 
 export const SEED_FIELD_DEFS: CustomFieldDef[] = [...CORE_FIELDS, ...OPTIONAL_BUILTINS]
 
+/** Localize unchanged seed labels; preserve explicit user renames and custom labels. */
+export function displayFieldLabel(def: CustomFieldDef, translate: (key: string, fallback: string) => string, formOverride = false): string {
+  if (formOverride && def.formLabel) return def.formLabel
+  const seed = SEED_FIELD_DEFS.find((item) => item.id === def.id && item.key === def.key)
+  return seed && seed.label === def.label ? translate(`field.${def.key}`, def.label) : def.label
+}
+
 /* ------------------------------- Utilities -------------------------------- */
 export const slugify = (label: string): string =>
   label

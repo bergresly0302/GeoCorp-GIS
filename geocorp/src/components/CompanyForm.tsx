@@ -14,7 +14,11 @@ import { useGuardedAction } from './ui/PermissionGate'
 import { useI18n } from '../lib/i18n'
 import { categoryLabel } from '../lib/categoryLabels'
 import {
+  displayFieldLabel,
   fieldTypeMeta,
+  makeField,
+  moveField,
+  moveFormField,
   SEED_FIELD_DEFS,
   formFieldWide,
   groupCompanyFormFields,
@@ -36,19 +40,10 @@ const asText = (value: FieldValue): string =>
 const MANAGEABLE = (type: string) => type === 'select' || type === 'radio' || type === 'multiselect'
 
 /**
- * Add / edit company panel — one unified flat list.
- *
- * Every visible field renders in definition order as a plain list (no
- * section headers). "Fields in this form" at the foot is the single
- * manager for all fields — built-in and custom alike: add, edit (including
- * type change), remove, reorder and hide. Everything is generated from one
- * ordered definition list, so a change here appears on the record, in the
- * details panel and in exports without any other change. Selection options
- * are managed through the Manage options dialog.
- *
- * Images & attachments always render as their own clearly-labelled block
- * (logo + multi-image gallery), independent of the field list — hiding or
- * removing the gallery/logo definitions can never make uploads disappear.
+ * Add/edit company panel with a separate staged field-definition manager.
+ * Field drafts do not affect the company form until applied; option and category
+ * management remain separate actions. The identity and media controls remain
+ * available even when legacy definitions are absent.
  */
 export function CompanyForm({
   open, company, duplicate, onClose, onSaved,
@@ -60,8 +55,8 @@ export function CompanyForm({
   onSaved?: (company: Company) => void
 }) {
   const {
-    categories, createCompany, updateCompany, fieldDefs, can, companies,
-    addField, updateField, removeField, reorderField, setFieldHidden, addOption, removeOption,
+    categories, saveCompanyForm, fieldDefs, can, companies,
+    applyFieldDraft, updateField, addOption, removeOption,
     formLayout,
   } = useStore()
   const { form } = useStore()
@@ -71,6 +66,7 @@ export function CompanyForm({
   const navigate = useNavigate()
 
   const initialDraft = useRef('')
+  const initialCompany = useRef('')
   const [values, setValues] = useState<Draft>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -82,10 +78,18 @@ export function CompanyForm({
   const [managingCategories, setManagingCategories] = useState(false)
   const canManageCategories = can('settings.categories.manage')
   const [removingField, setRemovingField] = useState<CustomFieldDef | null>(null)
+  const [fieldDraft, setFieldDraft] = useState<CustomFieldDef[]>(fieldDefs)
+  const [fieldBaseline, setFieldBaseline] = useState<CustomFieldDef[]>(fieldDefs)
+  const fieldDirty = JSON.stringify(fieldDraft) !== JSON.stringify(fieldBaseline)
+  const fieldStale = JSON.stringify(fieldDefs) !== JSON.stringify(fieldBaseline)
+  const reloadFieldDraft = () => { setFieldDraft(fieldDefs.map((d) => ({ ...d }))); setFieldBaseline(fieldDefs.map((d) => ({ ...d }))) }
+
 
   useEffect(() => {
     if (!open) return
     setErrors({})
+    reloadFieldDraft()
+    initialCompany.current = company ? JSON.stringify(company) : ''
     const source = company ?? duplicate
     const initialPhotos = source?.photos ?? []
     const initialPrimary = source?.primaryPhotoId ?? null
@@ -102,7 +106,7 @@ export function CompanyForm({
     initialDraft.current = JSON.stringify({ values: seed, photos: initialPhotos, primaryPhotoId: initialPrimary })
     setValues(seed)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, company, duplicate])
+  }, [open])
 
   /* A field added while the panel is open starts empty rather than undefined. */
   useEffect(() => {
@@ -143,7 +147,7 @@ export function CompanyForm({
     }
     if (formLayout.fieldOrder === 'alphabetical') {
       return [...list].sort((a, b) =>
-        (a.formLabel || t(`field.${a.key}`, a.label)).localeCompare(b.formLabel || t(`field.${b.key}`, b.label), undefined, { sensitivity: 'base' }))
+        (displayFieldLabel(a, (key, fallback) => t(key, fallback), true)).localeCompare(displayFieldLabel(b, (key, fallback) => t(key, fallback), true), undefined, { sensitivity: 'base' }))
     }
     return list
   }, [visible, formLayout.fieldOrder, t])
@@ -160,7 +164,7 @@ export function CompanyForm({
     }
     const next: Record<string, string> = {}
     for (const def of visible) {
-      const message = validateValue(def, values[def.id], (key, fallback) => t(key, fallback), (def.formLabel || t(`field.${def.key}`, def.label)))
+      const message = validateValue(def, values[def.id], (key, fallback) => t(key, fallback), (displayFieldLabel(def, (key, fallback) => t(key, fallback), true)))
       if (message) next[def.id] = message
     }
     /* Coordinates come as a pair: both, or neither. */
@@ -231,18 +235,17 @@ export function CompanyForm({
       // Preserve fields not represented in the editable form without copying identity.
       Object.assign(patch, { contacts: duplicate.contacts, documents: duplicate.documents })
     }
-    if (company) {
-      updateCompany(company.id, patch)
-      toast(t('form.updated').replace('{name}', String(patch.name ?? company.name)))
-      onSaved?.({ ...company, ...patch } as Company)
-      onClose()
-    } else {
-      const created = createCompany(patch)
-      toast(t('form.created').replace('{name}', created.name))
-      onSaved?.(created)
-      onClose()
-      navigate(`/companies/${created.id}`)
+    if (fieldDirty) { toast(t('fields.applyBeforeCompany'), 'warning'); return }
+    const result = saveCompanyForm(patch, company ? { id: company.id, snapshot: initialCompany.current } : undefined)
+    if (!result.ok) {
+      const key = result.reason === 'stale' ? 'form.saveStale' : result.reason === 'denied' ? 'form.saveDenied' : result.reason === 'invalid' ? 'form.saveInvalid' : 'form.saveStorage'
+      toast(t(key), 'error')
+      return
     }
+    toast((company ? t('form.updated') : t('form.created')).replace('{name}', result.company.name))
+    onSaved?.(result.company)
+    onClose()
+    if (!company) navigate(`/companies/${result.company.id}`)
   }
 
   /* Non-blocking guard: warn when an active record already carries the same
@@ -278,41 +281,43 @@ export function CompanyForm({
   })
 
   const submitField = (draft: FieldDraft) => {
-    if (editingField) {
-      updateField(editingField.id, {
-        label: draft.label.trim(),
-        type: draft.type,
-        private: editingField.private || editingField.type === 'password' || draft.type === 'password' ? true : undefined,
-        required: draft.required,
-        formWidth: draft.formWidth,
-        formSectionId: draft.formSectionId,
-        help: draft.help.trim() || undefined,
-        options: fieldTypeMeta(draft.type).choice ? draft.options : undefined,
+    guard(editingField ? 'fields.edit' : 'fields.create', () => {
+      setFieldDraft((previous) => {
+        if (!editingField) return [...previous, makeField(draft, previous)]
+        return previous.map((d) => {
+          if (d.id !== editingField.id) {
+            if ((editingField.key === 'lat' || editingField.key === 'lng') && (d.key === 'lat' || d.key === 'lng')) return { ...d, formSectionId: draft.formSectionId }
+            return d
+          }
+          const optionValues = Object.fromEntries(draft.options.filter((option) => d.optionValues?.[option]).map((option) => [option, d.optionValues![option]]))
+          return { ...d, label: draft.label.trim(), type: draft.type,
+            private: d.private || d.type === 'password' || draft.type === 'password' ? true : undefined,
+            required: d.key === 'name' ? true : draft.required, formWidth: draft.formWidth,
+            formSectionId: draft.formSectionId, help: draft.help.trim() || undefined,
+            options: fieldTypeMeta(draft.type).choice ? draft.options : undefined,
+            optionValues: Object.keys(optionValues).length ? optionValues : undefined }
+        })
       })
-      if (editingField.key === 'lat' || editingField.key === 'lng') {
-        const other = fieldDefs.find((d) => d.key === (editingField.key === 'lat' ? 'lng' : 'lat'))
-        if (other) updateField(other.id, { formSectionId: draft.formSectionId })
-      }
-      toast(t('fields.updated').replace('{name}', draft.label.trim()))
-    } else {
-      addField(draft)
-      toast(t('fields.added').replace('{name}', draft.label.trim()))
-    }
-  }
-
-  const deleteField = (def: CustomFieldDef) => {
-    guard('fields.remove', () => {
-      removeField(def.id)
-      toast(t('fields.removed').replace('{name}', def.label))
     })
   }
-
-  const moveFieldDef = (id: string, delta: number) => {
-    guard('fields.edit', () => reorderField(id, delta))
-  }
-
-  const toggleFieldHidden = (id: string, hidden: boolean) => {
-    guard('fields.edit', () => setFieldHidden(id, hidden))
+  const deleteField = (def: CustomFieldDef) => guard('fields.remove', () => setFieldDraft((previous) => previous.filter((d) => d.id !== def.id)))
+  const moveFieldDef = (id: string, delta: number) => guard('fields.edit', () => setFieldDraft((previous) => moveField(previous, id, delta)))
+  const dragFieldDef = (id: string, target: string) => guard('fields.edit', () => setFieldDraft((previous) => moveFormField(previous, id, target)))
+  const toggleFieldHidden = (id: string, hidden: boolean) => guard('fields.edit', () => setFieldDraft((previous) => previous.map((d) => d.id === id ? { ...d, hidden } : d)))
+  const toggleFieldRequired = (id: string, required: boolean) => guard('fields.edit', () => setFieldDraft((previous) => previous.map((d) => d.id === id && d.key !== 'name' ? { ...d, required } : d)))
+  const restoreFieldDefaults = () => guard('fields.edit', () => setFieldDraft((previous) => {
+    const defaults = new Map(SEED_FIELD_DEFS.map((d, i) => [d.id, { field: d, index: i }]))
+    return previous.map((d) => {
+      const seed = defaults.get(d.id)?.field
+      return { ...d, hidden: seed ? seed.hidden : d.hidden, required: seed ? seed.required : d.required, formLabel: undefined, formPlaceholder: undefined, formHelp: undefined, formWidth: undefined, formRows: undefined, formSectionId: undefined }
+    }).sort((a, b) => (defaults.get(a.id)?.index ?? Infinity) - (defaults.get(b.id)?.index ?? Infinity))
+  }))
+  const applyFields = () => {
+    const result = applyFieldDraft(fieldBaseline, fieldDraft)
+    if (!result.ok) { toast(t(`fields.draftError.${result.reason}`), 'error'); return }
+    setFieldDraft(result.fields)
+    setFieldBaseline(result.fields)
+    toast(t('fields.draftApplied'))
   }
 
   const saveOptions = (def: CustomFieldDef, options: string[]) => {
@@ -333,7 +338,7 @@ export function CompanyForm({
     return (
       <Field
         key={def.id}
-        label={def.formLabel || t(`field.${def.key}`, def.label)}
+        label={displayFieldLabel(def, (key, fallback) => t(key, fallback), true)}
         required={formLayout.showRequired ? def.required : false}
         hint={formLayout.showHints ? (def.formHelp || (def.help ? t(`help.${def.key}`, def.help) : undefined)) : undefined}
         error={errors[def.id]}
@@ -355,7 +360,10 @@ export function CompanyForm({
     )
   }
 
-  const dirty = Boolean(initialDraft.current && JSON.stringify({ values, photos, primaryPhotoId }) !== initialDraft.current)
+  // Newly added fields start empty; their existence alone is not a company edit.
+  const initialValues = initialDraft.current ? (JSON.parse(initialDraft.current) as { values: Draft }).values : {}
+  const comparableValues = Object.fromEntries(Object.entries(values).filter(([id, value]) => id in initialValues || value !== null))
+  const dirty = Boolean(initialDraft.current && JSON.stringify({ values: comparableValues, photos, primaryPhotoId }) !== initialDraft.current) || fieldDirty
   useEffect(() => {
     if (!open || !dirty) return
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -364,7 +372,7 @@ export function CompanyForm({
   }, [open, dirty])
 
   const requestClose = () => {
-    if (dirty && !window.confirm(t('form.discardDraft', 'Discard your unsaved company changes? Field and option changes are saved separately.'))) return
+    if (dirty && !window.confirm(t('form.discardDraft', 'Discard your unsaved company and field drafts? Option and category changes are saved separately.'))) return
     onClose()
   }
 
@@ -522,7 +530,7 @@ export function CompanyForm({
           <FieldEditor
             open={editorOpen}
             onClose={() => setEditorOpen(false)}
-            existing={fieldDefs}
+            existing={fieldDraft}
             editing={editingField}
             onSubmit={submitField}
             onDelete={editingField ? () => deleteField(editingField) : undefined}
@@ -567,7 +575,14 @@ export function CompanyForm({
 
         {/* "Fields in this form" — the single unified manager for every field */}
         <FieldListBar
-          defs={fieldDefs}
+          defs={fieldDraft}
+          dirty={fieldDirty}
+          stale={fieldStale}
+          onApply={applyFields}
+          onDiscard={reloadFieldDraft}
+          onRestore={restoreFieldDefaults}
+          onDragMove={dragFieldDef}
+          onToggleRequired={toggleFieldRequired}
           onAdd={openNewField}
           onEdit={openEditField}
           onRemove={(def) => setRemovingField(def)}

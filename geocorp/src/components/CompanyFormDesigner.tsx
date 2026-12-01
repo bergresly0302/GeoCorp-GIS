@@ -4,7 +4,7 @@ import { Icon } from './ui/Icon'
 import { FieldControl } from './FieldControl'
 import { useStore } from '../lib/store'
 import { useI18n } from '../lib/i18n'
-import { fieldTypeMeta, formFieldWide, groupCompanyFormFields, companySectionTitle, mergeFieldDesign, moveFormField, SEED_FIELD_DEFS, type CustomFieldDef, type CompanyFormSection } from '../lib/customFields'
+import { displayFieldLabel, fieldTypeMeta, formFieldWide, groupCompanyFormFields, companySectionTitle, mergeFieldDesign, moveFormField, SEED_FIELD_DEFS, type CustomFieldDef, type CompanyFormSection } from '../lib/customFields'
 
 /** A draft editor for the actual company field definitions, not the separate form catalogue. */
 export function CompanyFormDesigner() {
@@ -31,7 +31,7 @@ export function CompanyFormDesigner() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
   const selected = fields.find((d) => d.id === selectedId)
-  const label = (d: CustomFieldDef) => d.formLabel || t(`field.${d.key}`, d.label)
+  const label = (d: CustomFieldDef) => displayFieldLabel(d, (key, fallback) => t(key, fallback), true)
   const patch = (id: string, update: Partial<CustomFieldDef>) => setDraft((prev) => prev.map((d) => d.id === id ? { ...d, ...update } : d))
   const reload = () => {
     setDraft(fieldDefs.map((d) => ({ ...d })))

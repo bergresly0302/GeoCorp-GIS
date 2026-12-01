@@ -4,6 +4,7 @@ import { Badge, Button, IconButton, ConfirmDialog, useToast } from '../ui/primit
 import { PhotoGallery } from './PhotoGallery'
 import { useStore } from '../../lib/store'
 import {
+  displayFieldLabel,
   fieldTypeMeta,
   formatFieldValue,
   groupFields,
@@ -169,7 +170,7 @@ export function DetailsPanel({
                       return (
                         <div key={def.id} className="dp-field dp-field--edit">
                           <span className="dp-field__label">
-                            {t(`field.${def.key}`, def.label)}
+                            {displayFieldLabel(def, (key, fallback) => t(key, fallback))}
                             <span className="dp-field__type">{t(`fieldType.${def.type}`, fieldTypeMeta(def.type).label)}</span>
                           </span>
                           <FieldControl
@@ -181,7 +182,7 @@ export function DetailsPanel({
                             onAddOption={(option) => {
                               addOption(def.id, option)
                               saveField(def, option)
-                              toast(t('details.optionAdded', { option, field: t(`field.${def.key}`, def.label) }))
+                              toast(t('details.optionAdded', { option, field: displayFieldLabel(def, (key, fallback) => t(key, fallback)) }))
                             }}
                             onRemoveOption={(option) => removeOption(def.id, option)}
                             t={(key, fallback) => t(key, fallback)}
@@ -193,7 +194,7 @@ export function DetailsPanel({
                       const logo = value as { src?: string } | null
                       return (
                         <div key={def.id} className="dp-field">
-                          <span className="dp-field__label">{t(`field.${def.key}`, def.label)}</span>
+                          <span className="dp-field__label">{displayFieldLabel(def, (key, fallback) => t(key, fallback))}</span>
                           <span className="dp-field__value">
                             {logo?.src ? (
                               <img src={logo.src} alt={t('details.logoAlt', { name: company.name })} className="dp-logo" />
@@ -205,7 +206,7 @@ export function DetailsPanel({
                     return (
                       <div key={def.id} className="dp-field">
                         <span className="dp-field__label">
-                          {t(`field.${def.key}`, def.label)}
+                          {displayFieldLabel(def, (key, fallback) => t(key, fallback))}
                           <span className="dp-field__type">{t(`fieldType.${def.type}`, fieldTypeMeta(def.type).label)}</span>
                         </span>
                         <span className="dp-field__value">{renderValue(def, value)}</span>

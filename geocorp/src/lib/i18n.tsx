@@ -25,8 +25,37 @@ export const dirOf = (lang: Lang): 'ltr' | 'rtl' => (lang === 'ar' ? 'rtl' : 'lt
 /* ------------------------------- Dictionary ------------------------------- */
 /* eslint-disable max-lines */
 const en: Record<string, string> = {
+  'settings.prefsStale': 'Preferences changed elsewhere or cannot be read. Reload before editing; no overwrite was made.',
+  'settings.prefsStorage': 'Preferences could not be saved on this device.',
+  'studio.saveError.stale': 'Preferences changed elsewhere. Copy your draft and reload before trying again.',
+  'studio.saveError.denied': 'You no longer have permission to apply interface settings.',
+  'studio.saveError.storage': 'Could not save interface settings on this device. Your draft is still open.',
+
+  'fields.storageStale': 'Field definitions changed elsewhere or cannot be read. Reload before editing; no overwrite was made.',
+  'fields.storageFailed': 'Field definitions could not be saved on this device.',
+
+  'studio.pinned': 'Pinned',
+  'studio.pinRoute': 'Pin {name}',
+  'studio.unpinRoute': 'Unpin {name}',
+  'studio.navigationDescription': 'Choose which destinations appear, order them within their groups, and pin shortcuts to the top of the sidebar.',
+
+  'fields.optionsInUse': 'Some records use these options: {list}. Their existing values will remain, but the options will no longer be offered. Continue?',
+  'fields.draftHint': 'Changes are staged until Apply. Drag a row, use its arrow buttons, or press Alt and an arrow key. Restore resets presentation defaults without deleting fields or saved values.',
+  'fields.requiredNamed': 'Required: {name}',
+  'fields.draftApplied': 'Field changes saved on this device.',
+  'fields.applyBeforeCompany': 'Apply or discard the field draft before saving the company.',
+  'fields.draftError.stale': 'Fields changed elsewhere. Copy any draft changes and reload the page before retrying.',
+  'fields.draftError.denied': 'You do not have permission to apply all of these field changes.',
+  'fields.draftError.invalid': 'The field draft is invalid. Check field names and try again.',
+  'fields.draftError.storage': 'Could not save fields on this device. Your draft is still open.',
+
+  'form.saveStale': 'The registry or this company changed elsewhere. Your draft has not been saved. Copy your changes and reload before retrying.',
+  'form.saveDenied': 'You no longer have permission to save this company.',
+  'form.saveInvalid': 'The company could not be saved. Check the name, category and status.',
+  'form.saveStorage': 'Could not save this company on this device. Your draft is still open; check browser storage and try again.',
+
   'io.safeCustomHint': 'Includes visible, defined custom fields. Passwords, private fields and values without a current definition are excluded.',
-  'form.discardDraft': 'Discard your unsaved company changes? Field and option changes are saved separately.',
+  'form.discardDraft': 'Discard your unsaved company and field drafts? Option and category changes are saved separately.',
   'media.limitHint': 'Upload a logo and up to 12 gallery images. Replace or remove them at any time.',
   'settings.orgNameRequired': 'Enter an organization name.',
   'settings.orgSaved': 'Organization profile saved on this device.',
@@ -2382,8 +2411,37 @@ const en: Record<string, string> = {
 }
 
 const ar: Record<string, string> = {
+  'settings.prefsStale': 'تغيّرت التفضيلات في مكان آخر أو تعذرت قراءتها. أعد التحميل قبل التعديل؛ لم تتم الكتابة فوقها.',
+  'settings.prefsStorage': 'تعذر حفظ التفضيلات على هذا الجهاز.',
+  'studio.saveError.stale': 'تغيّرت التفضيلات في مكان آخر. انسخ مسودتك وأعد التحميل قبل المحاولة مجددًا.',
+  'studio.saveError.denied': 'لم يعد لديك إذن لتطبيق إعدادات الواجهة.',
+  'studio.saveError.storage': 'تعذر حفظ إعدادات الواجهة على هذا الجهاز. المسودة ما زالت مفتوحة.',
+
+  'fields.storageStale': 'تغيّرت تعريفات الحقول في مكان آخر أو تعذرت قراءتها. أعد التحميل قبل التعديل؛ لم تتم الكتابة فوقها.',
+  'fields.storageFailed': 'تعذر حفظ تعريفات الحقول على هذا الجهاز.',
+
+  'studio.pinned': 'مثبّت',
+  'studio.pinRoute': 'تثبيت {name}',
+  'studio.unpinRoute': 'إلغاء تثبيت {name}',
+  'studio.navigationDescription': 'اختر الوجهات الظاهرة ورتّبها ضمن مجموعاتها وثبّت الاختصارات أعلى الشريط الجانبي.',
+
+  'fields.optionsInUse': 'تستخدم بعض السجلات هذه الخيارات: {list}. ستبقى قيمها الحالية، لكن لن تُعرض الخيارات للاختيار. هل تريد المتابعة؟',
+  'fields.draftHint': 'تُحفظ التغييرات كمسودة حتى تضغط تطبيق. اسحب صفًا أو استخدم أزرار الأسهم أو اضغط Alt مع أحد الأسهم. تعيد الاستعادة تنسيق الحقول دون حذف الحقول أو القيم المحفوظة.',
+  'fields.requiredNamed': 'مطلوب: {name}',
+  'fields.draftApplied': 'تم حفظ تغييرات الحقول على هذا الجهاز.',
+  'fields.applyBeforeCompany': 'طبّق مسودة الحقول أو تجاهلها قبل حفظ الشركة.',
+  'fields.draftError.stale': 'تغيّرت الحقول في مكان آخر. انسخ تغييرات المسودة وأعد تحميل الصفحة قبل المحاولة مجددًا.',
+  'fields.draftError.denied': 'ليس لديك إذن لتطبيق جميع تغييرات الحقول هذه.',
+  'fields.draftError.invalid': 'مسودة الحقول غير صالحة. تحقق من أسماء الحقول وحاول مجددًا.',
+  'fields.draftError.storage': 'تعذر حفظ الحقول على هذا الجهاز. المسودة ما زالت مفتوحة.',
+
+  'form.saveStale': 'تغيّر السجل أو هذه الشركة في مكان آخر. لم تُحفظ مسودتك. انسخ تغييراتك وأعد التحميل قبل المحاولة مجددًا.',
+  'form.saveDenied': 'لم يعد لديك إذن لحفظ هذه الشركة.',
+  'form.saveInvalid': 'تعذر حفظ الشركة. تحقق من الاسم والفئة والحالة.',
+  'form.saveStorage': 'تعذر حفظ الشركة على هذا الجهاز. المسودة ما زالت مفتوحة؛ تحقق من مساحة المتصفح وحاول مجددًا.',
+
   'io.safeCustomHint': 'يشمل الحقول المخصصة الظاهرة والمعرّفة. تُستثنى كلمات المرور والحقول الخاصة والقيم التي ليس لها تعريف حالي.',
-  'form.discardDraft': 'هل تريد تجاهل تغييرات الشركة غير المحفوظة؟ يتم حفظ تغييرات الحقول والخيارات بشكل منفصل.',
+  'form.discardDraft': 'هل تريد تجاهل مسودتَي الشركة والحقول؟ تُحفظ تغييرات الخيارات والفئات بشكل منفصل.',
   'media.limitHint': 'حمّل شعارًا وما يصل إلى 12 صورة في المعرض. يمكنك استبدالها أو إزالتها في أي وقت.',
   'settings.orgNameRequired': 'أدخل اسم المؤسسة.',
   'settings.orgSaved': 'تم حفظ ملف المؤسسة على هذا الجهاز.',

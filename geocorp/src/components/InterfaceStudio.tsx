@@ -10,7 +10,7 @@ type Target = 'buttons' | 'cards' | 'tables' | 'navigation'
 const protectedRoutes = new Set(['/', '/settings'])
 
 /** Edits a draft of supported shared UI tokens and sidebar navigation. */
-export function InterfaceStudio() {
+export function InterfaceStudio({ navigationOnly = false }: { navigationOnly?: boolean }) {
   const { interfaceDesign, applyInterfaceDesign, can } = useStore()
   const t = useT()
   const toast = useToast()
@@ -18,6 +18,7 @@ export function InterfaceStudio() {
   const [draft, setDraft] = useState<InterfaceDesign>(() => normalizeInterfaceDesign(interfaceDesign))
   const [baseline, setBaseline] = useState(() => JSON.stringify(interfaceDesign))
   const [target, setTarget] = useState<Target>('buttons')
+  useEffect(() => { setTarget(navigationOnly ? 'navigation' : 'buttons') }, [navigationOnly])
   const [dragged, setDragged] = useState<{ group: string; route: string } | null>(null)
   const dirty = JSON.stringify(draft) !== baseline
   const stale = JSON.stringify(interfaceDesign) !== baseline
@@ -31,7 +32,8 @@ export function InterfaceStudio() {
   const save = () => {
     if (!editable || stale) return
     const next = normalizeInterfaceDesign(draft)
-    applyInterfaceDesign(next)
+    const result = applyInterfaceDesign(next)
+    if (!result.ok) { toast(t(`studio.saveError.${result.reason}`), 'error'); return }
     setDraft(next)
     setBaseline(JSON.stringify(next))
     toast(t('studio.applied'))
@@ -52,16 +54,20 @@ export function InterfaceStudio() {
     if (!editable || protectedRoutes.has(route)) return
     setDraft((prev) => ({ ...prev, hiddenRoutes: hidden ? [...new Set([...prev.hiddenRoutes, route])] : prev.hiddenRoutes.filter((r) => r !== route) }))
   }
+  const togglePinned = (route: string) => {
+    if (!editable) return
+    setDraft((prev) => ({ ...prev, pinnedRoutes: prev.pinnedRoutes.includes(route) ? prev.pinnedRoutes.filter((r) => r !== route) : [...prev.pinnedRoutes, route] }))
+  }
   const scaleOptions: { value: ScaleChoice; label: string }[] = [
     { value: 'default', label: t('studio.default') }, { value: 'compact', label: t('studio.compact') }, { value: 'spacious', label: t('studio.spacious') },
   ]
   return (
-    <Card title={t('studio.title')}>
+    <Card title={navigationOnly ? t('studio.navigation') : t('studio.title')}>
       <div className="studio stack-4">
-        <div className="designer__intro"><div><p className="t-sm t-muted">{t('studio.description')}</p><p className="t-xs t-subtle">{t('studio.scope')}</p></div><span className="designer__status" role="status">{dirty ? t('designer.unsaved') : t('designer.upToDate')}</span></div>
+        <div className="designer__intro"><div><p className="t-sm t-muted">{t(navigationOnly ? 'studio.navigationDescription' : 'studio.description')}</p><p className="t-xs t-subtle">{t('studio.scope')}</p></div><span className="designer__status" role="status">{dirty ? t('designer.unsaved') : t('designer.upToDate')}</span></div>
         {!editable && <p className="banner" data-tone="warning">{t('studio.permission')}</p>}
         {stale && <div className="banner" data-tone="warning" role="alert">{t('studio.stale')} <Button size="sm" onClick={resetDraft}>{t('designer.reload')}</Button></div>}
-        <div className="studio__layout">
+        {!navigationOnly && <div className="studio__layout">
           <section className="studio__canvas" aria-label={t('studio.preview')}>
             <div className="designer__heading"><strong>{t('studio.preview')}</strong><span className="t-xs t-subtle">{t('studio.previewHint')}</span></div>
             <div className="studio__sample" data-ui-buttons={draft.buttonSize} data-ui-cards={draft.cardSpacing} data-ui-tables={draft.tableSpacing}>
@@ -88,14 +94,15 @@ export function InterfaceStudio() {
               </> : <p className="t-xs t-subtle">{t('studio.navigationHint')}</p>}
             </div>
           </section>
-        </div>
-        {target === 'navigation' && <section className="studio__navigation" aria-label={t('studio.navigation')}>
+        </div>}
+        {(target === 'navigation' || navigationOnly) && <section className="studio__navigation" aria-label={t('studio.navigation')}>
           <div className="designer__heading"><strong>{t('studio.navigation')}</strong><span className="t-xs t-subtle">{t('studio.navigationHelp')}</span></div>
           {navGroups.map((group) => {
             const items = orderNavigation(group.items, draft.navOrder[group.id] ?? [])
             return <div key={group.id} className="studio__nav-group"><h3>{t(group.i18n, group.label)}</h3><ul>
               {items.map((item, i) => <li key={item.to} draggable={editable} onDragStart={() => setDragged({ group: group.id, route: item.to })} onDragEnd={() => setDragged(null)} onDragOver={(e) => { if (editable && dragged?.group === group.id) e.preventDefault() }} onDrop={(e) => { e.preventDefault(); if (dragged?.group === group.id) moveRoute(group.id, dragged.route, item.to); setDragged(null) }}>
                 <Icon name="sort" size={14} /><span className="studio__nav-name">{t(item.i18n, item.label)}</span>
+                <button type="button" className="studio__pin" disabled={!editable} aria-pressed={draft.pinnedRoutes.includes(item.to)} aria-label={t(draft.pinnedRoutes.includes(item.to) ? 'studio.unpinRoute' : 'studio.pinRoute', { name: t(item.i18n, item.label) })} title={t(draft.pinnedRoutes.includes(item.to) ? 'studio.unpinRoute' : 'studio.pinRoute', { name: t(item.i18n, item.label) })} onClick={() => togglePinned(item.to)}><Icon name="pin" size={14} /></button>
                 <label className="studio__visibility"><input type="checkbox" checked={!draft.hiddenRoutes.includes(item.to)} disabled={!editable || protectedRoutes.has(item.to)} onChange={(e) => setHidden(item.to, !e.target.checked)} /><span className="sr-only">{t('studio.showRoute', { name: t(item.i18n, item.label) })}</span></label>
                 <IconButton name="chevronUp" size={13} label={t('fields.moveUp', { name: t(item.i18n, item.label) })} disabled={!editable || i === 0} onClick={() => moveRoute(group.id, item.to, items[i - 1].to)} />
                 <IconButton name="chevronDown" size={13} label={t('fields.moveDown', { name: t(item.i18n, item.label) })} disabled={!editable || i === items.length - 1} onClick={() => moveRoute(group.id, item.to, items[i + 1].to)} />

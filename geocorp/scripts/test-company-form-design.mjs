@@ -5,7 +5,11 @@ import ts from 'typescript'
 // Compile the pure module in memory so tests work without a TS runtime or build artifacts.
 const source = readFileSync('src/lib/customFields.ts', 'utf8')
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { mergeFieldDesign, formFieldWide, moveFormField, groupCompanyFormFields, companySectionTitle } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
+const { mergeFieldDesign, formFieldWide, moveFormField, groupCompanyFormFields, companySectionTitle, displayFieldLabel, SEED_FIELD_DEFS } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
+const seedName = SEED_FIELD_DEFS.find((field) => field.key === 'name')
+assert.equal(displayFieldLabel(seedName, () => 'Translated'), 'Translated')
+assert.equal(displayFieldLabel({ ...seedName, label: 'Renamed' }, () => 'Translated'), 'Renamed')
+assert.equal(displayFieldLabel({ ...seedName, formLabel: 'Form label' }, () => 'Translated', true), 'Form label')
 const name = { id: 'name', key: 'name', target: 'name', type: 'short_text', label: 'Name', required: true }
 const note = { id: 'note', key: 'note', target: 'custom', type: 'long_text', label: 'Note', options: ['kept'] }
 const extra = { id: 'extra', key: 'extra', target: 'custom', type: 'short_text', label: 'Extra' }

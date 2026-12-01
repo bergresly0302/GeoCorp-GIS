@@ -5,11 +5,13 @@ export interface InterfaceDesign {
   cardSpacing: ScaleChoice
   tableSpacing: ScaleChoice
   hiddenRoutes: string[]
+  /** Visible routes collected in a pinned group; permissions still apply. */
+  pinnedRoutes: string[]
   /** Route order within each existing navigation group. Unknown routes are ignored. */
   navOrder: Record<string, string[]>
 }
 export const DEFAULT_INTERFACE_DESIGN: InterfaceDesign = {
-  buttonSize: 'default', cardSpacing: 'default', tableSpacing: 'default', hiddenRoutes: [], navOrder: {},
+  buttonSize: 'default', cardSpacing: 'default', tableSpacing: 'default', hiddenRoutes: [], pinnedRoutes: [], navOrder: {},
 }
 const protectedRoutes = new Set(['/', '/settings'])
 const choice = (value: unknown): ScaleChoice => value === 'compact' || value === 'spacious' ? value : 'default'
@@ -24,7 +26,7 @@ export function normalizeInterfaceDesign(value: unknown): InterfaceDesign {
   }
   return {
     buttonSize: choice(input.buttonSize), cardSpacing: choice(input.cardSpacing), tableSpacing: choice(input.tableSpacing),
-    hiddenRoutes: uniqueStrings(input.hiddenRoutes).filter((route) => !protectedRoutes.has(route)), navOrder,
+    hiddenRoutes: uniqueStrings(input.hiddenRoutes).filter((route) => !protectedRoutes.has(route)), pinnedRoutes: uniqueStrings(input.pinnedRoutes), navOrder,
   }
 }
 

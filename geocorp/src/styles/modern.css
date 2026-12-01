@@ -431,3 +431,19 @@ body {
   .modal__foot { gap: var(--sp-2); }
   .media-section { padding: var(--sp-4); }
 }
+
+/* Staged company-field manager */
+.field-admin__hint { margin: var(--sp-3) var(--sp-4); line-height: 1.5; }
+.field-admin__required { display: inline-flex; gap: var(--sp-2); align-items: center; color: var(--fg-muted); white-space: nowrap; }
+.field-admin__list li[draggable='true'] { cursor: grab; }
+.field-admin__foot { flex-wrap: wrap; }
+.field-admin__foot .spacer { flex: 1 1 auto; }
+@media (max-width: 560px) {
+  .field-admin__list li { flex-wrap: wrap; }
+  .field-admin__name { flex-basis: calc(100% - 110px); }
+  .field-admin__actions button { min-width: 36px; min-height: 36px; }
+  .field-admin__foot .spacer { display: none; }
+}
+.studio__pin { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line-subtle); border-radius: var(--r-sm); background: transparent; color: var(--fg-muted); }
+.studio__pin[aria-pressed='true'] { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+.studio__pin:disabled { opacity: .5; }
