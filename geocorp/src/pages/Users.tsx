@@ -543,7 +543,14 @@ export function Archive() {
     }
     setSelected((ids) => ids.filter((id) => !targets.some((target) => target.id === id)))
     setPendingDelete(null)
-    toast(mode === 'delete' ? t('archive.deletedCount', { n: result.count }, '{n} archived record(s) permanently deleted.') : t('archive.restored', { name: targets[0].name }), mode === 'delete' ? 'warning' : 'success')
+    toast(
+      mode === 'delete'
+        ? t('archive.deletedCount', { n: result.count }, '{n} archived record(s) permanently deleted.')
+        : targets.length > 1
+          ? t('archive.restoredCount', { n: result.count }, '{n} archived record(s) restored.')
+          : t('archive.restored', { name: targets[0].name }),
+      mode === 'delete' ? 'warning' : 'success',
+    )
   }
 
   return (
@@ -554,6 +561,10 @@ export function Archive() {
         {rows.length === 0 ? <EmptyState icon="archive" title={t('archive.nothing')} text={t('archive.nothingText')} /> : <>
           <div className="toolbar" style={{ gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
             <span className="t-sm t-muted" aria-live="polite">{t('archive.selectedCount', { n: selectedRows.length }, '{n} selected')}</span>
+            <Button size="sm" variant="secondary" icon="backup" disabled={!selectedRows.length}
+              onClick={() => guard('companies.archive', () => perform(selectedRows.map(target), 'restore'))}>
+              {allSelected ? t('archive.restoreAll', 'Restore all') : t('archive.restoreSelected', 'Restore selected')}
+            </Button>
             <Button size="sm" variant="danger" icon="trash" disabled={!selectedRows.length} onClick={() => guard('companies.delete', () => setPendingDelete(selectedRows.map(target)))}>
               {t('archive.deleteSelected', 'Delete selected permanently')}
             </Button>

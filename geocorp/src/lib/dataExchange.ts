@@ -50,7 +50,9 @@ export function toNumberLoose(value: unknown): number | null {
 
 /* ------------- Image naming from field values (export & import) -------------
    File name = values of the fields the user picked, joined by underscores
-   (e.g. Acme Holding_Sofia_U100_s3cr3t), path-hostile characters stripped. */
+   (e.g. Acme_Holding_Sofia_U100_192.168.0.1_s3cr3t.pass). Original case and
+   dots inside values (IP addresses, passwords) are kept; only characters that
+   are hostile to file systems are removed. */
 export const slugNamePart = (value: unknown): string =>
   String(value ?? '')
     .trim()
@@ -60,6 +62,21 @@ export const slugNamePart = (value: unknown): string =>
     .replace(/_+/g, '_')
     .replace(/^[_.-]+|[_.-]+$/g, '')
     .slice(0, 60) || 'na'
+
+/** One field value inside a chosen name: case and internal dots preserved. */
+export const fieldNamePart = (value: unknown): string => {
+  const cleaned = String(value ?? '')
+    .trim()
+    .replace(/\s+/g, '_')
+    /* Characters Windows/POSIX reject in file names. */
+    .replace(/[<>:"/\\|?*]/g, '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/_+/g, '_')
+    .slice(0, 60)
+    /* No leading/trailing dots (hidden or extension-less files) or separators. */
+    .replace(/^[_.-]+|[_.-]+$/g, '')
+  return cleaned || 'na'
+}
 
 /** Basename (no extension) for a record built from the chosen field values. */
 export function imageNameBase(record: Partial<Company>, fields: string[], defs: CustomFieldDef[] = [], categories: Category[] = []): string {
@@ -77,11 +94,11 @@ export function imageNameBase(record: Partial<Company>, fields: string[], defs: 
       if (!def) throw new Error(tx('io.namingUnavailable', 'A selected naming field is no longer available. Review the field selection.'))
       value = def.read(record as Company)
     }
-    if (value !== null && value !== undefined && String(value).trim() !== '') parts.push(slugNamePart(value))
+    if (value !== null && value !== undefined && String(value).trim() !== '') parts.push(fieldNamePart(value))
   }
-  let base = parts.join('_') || slugNamePart(record.name ?? record.id ?? 'image')
-  // Leave space for sequence numbers and extensions on common filesystems.
-  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(base)) base = `_${base}`
+  let base = parts.join('_') || fieldNamePart(record.name ?? record.id ?? 'image')
+  // Windows reserves device names even with an extension (con.pass is invalid).
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(base.split('.')[0])) base = `_${base}`
   if (new TextEncoder().encode(base).length > 180) throw new Error(tx('io.namingTooLong', 'The selected field values produce a filename that is too long. Select fewer fields or shorten their values.'))
   return base
 }
