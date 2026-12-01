@@ -10,7 +10,8 @@ import { BasemapToggle } from '../components/map/BasemapToggle'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { useStore } from '../lib/store'
 import { compact, money, num, relative } from '../lib/format'
-import { activities, statuses } from '../lib/seed'
+import { statuses } from '../lib/seed'
+import { useLocalAudit } from '../lib/localAudit'
 import { useGuardedAction } from '../components/ui/PermissionGate'
 import { useT } from '../lib/i18n'
 import { categoryLabel } from '../lib/categoryLabels'
@@ -31,7 +32,8 @@ export function Dashboard() {
   const navigate = useNavigate()
   const toast = useToast()
   const guard = useGuardedAction()
-  const { companies, categories, online, pendingCount, conflictCount, lastSyncAt, syncNow, syncing } = useStore()
+  const { companies, categories, online, setOnline, pendingCount, conflictCount, lastSyncAt, syncNow, syncing, can } = useStore()
+  const { events: auditEvents, error: auditError } = useLocalAudit()
   const [range, setRange] = useState<'30d' | '90d' | '12m'>('90d')
   const [selected, setSelected] = useState<string | null>(null)
   const [mapMode, setMapMode] = useState<'markers' | 'heat'>('markers')
@@ -377,49 +379,26 @@ export function Dashboard() {
 
         <Card title={t('dash.activity')} actions={<Button size="sm" variant="ghost" onClick={() => navigate('/audit')}>{t('dash.history')}</Button>} flush>
           <div className="timeline">
-            {activities.slice(0, 6).map((a) => (
-              <div key={a.id} className="timeline__item">
-                <span className="timeline__dot" data-tone={a.tone} />
-                <div style={{ flex: 1 }}>
-                  <div className="t-sm">
-                    <strong style={{ fontWeight: 580, color: 'var(--fg)' }}>{a.actor}</strong>{' '}
-                    <span className="t-muted">{a.action}</span>{' '}
-                    <span style={{ color: 'var(--fg)' }}>{a.target}</span>
-                  </div>
-                  <div className="t-xs t-subtle" style={{ marginTop: 1 }}>{relative(a.at)}</div>
-                </div>
-              </div>
-            ))}
+            {!can('audit.view') && !can('settings.audit.view') ? <p className="t-xs t-muted" style={{ padding: 'var(--sp-4)' }}>{t('dash.activityPermission', 'Activity history requires audit access.')}</p>
+              : auditError ? <p className="t-xs t-muted" role="alert" style={{ padding: 'var(--sp-4)' }}>{t('audit.localReadFailed', 'Local history could not be read. It has not been overwritten.')}</p>
+                : auditEvents.length === 0 ? <p className="t-xs t-muted" style={{ padding: 'var(--sp-4)' }}>{t('audit.noLocalEvents', 'No local activity recorded yet')}</p>
+                  : [...auditEvents].reverse().slice(0, 6).map((a) => (
+                    <div key={a.id} className="timeline__item">
+                      <span className="timeline__dot" data-tone="info" />
+                      <div style={{ flex: 1 }}>
+                        <div className="t-sm"><strong style={{ fontWeight: 580, color: 'var(--fg)' }}>{a.actor}</strong>{' '}<span className="t-muted">{t(`audit.localAction.${a.action}`)}</span>{' '}<span style={{ color: 'var(--fg)' }}>{a.companyName}</span></div>
+                        <div className="t-xs t-subtle" style={{ marginTop: 1 }}>{relative(a.at)}</div>
+                      </div>
+                    </div>
+                  ))}
           </div>
         </Card>
       </div>
 
       <Card title={t('dash.quickSettings')} actions={<Button size="sm" variant="ghost" iconRight="arrowRight" onClick={() => navigate('/settings')}>{t('dash.allSettings')}</Button>}>
-        <div className="grid-2" style={{ gap: '0 var(--sp-8)' }}>
-          <ToggleRow
-            title={t('dash.offlineMode')}
-            description={t('dash.offlineModeDesc')}
-            checked={!online}
-            onChange={(v) => toast(v ? 'Offline mode enabled' : 'Online mode restored', 'info')}
-          />
-          <ToggleRow
-            title={t('dash.autoSync')}
-            description={t('dash.autoSyncDesc')}
-            checked={true}
-            onChange={() => toast(t('dash.autoSyncSaved', 'Auto-sync preference saved'))}
-          />
-          <ToggleRow
-            title={t('dash.clusterMarkers')}
-            description={t('dash.clusterMarkersDesc')}
-            checked={true}
-            onChange={() => toast(t('dash.clusteringSaved', 'Map clustering preference saved'))}
-          />
-          <ToggleRow
-            title={t('dash.dailySummaryEmail')}
-            description={t('dash.dailySummaryEmailDesc')}
-            checked={false}
-            onChange={(v) => toast(v ? t('dash.digestEnabled', 'Daily digest enabled') : t('dash.digestDisabled', 'Daily digest disabled'), 'info')}
-          />
+        <div className="stack-2">
+          <ToggleRow title={t('dash.offlineMode')} description={t('settings.syncUnavailableHint', 'This local demo has no remote sync, Wi-Fi scheduling or background synchronization. The offline switch only changes the app’s local mode.')} checked={!online} onChange={(value) => setOnline(!value)} />
+          <p className="t-xs t-muted">{t('dash.quickSettingsUnavailable', 'Automatic synchronization, marker-clustering preferences and email digests are not available in this local demo.')}</p>
         </div>
       </Card>
 

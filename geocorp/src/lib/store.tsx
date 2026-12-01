@@ -233,6 +233,8 @@ interface Store {
   setOnline: (v: boolean) => void
   syncing: boolean
   lastSyncAt: string | null
+  registrySaveStatus: 'saved' | 'failed' | 'conflict'
+  retryRegistrySave: () => void
 
   /* data */
   companies: Company[]
@@ -404,6 +406,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     } catch { prefsBlocked.current = true }
   }
+  const [registrySaveStatus, setRegistrySaveStatus] = useState<'saved' | 'failed' | 'conflict'>('saved')
+  const [registryRetry, setRegistryRetry] = useState(0)
+  const retryRegistrySave = useCallback(() => setRegistryRetry((value) => value + 1), [])
   const [online, setOnlineState] = useState(() => navigator.onLine)
   const syncing = false
   const lastSyncAt: string | null = null
@@ -542,12 +547,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // no field values or credentials. Historical activity before installation is unknown.
       if (dataBlocked.current || localStorage.getItem(DATA_KEY) !== dataToken.current) {
         dataBlocked.current = true
+        setRegistrySaveStatus('conflict')
         toast(tx('forms.registryStale', 'Local registry changed elsewhere or is unreadable. Reload before editing; no overwrite was made.'), 'warning')
         return
       }
       const serialized = JSON.stringify({ companies, form, formVersions: formVersionsRaw })
       localStorage.setItem(DATA_KEY, serialized)
       dataToken.current = serialized
+      setRegistrySaveStatus('saved')
       const old = new Map(lastPersistedCompanies.current.map((c) => [c.id, c]))
       const current = new Map(companies.map((c) => [c.id, c]))
       const events: LocalAuditEvent[] = []
@@ -567,9 +574,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       lastPersistedCompanies.current = companies
       if (!appendLocalAudit(events)) toast(tx('audit.localSaveFailed', 'Local history could not be saved. Registry changes may not appear in the history.'), 'warning')
     } catch {
-      /* quota exceeded — the session continues in memory */
+      // The current UI may contain edits not yet committed; keep a persistent warning.
+      setRegistrySaveStatus('failed')
     }
-  }, [companies, form, formVersionsRaw, toast])
+  }, [companies, form, formVersionsRaw, toast, registryRetry])
 
   useEffect(() => {
     try {
@@ -590,9 +598,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.setItem(CAT_KEY, JSON.stringify(categoryList))
     } catch {
-      /* quota exceeded — categories stay in memory */
+      toast(tx('settings.categoriesSaveFailed', 'Categories could not be saved. Changes may be lost when you reload.'), 'error')
     }
-  }, [categoryList])
+  }, [categoryList, toast])
 
   useEffect(() => {
     const on = () => setOnlineState(true)
@@ -1081,6 +1089,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setOnline,
       syncing,
       lastSyncAt,
+      registrySaveStatus,
+      retryRegistrySave,
       companies,
       updateCompany,
       saveCompanyForm,
@@ -1130,14 +1140,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       can: (code: PermissionCode) => permissions.has(code),
       canAny: (codes: PermissionCode[]) => canAny(actor, codes, roles),
     }),
-    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, companies, updateCompany, saveCompanyForm, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
+    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, registrySaveStatus, retryRegistrySave, companies, updateCompany, saveCompanyForm, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
       archiveCompany, restoreCompany, commitArchiveAction, duplicateCompany, pendingCount, conflictCount, form, formVersions, publishForm, restoreFormVersion, fieldDefs,
       addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden, applyFieldDesign, applyFieldDraft,
       setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, applyInterfaceDesign, notifications, markAllRead, clearNotification, pushNotification, pendingUsers, reviewAccount, syncNow,
       actor, roles, setRolePermissions, permissions],
   )
 
-  return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>
+  return <StoreCtx.Provider value={value}>{children}
+    {registrySaveStatus !== 'saved' && <div className="registry-save-warning" role="alert">
+      <span>{registrySaveStatus === 'conflict' ? tx('settings.registryConflict', 'Company records changed elsewhere or could not be read. Do not reload until you have copied unsaved work; the app did not overwrite the stored records.') : tx('settings.registrySaveFailed', 'Company changes could not be saved. They may be lost on reload. Check storage space, then retry.')}</span>
+      {registrySaveStatus === 'failed' && <button type="button" onClick={retryRegistrySave}>{tx('settings.retryRegistry', 'Retry saving')}</button>}
+    </div>}
+  </StoreCtx.Provider>
 }
 
 export const useSync = () => useContext(StoreCtx) as Store

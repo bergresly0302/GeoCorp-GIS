@@ -45,7 +45,7 @@ export function Settings() {
   const guard = useGuardedAction()
   const {
     theme, setTheme, density, setDensity, online, setOnline, companies, categories, form,
-    formLayout, setFormLayout, appearance, setAppearance,
+    formLayout, setFormLayout, appearance, setAppearance, registrySaveStatus, retryRegistrySave,
   } = useStore()
   const { t, lang, setLang, dir } = useI18n()
   const [section, setSection] = useState<Section>('appearance')
@@ -468,6 +468,14 @@ export function Settings() {
                     onChange={(v) => setOnline(!v)}
                   />
                   <p className="t-xs t-muted">{t('settings.syncUnavailableHint', 'This local demo has no remote sync, Wi-Fi scheduling or background synchronization. The offline switch only changes the app’s local mode.')}</p>
+                </div>
+              </Card>
+              <Card title={t('settings.autoSaveTitle', 'Automatic saving')}>
+                <div className="stack-3">
+                  <p className="t-sm">{t('settings.autoSaveScope', 'Changes to saved company records are written automatically to the active local store. A new or edited company form is committed only when you select Create company or Save changes; unfinished drafts are not automatically recovered.')}</p>
+                  <p className="t-xs" role="status">{registrySaveStatus === 'saved' ? t('settings.registrySaved', 'Company registry: saved to the active local store.') : registrySaveStatus === 'failed' ? t('settings.registrySaveFailed', 'Company changes could not be saved. They may be lost on reload. Check storage space, then retry.') : t('settings.registryConflict', 'Company records changed elsewhere or could not be read. Do not reload until you have copied unsaved work; the app did not overwrite the stored records.')}</p>
+                  {registrySaveStatus === 'failed' && <div><Button variant="secondary" size="sm" icon="refresh" onClick={retryRegistrySave}>{t('settings.retryRegistry', 'Retry saving')}</Button></div>}
+                  <p className="t-xs t-muted">{t('settings.autoSaveLimits', 'Automatic saving is not a backup or synchronization. Other data and settings have separate save paths; failures may be reported separately. Keep independent backups.')}</p>
                 </div>
               </Card>
               <Card title={t('settings.storage')}>
