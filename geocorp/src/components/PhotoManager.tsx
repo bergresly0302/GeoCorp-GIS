@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { Icon } from './ui/Icon'
 import { ALL_SAMPLE_PHOTOS, CATEGORY_PHOTOS, SHARED_PHOTOS } from '../lib/samplePhotos'
-import { MAX_PHOTO_BYTES, MAX_PHOTOS, PHOTO_ACCEPT, fileToAttachment } from '../lib/photoStore'
+import { MAX_PHOTO_BYTES, PHOTO_ACCEPT, fileToAttachment } from '../lib/photoStore'
+import { rememberMedia } from '../lib/mediaStore'
 import { placeholderFor } from '../lib/placeholder'
 import type { AttachedFile } from '../lib/types'
 import { useGuardedAction } from './ui/PermissionGate'
@@ -60,6 +61,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       return
     }
     setError(null)
+    await rememberMedia(result.photo)
     onChange(photos.map((p, i) => (i === index ? { ...result.photo, caption: p.caption } : p)))
   }
 
@@ -70,15 +72,13 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
     const next = [...photos]
     const rejected: string[] = []
     for (const file of Array.from(files)) {
-      if (next.length >= MAX_PHOTOS) {
-        rejected.push(`${file.name} (limit ${MAX_PHOTOS})`)
-        continue
-      }
       const result = await fileToAttachment(file, next.length)
       if ('error' in result) {
         rejected.push(`${file.name} (${t(result.errorKey, result.error)})`)
         continue
       }
+      // Bytes go to the media store first, so the registry write stays small.
+      await rememberMedia(result.photo)
       next.push(result.photo)
     }
     onChange(next)
@@ -87,22 +87,17 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
   }
 
   const addSample = (src: string, fileName: string, caption: string, takenAt: string) => {
-    if (photos.length >= MAX_PHOTOS) {
-      setError(t('photos.limit', { max: MAX_PHOTOS }))
-      return
+    const photo: AttachedFile = {
+      id: `p-${Date.now()}-${photos.length}`,
+      name: fileName,
+      src,
+      kind: 'photo',
+      caption,
+      takenAt,
+      size: 'Bundled',
     }
-    onChange([
-      ...photos,
-      {
-        id: `p-${Date.now()}-${photos.length}`,
-        name: fileName,
-        src,
-        kind: 'photo',
-        caption,
-        takenAt,
-        size: 'Bundled',
-      },
-    ])
+    void rememberMedia(photo)
+    onChange([...photos, photo])
     setError(null)
   }
 
@@ -152,7 +147,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
           {library ? t('photos.hideSamples') : t('photos.samples')}
         </button>
         <span className="t-2xs t-subtle" style={{ marginLeft: 'auto' }}>
-          {t('photos.count', { n: photos.length, max: MAX_PHOTOS })}
+          {t('photos.count', { n: photos.length })}
         </span>
       </div>
 
@@ -322,7 +317,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       )}
 
       <p className="t-2xs t-subtle">
-        {t('photos.stored', { size: `${MAX_PHOTO_BYTES / 1024 / 1024} MiB`, max: MAX_PHOTOS })}
+        {t('photos.stored', { size: `${MAX_PHOTO_BYTES / 1024 / 1024} MiB` })}
       </p>
     </div>
   )

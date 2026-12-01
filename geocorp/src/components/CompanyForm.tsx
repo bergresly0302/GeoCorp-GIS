@@ -494,7 +494,7 @@ export function CompanyForm({
             <span className="media-section__icon"><Icon name="image" size={16} /></span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="media-section__title">{t('section.media', 'Images & attachments')}</div>
-              <div className="t-xs t-subtle">{t('media.limitHint', 'Upload a logo and up to 12 gallery images. Replace or remove them at any time.')}</div>
+              <div className="t-xs t-subtle">{t('media.limitHint', 'Upload a logo and as many gallery images as you like. Replace or remove them at any time.')}</div>
             </div>
             <span className="badge badge--neutral t-num">{photos.length} / 12</span>
           </div>

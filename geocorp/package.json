@@ -40,7 +40,8 @@
     "test:categories-save": "node scripts/test-categories-save.mjs",
     "test:import-commit": "node scripts/test-import-commit.mjs",
     "test:image-archives": "node scripts/test-image-archives.mjs",
-    "test:classification-ui": "node scripts/test-classification-ui.mjs"
+    "test:classification-ui": "node scripts/test-classification-ui.mjs",
+    "test:media-store": "node scripts/test-media-store.mjs"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "2.0.10",

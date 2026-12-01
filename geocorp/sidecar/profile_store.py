@@ -5,6 +5,7 @@ normalized or discarded. Browser data is imported only by explicit host action.
 """
 import os
 import pathlib
+import re
 import sqlite3
 import uuid
 
@@ -14,6 +15,14 @@ MAX_KEY = 512
 MAX_VALUE_BYTES = 64 * 1024 * 1024
 MAX_PROFILE_BYTES = 256 * 1024 * 1024
 MAX_ENTRIES = 10000
+# Photo bytes live in their own table so the registry text stays small. The
+# per-image cap is generous (the app uploads at most 2.5 MiB); the total is
+# bounded only by the project disk, with a safety valve against runaway fills.
+MAX_MEDIA_BYTES = 64 * 1024 * 1024
+MAX_MEDIA_TOTAL_BYTES = 16 * 1024 * 1024 * 1024
+MEDIA_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+MEDIA_MIME_RE = re.compile(r'^image/[a-z0-9.+-]{1,40}$')
+MEDIA_SCHEMA = 'CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL)'
 
 
 class ProfileError(Exception):
@@ -201,6 +210,78 @@ class ProfileStore:
             return revision + 1
         except (sqlite3.Error, UnicodeError) as exc:
             raise ProfileError('Could not save profile; no change was committed') from exc
+        finally:
+            db.close()
+
+
+    def _media_db(self):
+        """Open the profile with the media table ensured and a write lock held.
+
+        The transaction is left open so the caller's checks and writes commit
+        atomically; closing without a commit rolls everything back.
+        """
+        db = self._connect()
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            self._revision(db)
+            db.execute(MEDIA_SCHEMA)
+            return db
+        except sqlite3.Error as exc:
+            db.close()
+            raise ProfileError('Could not open media storage') from exc
+
+    @staticmethod
+    def _check_media_id(media_id):
+        if not isinstance(media_id, str) or not MEDIA_ID_RE.match(media_id):
+            raise ProfileError('Invalid media id')
+
+    def put_media(self, media_id, mime, blob):
+        """Store one image beside the profile; replaces the same id atomically."""
+        self._check_media_id(media_id)
+        if not isinstance(mime, str) or not MEDIA_MIME_RE.match(mime):
+            raise ProfileError('Invalid media type')
+        if not isinstance(blob, (bytes, bytearray)) or not blob:
+            raise ProfileError('Invalid media data')
+        blob = bytes(blob)
+        if len(blob) > MAX_MEDIA_BYTES:
+            raise ProfileError('Media is too large')
+        db = self._media_db()
+        try:
+            old = db.execute('SELECT length(data) FROM media WHERE id = ?', (media_id,)).fetchone()
+            total = db.execute('SELECT COALESCE(SUM(length(data)), 0) FROM media').fetchone()[0]
+            total -= old[0] if old else 0
+            if total + len(blob) > MAX_MEDIA_TOTAL_BYTES:
+                raise ProfileError('Media storage is full')
+            db.execute('INSERT OR REPLACE INTO media (id, mime, data) VALUES (?, ?, ?)', (media_id, mime, blob))
+            db.commit()
+        except sqlite3.Error as exc:
+            raise ProfileError('Could not save media; no change was committed') from exc
+        finally:
+            db.close()
+
+    def get_media(self, media_id):
+        """Return (mime, bytes) or None. Missing media is not an error."""
+        self._check_media_id(media_id)
+        db = self._media_db()
+        try:
+            row = db.execute('SELECT mime, data FROM media WHERE id = ?', (media_id,)).fetchone()
+            return None if row is None else (row[0], bytes(row[1]))
+        except sqlite3.Error as exc:
+            raise ProfileError('Could not read media') from exc
+        finally:
+            db.close()
+
+    def delete_media(self, media_id):
+        """Remove one image; returns whether it existed. Best-effort cleanup."""
+        self._check_media_id(media_id)
+        db = self._media_db()
+        try:
+            existed = db.execute('SELECT 1 FROM media WHERE id = ?', (media_id,)).fetchone() is not None
+            db.execute('DELETE FROM media WHERE id = ?', (media_id,))
+            db.commit()
+            return existed
+        except sqlite3.Error as exc:
+            raise ProfileError('Could not delete media') from exc
         finally:
             db.close()
 

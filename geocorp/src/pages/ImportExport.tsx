@@ -25,6 +25,7 @@ import {
 } from '../lib/dataExchange'
 import { categoryLabel } from '../lib/categoryLabels'
 import { ImageNamingControl, useImageNaming } from '../components/ImageNamingControl'
+import { rememberMedia } from '../lib/mediaStore'
 import { translate, LANGS, currentLang, type Lang } from '../lib/i18n'
 import { statuses as seedStatuses, categories as seedCategories } from '../lib/seed'
 
@@ -395,9 +396,10 @@ export function ImportExport() {
     }, 80)
   }
 
-  const commit = () => {
+  const commit = async () => {
     // Build the import without changing the registry; commit it as one checked write.
     const operations: CompanyImportOperation[] = []
+    const incoming: { id: string; src: string }[] = []
     const frozen = { valid: validRows.length, skipped, unlocated }
     let created = 0
     let updated = 0
@@ -424,6 +426,7 @@ export function ImportExport() {
       }
       /* Images travel in the archive manifest keyed by the exported record id. */
       let photos = refId && source?.photos?.[refId] ? source.photos[refId] : []
+      for (const photo of photos) incoming.push(photo)
       const latNum = toNumberLoose(record.lat)
       const lngNum = toNumberLoose(record.lng)
       const tags = (record.tags ?? '')
@@ -479,6 +482,10 @@ export function ImportExport() {
       toast(t('io.importRolledBack', 'Import failed — no changes were saved.'), 'error')
       return
     }
+    // Imported image bytes go to the media store first, so the registry write
+    // holds short references instead of the full images. Failures fall back to
+    // inline bytes exactly as before.
+    await Promise.all(incoming.map((photo) => rememberMedia(photo)))
     const result = commitCompanyImport(operations, companies)
     if (!result.ok) { toast(t(`io.commitError.${result.reason}`, 'Import could not be saved; no company changes were made.'), 'error'); return }
     setLastCommit(frozen)

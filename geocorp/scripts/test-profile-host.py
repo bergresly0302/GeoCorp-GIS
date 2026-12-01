@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 import sqlite3
@@ -9,7 +10,7 @@ from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'sidecar'))
 from geocorp_profile_host import make_handler, migrate_snapshot
-from profile_store import open_project_profile, ProfileError
+from profile_store import open_project_profile, ProfileError, MAX_MEDIA_BYTES
 from geocorp_sidecar import inspect_map
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -59,6 +60,30 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request('POST', '/api/profile/records', headers, payload)[0] == 409
         assert request('POST', '/api/profile/records', {'X-GeoCorp-Profile-Token': token, 'Content-Type': 'application/json'}, payload)[0] == 403
         assert store.read() == (2, {'geocorp.records.v1': 'saved'})
+        # Photo media lives in its own table: token + origin enforced, bytes round-trip,
+        # and it never enters the revision-checked registry entries.
+        media_json = {'X-GeoCorp-Profile-Token': token, 'Origin': f'http://{host}', 'Content-Type': 'application/json'}
+        image_b64 = base64.b64encode(b'\x89PNG-media-test').decode('ascii')
+        image_url = f'data:image/png;base64,{image_b64}'
+        assert request('GET', '/api/profile/media/p-test-1')[0] == 403
+        assert request('POST', '/api/profile/media/p-test-1', media_json, json.dumps({'dataUrl': image_url}))[0] == 200
+        assert request('POST', '/api/profile/media/p-test-1', {'X-GeoCorp-Profile-Token': token, 'Content-Type': 'application/json'}, json.dumps({'dataUrl': image_url}))[0] == 403
+        status, body = request('GET', '/api/profile/media/p-test-1', {'X-GeoCorp-Profile-Token': token})
+        assert status == 200 and json.loads(body)['dataUrl'] == image_url
+        assert request('GET', '/api/profile/media/p-missing', {'X-GeoCorp-Profile-Token': token})[0] == 404
+        assert request('POST', '/api/profile/media/bad+id', media_json, json.dumps({'dataUrl': image_url}))[0] == 400
+        assert request('POST', '/api/profile/media/p-test-2', media_json, json.dumps({'dataUrl': 'data:text/html;base64,QQ=='}))[0] == 400
+        status, body = request('GET', '/api/profile/records', {'X-GeoCorp-Profile-Token': token})
+        assert status == 200 and 'p-test-1' not in json.loads(body)['entries']
+        try:
+            store.put_media('p-big', 'image/png', b'\0' * (MAX_MEDIA_BYTES + 1))
+        except ProfileError:
+            pass
+        else:
+            raise AssertionError('Oversized media was accepted')
+        assert request('DELETE', '/api/profile/media/p-test-1', {'X-GeoCorp-Profile-Token': token, 'Origin': f'http://{host}'})[0] == 200
+        assert request('GET', '/api/profile/media/p-test-1', {'X-GeoCorp-Profile-Token': token})[0] == 404
+        assert request('DELETE', '/api/profile/media/p-test-1', {'X-GeoCorp-Profile-Token': token, 'Origin': f'http://{host}'})[0] == 200
     finally:
         server.shutdown(); server.server_close(); thread.join()
 print('Profile host origin protection, conflict handling and explicit migration passed.')

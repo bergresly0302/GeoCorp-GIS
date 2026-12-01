@@ -1,4 +1,5 @@
 import { renameImportedImages, type ImageNaming } from './dataExchange'
+import { getMedia, isMediaStored, mediaRef, mediaRefId, referencedMediaIds, releaseUnusedMedia, rememberMedia, trackMedia } from './mediaStore'
 import { documentBytes, documentTotalBytes, MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, MAX_DOCUMENT_TOTAL } from './documents'
 import {
   createContext,
@@ -218,6 +219,48 @@ function readData(): { companies: Company[]; form: FormDef; formVersions: unknow
   } catch {
     return null
   }
+}
+
+/* --------------------- Media-backed photo persistence ----------------------
+   Photo bytes live outside the registry JSON (see lib/mediaStore.ts), so the
+   number of photos is not bounded by browser quotas or the profile's
+   per-value cap. Saves write `geocorp-media://<id>` references for images
+   whose bytes are already stored; everything else stays inline exactly as
+   before, so small registries and older data behave unchanged. */
+
+/** Photos whose bytes are confirmed in a media store persist as references. */
+function stubCompanies(companies: Company[]): Company[] {
+  let changed = false
+  const out = companies.map((company) => {
+    const photos = company.photos.map((photo) =>
+      photo.src.startsWith('data:') && isMediaStored(photo.id) ? { ...photo, src: mediaRef(photo.id) } : photo)
+    const logo = company.logo && company.logo.src.startsWith('data:') && isMediaStored(company.logo.id)
+      ? { ...company.logo, src: mediaRef(company.logo.id) }
+      : company.logo
+    if (logo === company.logo && photos.every((photo, index) => photo === company.photos[index])) return company
+    changed = true
+    return { ...company, photos, logo }
+  })
+  return changed ? out : companies
+}
+
+const serializeRegistry = (companies: Company[], form: FormDef, formVersions: unknown): string =>
+  JSON.stringify({ companies: stubCompanies(companies), form, formVersions })
+
+const mediaCanonicalSrc = (src: string) => (src.startsWith('data:') || mediaRefId(src) !== null ? '<media>' : src)
+
+/**
+ * Same-tab divergence check that ignores whether photo bytes are inline or
+ * referenced: migrating an image into the media store is not a foreign write.
+ * Any real foreign change still alters the exact token string checked first.
+ */
+function registryCompaniesEqual(stored: Company[] | undefined, current: Company[]): boolean {
+  const canonical = (list: Company[] | undefined) => JSON.stringify((list ?? []).map((company) => ({
+    ...company,
+    photos: company.photos.map((photo) => ({ ...photo, src: mediaCanonicalSrc(photo.src) })),
+    logo: company.logo ? { ...company.logo, src: mediaCanonicalSrc(company.logo.src) } : company.logo,
+  })))
+  return canonical(stored) === canonical(current)
 }
 
 /* -------------------------------- Store API ------------------------------- */
@@ -477,6 +520,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const companiesRef = useRef<Company[]>(companies)
   const lastPersistedCompanies = useRef<Company[]>(companies)
   useEffect(() => { companiesRef.current = companies }, [companies])
+  /* Resolve photo references once per mount and migrate legacy inline images
+     into the media store in the background, so the next save is small. */
+  const mediaHydrated = useRef(false)
+  useEffect(() => {
+    if (mediaHydrated.current || dataBlocked.current) return
+    mediaHydrated.current = true
+    const referenceIds = new Set<string>()
+    const inline: Pick<AttachedFile, 'id' | 'src'>[] = []
+    for (const company of companiesRef.current) {
+      for (const photo of company.logo ? [...company.photos, company.logo] : company.photos) {
+        const id = mediaRefId(photo.src)
+        if (id) referenceIds.add(id)
+        else if (photo.src.startsWith('data:')) inline.push(photo)
+      }
+    }
+    let cancelled = false
+    if (referenceIds.size) {
+      void Promise.all([...referenceIds].map(async (id) => [id, await getMedia(id)] as const))
+        .then((pairs) => {
+          const resolved = new Map(pairs.filter((pair): pair is [string, string] => Boolean(pair[1])))
+          if (cancelled || !resolved.size) return
+          const next = companiesRef.current.map((company) => {
+            const photos = company.photos.map((photo) => {
+              const id = mediaRefId(photo.src)
+              return id && resolved.has(id) ? { ...photo, src: resolved.get(id)! } : photo
+            })
+            let logo = company.logo
+            if (logo) {
+              const id = mediaRefId(logo.src)
+              if (id && resolved.has(id)) logo = { ...logo, src: resolved.get(id)! }
+            }
+            return { ...company, photos, logo }
+          })
+          for (const id of resolved.keys()) trackMedia(id)
+          // Storage already holds these references; hydration must not look like edits.
+          lastPersistedCompanies.current = next
+          companiesRef.current = next
+          setCompanies(next)
+        })
+        .catch(() => { /* references remain until a later load can resolve them */ })
+    }
+    /* Legacy registries keep bytes inline: move them into the media store and
+       force one save so the registry text shrinks. Failed puts leave the bytes
+       inline exactly as before. */
+    if (inline.length) {
+      void Promise.all(inline.map((photo) => rememberMedia(photo)))
+        .then((results) => {
+          if (cancelled || !results.some(Boolean)) return
+          setCompanies((prev) => [...prev])
+        })
+        .catch(() => { /* inline fallback remains */ })
+    }
+    return () => { cancelled = true }
+  }, [])
   const [actor, setActor] = useState<Actor>(readActor)
   useEffect(() => subscribeSession(() => setActor(readActor())), [])
   const actorRef = useRef(actor)
@@ -574,7 +671,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         toast(tx('forms.registryStale', 'Local registry changed elsewhere or is unreadable. Reload before editing; no overwrite was made.'), 'warning')
         return
       }
-      const serialized = JSON.stringify({ companies, form, formVersions: formVersionsRaw })
+      const serialized = serializeRegistry(companies, form, formVersionsRaw)
       localStorage.setItem(DATA_KEY, serialized)
       dataToken.current = serialized
       setRegistrySaveStatus('saved')
@@ -595,6 +692,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       for (const previous of lastPersistedCompanies.current) if (!current.has(previous.id)) add(previous, 'removed')
       lastPersistedCompanies.current = companies
+      // Photos no record references any more are removed from the media store.
+      releaseUnusedMedia(referencedMediaIds(companies))
       if (!appendLocalAudit(events)) toast(tx('audit.localSaveFailed', 'Local history could not be saved. Registry changes may not appear in the history.'), 'warning')
     } catch {
       // The current UI may contain edits not yet committed; keep a persistent warning.
@@ -716,7 +815,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const next = current.map((item) => item.id === id ? { ...item, documents, updatedAt: new Date().toISOString(), syncState: 'pending' as const } : item)
     try {
       if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || localStorage.getItem(DATA_KEY) !== dataToken.current) return false
-      const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
+      const serialized = serializeRegistry(next, formRef.current, formVersionsRef.current)
       localStorage.setItem(DATA_KEY, serialized)
       dataToken.current = serialized
     } catch { return false }
@@ -743,7 +842,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
         if (JSON.stringify(stored.form) !== JSON.stringify(current) ||
             JSON.stringify(stored.formVersions === undefined ? [] : stored.formVersions) !== JSON.stringify(formVersionsRef.current) ||
-            JSON.stringify(stored.companies) !== JSON.stringify(companiesRef.current)) return { ok: false, reason: 'stale' }
+            !registryCompaniesEqual(stored.companies, companiesRef.current)) return { ok: false, reason: 'stale' }
       }
       const baseline: FormVersionSnapshot[] = history.some((v) => v.form.version === current.version) ? [] : [
         { form: current, actor: '', recordedAt: current.updatedAt, action: 'baseline' },
@@ -754,7 +853,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const snapshot: FormVersionSnapshot = { form: next, actor: acting.name, recordedAt: next.updatedAt,
         action: restoredFrom === undefined ? 'published' : 'restored', ...(restoredFrom === undefined ? {} : { restoredFrom }) }
       const nextVersions = [...history, ...baseline, snapshot]
-      const serialized = JSON.stringify({ companies: companiesRef.current, form: next, formVersions: nextVersions })
+      const serialized = serializeRegistry(companiesRef.current, next, nextVersions)
       localStorage.setItem(DATA_KEY, serialized)
       dataToken.current = serialized
       formRef.current = next
@@ -840,8 +939,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const raw = localStorage.getItem(DATA_KEY)
       if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
       const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
-      if (JSON.stringify(stored.companies) !== JSON.stringify(current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
-      const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
+      if (!registryCompaniesEqual(stored.companies, current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
+      const serialized = serializeRegistry(next, formRef.current, formVersionsRef.current)
       localStorage.setItem(DATA_KEY, serialized)
       dataToken.current = serialized
     } catch { return { ok: false, reason: 'storage' } }
@@ -874,8 +973,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const raw = localStorage.getItem(DATA_KEY)
       if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
       const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
-      if (JSON.stringify(stored.companies) !== JSON.stringify(current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
-      const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
+      if (!registryCompaniesEqual(stored.companies, current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
+      const serialized = serializeRegistry(next, formRef.current, formVersionsRef.current)
       localStorage.setItem(DATA_KEY, serialized)
       dataToken.current = serialized
     } catch { return { ok: false, reason: 'storage' } }
@@ -948,8 +1047,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const raw = localStorage.getItem(DATA_KEY)
       if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
       const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
-      if (JSON.stringify(stored.companies) !== JSON.stringify(current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
-      const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
+      if (!registryCompaniesEqual(stored.companies, current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
+      const serialized = serializeRegistry(next, formRef.current, formVersionsRef.current)
       localStorage.setItem(DATA_KEY, serialized)
       dataToken.current = serialized
     } catch { return { ok: false, reason: 'storage' } }

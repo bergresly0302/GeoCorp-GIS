@@ -136,6 +136,29 @@
       }
     }
     Object.defineProperty(window, 'localStorage', { configurable: false, value: storage })
+    /* Photo bytes live beside the profile in the volume's SQLite media table,
+       never inside the registry value, so uploads are not capped by the
+       registry's per-value size. The browser copy of each image is written
+       best-effort into IndexedDB by the app after a successful volume write. */
+    const mediaPath = (id) => '/api/profile/media/' + encodeURIComponent(String(id))
+    window.__GEOCORP_MEDIA__ = {
+      async put(id, dataUrl) {
+        const response = await fetch(mediaPath(id), { method: 'POST', headers: { 'X-GeoCorp-Profile-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl }) })
+        if (!response.ok) throw new Error(response.status === 413 ? 'Media storage is full' : 'Media write failed')
+      },
+      async get(id) {
+        const response = await fetch(mediaPath(id), { headers: { 'X-GeoCorp-Profile-Token': token } })
+        if (response.status === 404) return null
+        if (!response.ok) throw new Error('Media read failed')
+        const payload = await response.json()
+        if (!payload || typeof payload.dataUrl !== 'string') throw new Error('Invalid media reply')
+        return payload.dataUrl
+      },
+      async remove(id) {
+        const response = await fetch(mediaPath(id), { method: 'DELETE', headers: { 'X-GeoCorp-Profile-Token': token } })
+        if (!response.ok && response.status !== 404) throw new Error('Media delete failed')
+      },
+    }
     let checking = false
     window.setInterval(() => {
       if (failed || checking) return

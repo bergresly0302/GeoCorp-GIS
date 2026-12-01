@@ -1,14 +1,15 @@
 /**
  * Local photo store.
  *
- * Uploaded images are read into a data URL and kept with the record, so they are
- * available offline, survive a reload, and travel with an export. The size cap
- * keeps the record comfortably inside a browser storage quota; anything larger
- * is rejected with a message the UI shows verbatim.
+ * Uploaded images are read into a data URL, handed to the media store (see
+ * lib/mediaStore.ts) and kept with the record in memory, so they are available
+ * offline, survive a reload, and travel with an export. There is no limit on
+ * the number of photos per company; the per-image cap keeps decoding safe and
+ * bounds a single media write, and anything larger is rejected with a message
+ * the UI shows verbatim.
  */
 import type { AttachedFile } from './types'
 
-export const MAX_PHOTOS = 12
 export const MAX_PHOTO_BYTES = 2.5 * 1024 * 1024
 
 const ACCEPTED = /^image\/(png|jpe?g|webp|gif|avif|bmp|x-bmp|x-ms-bmp)$/i

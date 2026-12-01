@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Experimental loopback-only project volume host for the built GeoCorp app."""
 import argparse
+import base64
 import json
 import mimetypes
 import pathlib
@@ -93,6 +94,16 @@ def make_handler(store, token, map_path=None, map_layer=None):
                     return self.reply(200, {'revision': revision, 'entries': entries, 'profileId': profile_id})
                 except ProfileError:
                     return self.reply(503, {'error': 'profile unavailable'})
+            if path.startswith('/api/profile/media/'):
+                if not self.auth(): return self.send_error(403)
+                media_id = unquote(path[len('/api/profile/media/'):])
+                try:
+                    row = store.get_media(media_id)
+                except ProfileError:
+                    return self.reply(503, {'error': 'media unavailable'})
+                if row is None: return self.send_error(404)
+                mime, blob = row
+                return self.reply(200, {'dataUrl': f'data:{mime};base64,' + base64.b64encode(blob).decode('ascii')})
             if path.startswith('/api/sidecar/') and map_path is not None and map_layer is not None:
                 try:
                     stat = map_path.stat()
@@ -124,7 +135,34 @@ def make_handler(store, token, map_path=None, map_layer=None):
             return self.send_data(200, data, mimetypes.guess_type(candidate.name)[0] or 'application/octet-stream')
 
         def do_POST(self):
-            if urlsplit(self.path).path != '/api/profile/records': return self.send_error(404)
+            path = urlsplit(self.path).path
+            if path.startswith('/api/profile/media/'):
+                if not self.auth(mutation=True): return self.send_error(403)
+                if self.headers.get('Content-Type', '').split(';', 1)[0].strip().lower() != 'application/json': return self.send_error(415)
+                try:
+                    length = int(self.headers.get('Content-Length', ''))
+                    if length <= 0 or length > MAX_REQUEST: return self.send_error(413)
+                    payload = json.loads(self.rfile.read(length).decode('utf-8'))
+                except (ValueError, UnicodeError):
+                    return self.send_error(400)
+                if not isinstance(payload, dict) or set(payload) != {'dataUrl'} or not isinstance(payload['dataUrl'], str):
+                    return self.send_error(400)
+                match = re.fullmatch(r'data:(image/[a-z0-9.+-]{1,40});base64,([A-Za-z0-9+/=\r\n]+)', payload['dataUrl'])
+                if not match: return self.send_error(400)
+                try:
+                    blob = base64.b64decode(match.group(2), validate=True)
+                except (ValueError, TypeError):
+                    return self.send_error(400)
+                media_id = unquote(path[len('/api/profile/media/'):])
+                try:
+                    store.put_media(media_id, match.group(1), blob)
+                except ProfileError as exc:
+                    message = str(exc)
+                    if 'too large' in message or 'full' in message: return self.reply(413, {'error': message})
+                    if 'Invalid' in message: return self.send_error(400)
+                    return self.reply(503, {'error': 'media write failed'})
+                return self.reply(200, {'ok': True})
+            if path != '/api/profile/records': return self.send_error(404)
             if not self.auth(mutation=True): return self.send_error(403)
             if self.headers.get('Content-Type', '').split(';', 1)[0].strip().lower() != 'application/json': return self.send_error(415)
             try:
@@ -139,6 +177,18 @@ def make_handler(store, token, map_path=None, map_layer=None):
                 return self.reply(409, {'error': 'profile changed elsewhere'})
             except (ProfileError, ValueError, UnicodeError, OSError):
                 return self.reply(503, {'error': 'profile write failed'})
+
+        def do_DELETE(self):
+            path = urlsplit(self.path).path
+            if not path.startswith('/api/profile/media/'): return self.send_error(404)
+            if not self.auth(mutation=True): return self.send_error(403)
+            media_id = unquote(path[len('/api/profile/media/'):])
+            try:
+                removed = store.delete_media(media_id)
+            except ProfileError as exc:
+                if 'Invalid' in str(exc): return self.send_error(400)
+                return self.reply(503, {'error': 'media delete failed'})
+            return self.reply(200, {'ok': True, 'removed': removed})
 
         def handle(self):
             try: super().handle()

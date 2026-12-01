@@ -77,7 +77,14 @@ try {
   await page.goto(`${base}/map`, { waitUntil: 'domcontentloaded', timeout: 20000 })
   if (await page.locator('input[type=email]').count()) await login(page)
   await page.goto(`${base}/map`, { waitUntil: 'domcontentloaded' })
-  await page.locator('.basemap-toggle__btn').filter({ hasText: 'Terrain' }).waitFor({ timeout: 20000 })
+  try {
+    await page.locator('.basemap-toggle__btn').filter({ hasText: 'Terrain' }).waitFor({ timeout: 20000 })
+  } catch (error) {
+    console.error('Offline cold-start diagnostics — page errors:', offlineErrors)
+    console.error('url:', page.url())
+    console.error('body:', (await page.locator('body').innerText().catch(() => '<unreadable>')).slice(0, 800))
+    throw error
+  }
   assert.equal(await page.locator('.basemap-toggle__btn').filter({ hasText: 'Terrain' }).getAttribute('aria-pressed'), 'true', 'selected view survives browser restart')
   await page.locator('canvas').waitFor()
   await page.waitForTimeout(1500)

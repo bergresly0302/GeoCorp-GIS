@@ -161,12 +161,16 @@ try {
   await page.waitForURL((url) => /^\/companies\/c-/.test(url.pathname))
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('geocorp.records.v1')).companies.length), before + 1, 'successful creation is stored before navigation')
   const newCompany = await page.evaluate(() => JSON.parse(localStorage.getItem('geocorp.records.v1')).companies.find((company) => company.customFields.custom_reference === 'REF-123'))
-  assert.ok(newCompany.logo.src.startsWith('data:image/bmp;base64,'))
-  assert.ok(newCompany.photos.find((photo) => photo.name === 'two.bmp').src.startsWith('data:image/bmp;base64,'), 'BMP without MIME type is recognized')
-  assert.ok(newCompany.photos.some((photo) => photo.name === 'one.bmp'))
+  assert.ok(newCompany.logo.src.startsWith('data:image/bmp;base64,'), 'logo file field stays inline')
+  // Uploaded gallery photos persist as media-store references, never as bytes in the registry.
+  assert.ok(newCompany.photos.find((photo) => photo.name === 'two.bmp').src.startsWith('geocorp-media://'), 'BMP without MIME type is stored in the media store')
+  assert.ok(newCompany.photos.find((photo) => photo.name === 'one.bmp').src.startsWith('geocorp-media://'), 'uploaded photos persist as media references')
   assert.ok(newCompany.photos.some((photo) => photo.name === 'two.bmp'))
-  const recordBeforeMap = await page.evaluate(() => localStorage.getItem('geocorp.records.v1'))
   await page.goto(`${base}/map?focus=${newCompany.id}`, { waitUntil: 'domcontentloaded' })
+  // The reload migrates any inline bytes into the media store; let that settle
+  // before watching for registry changes caused by viewing the map.
+  await page.waitForTimeout(700)
+  const recordBeforeMap = await page.evaluate(() => localStorage.getItem('geocorp.records.v1'))
   const panel = page.locator('.details-panel')
   await panel.getByText('REF-123', { exact: true }).waitFor()
   assert.ok(await panel.locator('.dp-field').filter({ hasText: 'Custom reference' }).filter({ hasText: 'REF-123' }).isVisible())

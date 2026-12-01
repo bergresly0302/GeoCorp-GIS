@@ -129,7 +129,14 @@ try {
   page = await ctx2.newPage()
   await login(page)
   assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('geocorp.records.v1')).companies.some((c) => c.name === 'Volume Company')), 'saved record survives browser and host restart')
-  assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('geocorp.records.v1')).companies.find((c) => c.name === 'Volume Company').logo.src.startsWith('data:image/bmp;base64,')), 'logo survives restart')
+  assert.ok(await page.evaluate(async () => {
+    const src = JSON.parse(localStorage.getItem('geocorp.records.v1')).companies.find((c) => c.name === 'Volume Company').logo.src
+    if (src.startsWith('data:image/bmp;base64,')) return true
+    // After a restart the logo may persist as a media-store reference instead.
+    if (!src.startsWith('geocorp-media://') || typeof window.__GEOCORP_MEDIA__ !== 'object') return false
+    const bytes = await window.__GEOCORP_MEDIA__.get(src.slice('geocorp-media://'.length))
+    return typeof bytes === 'string' && bytes.startsWith('data:image/bmp;base64,')
+  }), 'logo survives restart')
   assert.ok(await page.evaluate(() => (localStorage.getItem('geocorp.local-audit.v1') || '').includes('Volume Company')), 'available local history is saved in the profile')
   assert.equal(await page.evaluate(() => localStorage.getItem('geocorp.test.large').length), 7 * 1024 * 1024, 'large entry survives restart')
   await page.evaluate(() => localStorage.removeItem('geocorp.test.large'))

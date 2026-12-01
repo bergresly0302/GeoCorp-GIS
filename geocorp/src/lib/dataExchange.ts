@@ -7,6 +7,7 @@
  */
 import type { AttachedFile, Category, Company } from './types'
 import { categoryLabel } from './categoryLabels'
+import { getMedia, mediaRefId } from './mediaStore'
 import { documentBytes, safeDocumentName } from './documents'
 import { toCsv, parseCsv, toXlsx, parseXlsx } from './spreadsheet'
 import { createZip, readZip, entryToDataUrl } from './zip'
@@ -348,6 +349,13 @@ ${folder}
 /** Extracts an image reference to bytes: bundled URL → fetch, data URL → decode. */
 async function readImageBytes(src: string): Promise<Uint8Array | null> {
   try {
+    const reference = mediaRefId(src)
+    if (reference) {
+      /* A reference resolves through the media store (volume or IndexedDB). */
+      const resolved = await getMedia(reference)
+      if (!resolved) return null
+      src = resolved
+    }
     if (src.startsWith('data:')) {
       const base64 = src.slice(src.indexOf(',') + 1)
       const binary = atob(base64)
