@@ -175,6 +175,8 @@ export function entryToDataUrl(entry: ZipEntry): string {
   const mime = lower.endsWith('.png') ? 'image/png'
     : lower.endsWith('.webp') ? 'image/webp'
     : lower.endsWith('.gif') ? 'image/gif'
+    : lower.endsWith('.bmp') ? 'image/bmp'
+    : lower.endsWith('.avif') ? 'image/avif'
     : lower.endsWith('.svg') ? 'image/svg+xml'
     : 'image/jpeg'
   return `data:${mime};base64,${base64}`

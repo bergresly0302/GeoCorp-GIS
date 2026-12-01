@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Icon } from './ui/Icon'
 import { placeholderFor } from '../lib/placeholder'
-import { fileToAttachment } from '../lib/photoStore'
+import { fileToAttachment, PHOTO_ACCEPT } from '../lib/photoStore'
 import type { AttachedFile } from '../lib/types'
 import { optionPairs, withOption, type CustomFieldDef, type FieldValue } from '../lib/customFields'
 
@@ -432,13 +432,15 @@ function LogoControl({
   const logo = (value && typeof value === 'object' && !Array.isArray(value) ? value : null) as AttachedFile | null
   const fileRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
 
   const upload = async (file: File | undefined) => {
     if (!file) return
     setBusy(true)
+    setUploadError(null)
     const result = await fileToAttachment(file, 0)
     setBusy(false)
-    if ('error' in result) return
+    if ('error' in result) { setUploadError(`${file.name}: ${t(result.errorKey, result.error)}`); return }
     onChange({ ...result.photo, caption: t('field.logo', 'Company logo') })
   }
 
@@ -466,10 +468,12 @@ function LogoControl({
           {!compact && <span className="t-2xs t-subtle">{t('photos.promoteHint', 'or promote a photo below')}</span>}
         </div>
       </div>
+      {uploadError && <p className="photo-manager__error" role="alert">{uploadError}</p>}
       <input
         ref={fileRef}
         type="file"
-        accept="image/*"
+        accept={PHOTO_ACCEPT}
+        aria-label={t('photos.uploadLogo', 'Upload logo')}
         hidden
         onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = '' }}
       />

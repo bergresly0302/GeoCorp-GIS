@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'sidecar'))
-from profile_store import ProfileStore, ProfileError, ProfileConflict, PROFILE_FILENAME
+from profile_store import ProfileStore, ProfileError, ProfileConflict, PROFILE_FILENAME, open_project_profile
 
 
 def expect(error, action):
@@ -72,3 +72,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert path.read_bytes() == b'not a database'
 
 print('Profile creation, restart, conflicts, rollback and corruption checks passed.')
+
+with tempfile.TemporaryDirectory() as tmp:
+    project = pathlib.Path(tmp)
+    managed = open_project_profile(project)
+    assert managed.path == project / 'volume' / PROFILE_FILENAME
+    assert managed.replace(0, {'geocorp.records.v1': 'stored'}) == 1
+    assert open_project_profile(project).read() == (1, {'geocorp.records.v1': 'stored'})
+    with sqlite3.connect(managed.path) as db:
+        db.execute("UPDATE profile SET format = 'unknown'")
+    expect(ProfileError, lambda: open_project_profile(project))
+    with sqlite3.connect(managed.path) as db:
+        assert db.execute('SELECT value FROM entries').fetchone() == ('stored',)
+print('Managed project volume creation and invalid-profile preservation passed.')

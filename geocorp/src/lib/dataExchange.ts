@@ -379,7 +379,7 @@ async function planImages(companies: Company[], folder: string, naming?: ImageNa
       let file = ''
       if (namingOn) {
         /* One file per photo inside the record's folder; two-digit sequence. */
-        const extension = /\.(png|jpe?g|webp|gif|avif)$/i.exec(photo.name)?.[1]?.toLowerCase() ?? 'jpg'
+        const extension = /\.(png|jpe?g|webp|gif|avif|bmp)$/i.exec(photo.name)?.[1]?.toLowerCase() ?? 'jpg'
         const bytes = await readImageBytes(photo.src)
         if (!bytes) continue
         file = `${recordDir}/${base}_${String(index + 1).padStart(2, '0')}.${extension}`
@@ -398,7 +398,7 @@ async function planImages(companies: Company[], folder: string, naming?: ImageNa
         if (!file) {
           const bytes = await readImageBytes(photo.src)
           if (!bytes) continue
-          const extension = /\.(png|jpe?g|webp|gif|avif)$/i.exec(photo.name)?.[1]?.toLowerCase() ?? 'jpg'
+          const extension = /\.(png|jpe?g|webp|gif|avif|bmp)$/i.exec(photo.name)?.[1]?.toLowerCase() ?? 'jpg'
           file = `${folder}/library/${(written.size + 1).toString().padStart(3, '0')}.${extension}`
           entries.push({ name: file, data: bytes })
           written.set(photo.src, file)

@@ -8,3 +8,6 @@ __pycache__/
 
 # User profile data and SQLite journal files must not be committed.
 geocorp-profile.sqlite3*
+
+# Managed local project volume contains user data.
+volume/

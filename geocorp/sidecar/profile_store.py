@@ -137,3 +137,38 @@ class ProfileStore:
             raise ProfileError('Could not save profile; no change was committed') from exc
         finally:
             db.close()  # closing rolls back any uncommitted transaction
+
+
+def open_project_profile(project_root):
+    """Open the managed project volume, creating its profile only if absent.
+
+    The future local host supplies its own project root; no Windows picker or
+    OS-selected user directory is involved. A present but invalid profile is
+    always an error, never a reason to initialize a replacement.
+    """
+    try:
+        root = pathlib.Path(project_root).expanduser().resolve(strict=True)
+    except OSError as exc:
+        raise ProfileError('Project root is unavailable') from exc
+    if not root.is_dir():
+        raise ProfileError('Project root is not a directory')
+    folder = root / 'volume'
+    try:
+        folder.mkdir(exist_ok=True)
+    except OSError as exc:
+        raise ProfileError('Cannot create the project volume; check folder permissions') from exc
+    if folder.resolve() != folder:
+        raise ProfileError('Project volume must not redirect outside the project')
+    store = ProfileStore(folder)
+    if store.path.is_symlink():
+        raise ProfileError('Profile file must not be a symbolic link')
+    if not store.path.exists():
+        try:
+            store.create()
+        except ProfileError:
+            # If another process created it concurrently, validate rather than
+            # replacing it; all other failures remain errors.
+            if not store.path.is_file():
+                raise
+    store.read()
+    return store

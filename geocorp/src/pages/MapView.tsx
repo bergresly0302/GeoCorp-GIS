@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, PageHeader, useDebounced, useToast,
+  Badge, Button, Card, EmptyState, IconButton, PageHeader, useDebounced, useToast,
 } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
@@ -19,7 +19,6 @@ import { useT } from '../lib/i18n'
 import { categoryLabel } from '../lib/categoryLabels'
 import { money, relative } from '../lib/format'
 import { statuses } from '../lib/seed'
-import type { Company } from '../lib/types'
 import { useGuardedAction } from '../components/ui/PermissionGate'
 import { ErrorBoundary } from '../components/ui/ErrorBoundary'
 import { GcpPanel } from '../components/map/GcpPanel'
@@ -39,7 +38,7 @@ export function MapView() {
   const toast = useToast()
   const t = useT()
   const guard = useGuardedAction()
-  const { companies, categories, archiveCompany } = useStore()
+  const { companies, categories } = useStore()
   const [params] = useSearchParams()
 
   const [selectedId, setSelectedId] = useState<string | null>(params.get('focus'))
@@ -55,8 +54,6 @@ export function MapView() {
   const [status, setStatus] = useState('all')
   const [focusToken, setFocusToken] = useState(0)
   const [formOpen, setFormOpen] = useState(false)
-  const [editing, setEditing] = useState<Company | null>(null)
-  const [archiveTarget, setArchiveTarget] = useState<Company | null>(null)
   const [gcpOpen, setGcpOpen] = useState(false)
   const managed = useManagedLayers()
   const { drawingStack, displayedRasters, displayedVectors, worldBaseVisible, referenceRaster } = managed
@@ -165,11 +162,6 @@ export function MapView() {
     setFocusToken((t) => t + 1)
   }
 
-  const openEdit = (company: Company) => {
-    setEditing(company)
-    setFormOpen(true)
-  }
-
   /* Keep the details panel in step with markers removed from the map */
   useEffect(() => {
     if (selectedId && !companies.some((c) => c.id === selectedId && !c.archived)) {
@@ -219,7 +211,7 @@ export function MapView() {
             <Badge tone="neutral">{t('map.onMap', { n: located.length })}</Badge>
             {unlocated.length > 0 && <Badge tone="warning">{t('map.unlocatedCount', { n: unlocated.length })}</Badge>}
             <Button variant="secondary" icon="download" onClick={() => guard('data.export', () => toast(t('map.exportImage')))}>{t('map.exportImage')}</Button>
-            <Button variant="primary" icon="plus" onClick={() => guard('companies.create', () => { setEditing(null); setFormOpen(true) })}>{t('action.addCompany')}</Button>
+            <Button variant="primary" icon="plus" onClick={() => guard('companies.create', () => { setFormOpen(true) })}>{t('action.addCompany')}</Button>
           </>
         }
       />
@@ -370,7 +362,7 @@ export function MapView() {
               focusToken={focusToken}
               suppressPopup={detailsOpen}
               onDetails={(id) => focusCompany(id)}
-              onEdit={openEdit}
+              canEdit={false}
               controlPoints={gcps}
               captureMode={captureMode && gcpOpen}
               onCapture={addGcp}
@@ -396,7 +388,7 @@ export function MapView() {
             /* The details panel supersedes the popup; showing both overlaps them */
             suppressPopup={detailsOpen}
             onDetails={(id) => focusCompany(id)}
-            onEdit={openEdit}
+            canEdit={false}
             controlPoints={gcps}
             captureMode={captureMode && gcpOpen}
             onCapture={addGcp}
@@ -441,7 +433,6 @@ export function MapView() {
               status={statuses.find((s) => s.id === selected.statusId)}
               onClose={() => setDetailsOpen(false)}
               onCenter={() => setFocusToken((t) => t + 1)}
-              onEdit={() => openEdit(selected)}
             />
             </ErrorBoundary>
           )}
@@ -462,22 +453,15 @@ export function MapView() {
             </div>
             <div className="row" style={{ gap: 'var(--sp-2)' }}>
               <Button size="sm" variant="secondary" icon="expand" onClick={() => setDetailsOpen(true)}>{t('action.open')}</Button>
-              <Button size="sm" variant="ghost" icon="archive" onClick={() => guard('companies.archive', () => setArchiveTarget(selected))}>{t('action.archive')}</Button>
             </div>
           </div>
         </Card>
       )}
 
-      <ConfirmDialog open={Boolean(archiveTarget)} title={t('detail.archiveTitle')}
-        body={t('detail.archiveBody', { name: archiveTarget?.name ?? '' })} confirmLabel={t('action.archive')} tone="danger"
-        onCancel={() => setArchiveTarget(null)} onConfirm={() => guard('companies.archive', () => {
-          if (archiveTarget) { archiveCompany(archiveTarget.id); toast(t('details.archived', { name: archiveTarget.name })) }
-          setArchiveTarget(null)
-        })} />
       <CompanyForm
         open={formOpen}
-        company={editing}
-        onClose={() => { setFormOpen(false); setEditing(null) }}
+        company={null}
+        onClose={() => setFormOpen(false)}
         onSaved={(saved) => {
           setSelectedId(saved.id)
           setDetailsOpen(true)

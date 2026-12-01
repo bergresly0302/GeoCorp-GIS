@@ -12,6 +12,7 @@ import { authenticate, startSession } from '../src/lib/auth'
 import { companies } from '../src/lib/seed'
 import { SEED_FIELD_DEFS, makeField } from '../src/lib/customFields'
 import { buildExport } from '../src/lib/dataExchange'
+import { readZip, entryToDataUrl } from '../src/lib/zip'
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://example.test/', storageQuota: 100_000_000 })
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, sessionStorage: dom.window.sessionStorage, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true })
@@ -88,6 +89,15 @@ for (const format of ['csv', 'json'] as const) {
   const text = await exported.blob.text()
   assert.ok(text.includes('safe-reference'), `${format} includes known public values`)
   assert.ok(!text.includes('hidden-secret-value') && !text.includes('unknown-secret-value'), `${format} excludes secrets and unknown fields`)
+}
+const bmpPhoto = { id: 'bmp', name: 'logo.bmp', src: 'data:image/bmp;base64,Qk0=', kind: 'photo' as const }
+for (const imageNaming of [undefined, { enabled: true, fields: ['name'] }]) {
+  const withBmp = { ...companies[0], photos: [bmpPhoto], primaryPhotoId: bmpPhoto.id }
+  const exported = await buildExport([withBmp], { format: 'json', fields: ['name'], includePhotos: true, includeDocuments: false, includeCustomFields: false, imageNaming })
+  const zip = await readZip(await exported.blob.arrayBuffer())
+  const image = [...zip.values()].find((entry) => entry.name.startsWith('images/') && entry.name.endsWith('.bmp'))
+  assert.ok(image, 'BMP export keeps the correct extension in both naming modes')
+  assert.equal(entryToDataUrl(image), bmpPhoto.src, 'import reconstructs BMP with its correct MIME type')
 }
 await act(async () => root.unmount())
 console.log('Company required identity, media recovery, unsaved draft and duplicate workflow passed (jsdom).')

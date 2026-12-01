@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Icon } from './ui/Icon'
 import { ALL_SAMPLE_PHOTOS, CATEGORY_PHOTOS, SHARED_PHOTOS } from '../lib/samplePhotos'
-import { MAX_PHOTO_BYTES, MAX_PHOTOS, fileToAttachment } from '../lib/photoStore'
+import { MAX_PHOTO_BYTES, MAX_PHOTOS, PHOTO_ACCEPT, fileToAttachment } from '../lib/photoStore'
 import { placeholderFor } from '../lib/placeholder'
 import type { AttachedFile } from '../lib/types'
 import { useGuardedAction } from './ui/PermissionGate'
@@ -56,15 +56,15 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
     const result = await fileToAttachment(file, index)
     setBusy(false)
     if ('error' in result) {
-      setError(`${file.name} (${result.error})`)
+      setError(`${file.name} (${t(result.errorKey, result.error)})`)
       return
     }
     setError(null)
     onChange(photos.map((p, i) => (i === index ? { ...result.photo, caption: p.caption } : p)))
   }
 
-  const addFiles = async (files: FileList | null) => {
-    if (!files?.length) return
+  const addFiles = async (files: File[]) => {
+    if (!files.length || busy) return
     setBusy(true)
     setError(null)
     const next = [...photos]
@@ -76,7 +76,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       }
       const result = await fileToAttachment(file, next.length)
       if ('error' in result) {
-        rejected.push(`${file.name} (${result.error})`)
+        rejected.push(`${file.name} (${t(result.errorKey, result.error)})`)
         continue
       }
       next.push(result.photo)
@@ -133,7 +133,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       onDrop={(e) => {
         e.preventDefault()
         setDragging(false)
-        const files = e.dataTransfer.files
+        const files = Array.from(e.dataTransfer.files)
         guard(permission, () => { void addFiles(files) })
       }}
     >
@@ -159,12 +159,12 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       <input
         ref={fileRef}
         type="file"
-        accept="image/*"
+        accept={PHOTO_ACCEPT}
         multiple
         hidden
         aria-label={t('photos.uploadPhotos')}
         onChange={(e) => {
-          const files = e.target.files
+          const files = Array.from(e.target.files ?? [])
           guard(permission, () => { void addFiles(files) })
           e.target.value = ''
         }}
@@ -173,7 +173,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       <input
         ref={replaceRef}
         type="file"
-        accept="image/*"
+        accept={PHOTO_ACCEPT}
         hidden
         aria-label={t('photos.replace', 'Replace')}
         onChange={(e) => {
@@ -322,7 +322,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       )}
 
       <p className="t-2xs t-subtle">
-        {t('photos.stored', { size: `${Math.round(MAX_PHOTO_BYTES / 1024 / 1024)} MB`, max: MAX_PHOTOS })}
+        {t('photos.stored', { size: `${MAX_PHOTO_BYTES / 1024 / 1024} MiB`, max: MAX_PHOTOS })}
       </p>
     </div>
   )
