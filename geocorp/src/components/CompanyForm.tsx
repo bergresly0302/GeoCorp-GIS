@@ -389,7 +389,9 @@ export function CompanyForm({
           <span className="t-xs t-subtle" style={{ marginRight: 'auto' }}>
             <span className="t-num" style={{ color: 'var(--fg-muted)' }}>{pct}%</span> {t('form.progress')}
           </span>
-          <Button variant="ghost" onClick={company ? requestClose : () => toast(t('form.cancelKeepsDraft'), 'info')}>{t('action.cancel')}</Button>
+          {/* Cancel behaves like the close button: a clean draft closes right away,
+              an unsaved draft asks before discarding and can be kept by declining. */}
+          <Button variant="ghost" onClick={requestClose}>{t('action.cancel')}</Button>
           <Button variant="primary" icon="check" onClick={submit} disabled={!asText(values[effectiveDefs.find((d) => d.key === 'name')?.id ?? '']).trim()}>
             {company ? t('action.saveChanges') : t('action.createCompany')}
           </Button>

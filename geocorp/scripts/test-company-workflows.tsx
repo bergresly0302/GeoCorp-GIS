@@ -32,20 +32,27 @@ assert.ok(name, 'name recovered after removal')
 assert.ok(document.querySelector('#cf-logo'), 'logo recovered after removal')
 const create = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Create company')!
 assert.ok(create.disabled, 'empty name cannot be submitted')
-await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(name, 'Draft'); Simulate.change(name) })
-assert.equal(create.disabled, false)
 let prompts = 0
 window.confirm = () => { prompts++; return false }
+// A clean draft has nothing to lose: Cancel closes it without prompting.
 await act(async () => { Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel')!.click() })
-assert.equal(prompts, 0); assert.equal(closed, 0, 'Cancel keeps the draft open without altering it')
-assert.equal(name.value, 'Draft')
+assert.equal(prompts, 0); assert.equal(closed, 1, 'Cancel closes a clean draft without prompting')
+await render(null)
+const name2 = document.querySelector<HTMLInputElement>('#cf-name')!
+const create2 = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Create company')!
+await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(name2, 'Draft'); Simulate.change(name2) })
+assert.equal(create2.disabled, false)
+// A dirty draft asks before discarding; declining keeps it open and unchanged.
+await act(async () => { Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel')!.click() })
+assert.equal(prompts, 1); assert.equal(closed, 1, 'declining Cancel confirmation keeps the draft open')
+assert.equal(name2.value, 'Draft')
 await act(async () => { document.querySelector('.overlay')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })) })
-assert.equal(closed, 0, 'clicking the backdrop does not close the add dialog')
+assert.equal(closed, 1, 'clicking the backdrop does not close the add dialog')
 await act(async () => { (document.querySelector('button[aria-label="Close dialog"]') as HTMLButtonElement).click() })
-assert.equal(prompts, 1); assert.equal(closed, 0, 'declining explicit close keeps the draft')
+assert.equal(prompts, 2); assert.equal(closed, 1, 'declining explicit close keeps the draft')
 window.confirm = () => true
 await act(async () => { (document.querySelector('button[aria-label="Close dialog"]') as HTMLButtonElement).click() })
-assert.equal(closed, 1)
+assert.equal(closed, 2)
 await render(null, false)
 await render(companies[0])
 assert.equal(document.querySelector<HTMLInputElement>('#cf-name')!.value, `${companies[0].name} (copy)`, 'duplicate opens as editable new draft')
@@ -59,12 +66,12 @@ dom.window.Storage.prototype.setItem = function (key: string, value: string) {
 }
 const createDuplicate = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Create company')!
 await act(async () => createDuplicate.click())
-assert.equal(closed, 1, 'failed save keeps the duplicate draft open')
+assert.equal(closed, 2, 'failed save keeps the duplicate draft open')
 assert.equal(JSON.parse(localStorage.getItem('geocorp.records.v1')!).companies.length, before)
 assert.ok(document.body.textContent?.includes('Could not save this company on this device'))
 dom.window.Storage.prototype.setItem = originalSetItem
 await act(async () => createDuplicate.click())
-assert.equal(closed, 2, 'successful durable save closes the form')
+assert.equal(closed, 3, 'successful durable save closes the form')
 assert.equal(JSON.parse(localStorage.getItem('geocorp.records.v1')!).companies.length, before + 1)
 const saved = currentStore!.companies[0]
 const snapshot = JSON.stringify(saved)

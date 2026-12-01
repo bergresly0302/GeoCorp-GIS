@@ -89,7 +89,6 @@ const en: Record<string, string> = {
   'backup.snapshotConfirmTitle': 'Save unencrypted local records?',
   'backup.snapshotConfirmBody': 'The file may contain passwords, personal data and private messages. Anyone who can read it can see them. This manual snapshot does not replace automatic storage or a complete backup.',
 
-  'form.cancelKeepsDraft': 'Your draft is unchanged and remains open. Use the close button when you want to leave.',
   'settings.prefsStale': 'Preferences changed elsewhere or cannot be read. Reload before editing; no overwrite was made.',
   'settings.prefsStorage': 'Preferences could not be saved on this device.',
   'studio.saveError.stale': 'Preferences changed elsewhere. Copy your draft and reload before trying again.',
@@ -2561,7 +2560,6 @@ const ar: Record<string, string> = {
   'backup.snapshotConfirmTitle': 'هل تريد حفظ سجلات محلية غير مشفرة؟',
   'backup.snapshotConfirmBody': 'قد يحتوي الملف على كلمات مرور وبيانات شخصية ورسائل خاصة. يمكن لأي شخص يستطيع قراءته الاطلاع عليها. لا تحل هذه اللقطة اليدوية محل التخزين التلقائي أو النسخ الاحتياطي الكامل.',
 
-  'form.cancelKeepsDraft': 'لم تتغير المسودة وما زالت مفتوحة. استخدم زر الإغلاق عندما تريد المغادرة.',
   'settings.prefsStale': 'تغيّرت التفضيلات في مكان آخر أو تعذرت قراءتها. أعد التحميل قبل التعديل؛ لم تتم الكتابة فوقها.',
   'settings.prefsStorage': 'تعذر حفظ التفضيلات على هذا الجهاز.',
   'studio.saveError.stale': 'تغيّرت التفضيلات في مكان آخر. انسخ مسودتك وأعد التحميل قبل المحاولة مجددًا.',
