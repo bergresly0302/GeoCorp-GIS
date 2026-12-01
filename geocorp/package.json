@@ -31,7 +31,8 @@
     "test:browser-offline": "node scripts/test-browser-offline.mjs",
     "test:shapefile": "node scripts/test-shapefile.mjs",
     "test:sidecar": "python3 scripts/test-sidecar.py",
-    "test:sidecar-browser": "node scripts/test-sidecar-browser.mjs"
+    "test:sidecar-browser": "node scripts/test-sidecar-browser.mjs",
+    "test:profile-store": "python3 scripts/test-profile-store.py"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "2.0.10",

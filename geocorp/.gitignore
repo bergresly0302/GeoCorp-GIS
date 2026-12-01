@@ -5,3 +5,6 @@ dist
 
 __pycache__/
 *.pyc
+
+# User profile data and SQLite journal files must not be committed.
+geocorp-profile.sqlite3*
