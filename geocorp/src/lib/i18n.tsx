@@ -25,6 +25,18 @@ export const dirOf = (lang: Lang): 'ltr' | 'rtl' => (lang === 'ar' ? 'rtl' : 'lt
 /* ------------------------------- Dictionary ------------------------------- */
 /* eslint-disable max-lines */
 const en: Record<string, string> = {
+  'backup.snapshotTitle': 'Save a local record snapshot',
+  'backup.snapshotScope': 'Save a copy of this browser’s GeoCorp local records, including companies, field definitions and available local history. Choose your project folder when the browser offers a save dialog.',
+  'backup.snapshotWarning': 'The file is unencrypted and may contain company passwords, account data and private messages. Keep it in a protected location. It is a manual snapshot, not automatic project-file storage.',
+  'backup.snapshotLimit': 'Imported maps, browser caches, external or bundled assets and session tokens are not included. History is limited to what this browser retained. Pause edits in other tabs while saving; unsaved in-memory changes are excluded. In-app restore and a complete backup are not yet available.',
+  'backup.snapshotAction': 'Save record snapshot',
+  'backup.snapshotSaved': 'Record snapshot saved and verified. It does not update automatically.',
+  'backup.snapshotDownload': 'Download started. Check your browser’s downloads and move the file to your chosen project folder.',
+  'backup.snapshotFailed': 'The snapshot could not be saved or verified. Your existing data was not changed.',
+  'backup.snapshotConfirmTitle': 'Save unencrypted local records?',
+  'backup.snapshotConfirmBody': 'The file may contain passwords, personal data and private messages. Anyone who can read it can see them. This manual snapshot does not replace automatic storage or a complete backup.',
+
+  'form.cancelKeepsDraft': 'Your draft is unchanged and remains open. Use the close button when you want to leave.',
   'settings.prefsStale': 'Preferences changed elsewhere or cannot be read. Reload before editing; no overwrite was made.',
   'settings.prefsStorage': 'Preferences could not be saved on this device.',
   'studio.saveError.stale': 'Preferences changed elsewhere. Copy your draft and reload before trying again.',
@@ -2411,6 +2423,18 @@ const en: Record<string, string> = {
 }
 
 const ar: Record<string, string> = {
+  'backup.snapshotTitle': 'حفظ لقطة للسجلات المحلية',
+  'backup.snapshotScope': 'احفظ نسخة من سجلات GeoCorp المحلية في هذا المتصفح، بما فيها الشركات وتعريفات الحقول والسجل المحلي المتاح. اختر مجلد المشروع عندما يعرض المتصفح نافذة الحفظ.',
+  'backup.snapshotWarning': 'الملف غير مشفر وقد يحتوي على كلمات مرور الشركات وبيانات الحسابات والرسائل الخاصة. احتفظ به في مكان محمي. هذه لقطة يدوية وليست تخزينًا تلقائيًا في ملفات المشروع.',
+  'backup.snapshotLimit': 'لا تشمل اللقطة الخرائط المستوردة أو ذاكرة التخزين المؤقت أو الملفات الخارجية أو المرفقة بالتطبيق أو رموز الجلسة. يقتصر السجل على ما احتفظ به المتصفح. أوقف التعديلات في علامات التبويب الأخرى أثناء الحفظ؛ لا تشمل اللقطة التغييرات غير المحفوظة في الذاكرة. الاستعادة داخل التطبيق والنسخ الاحتياطي الكامل غير متاحين بعد.',
+  'backup.snapshotAction': 'حفظ لقطة السجلات',
+  'backup.snapshotSaved': 'تم حفظ لقطة السجلات والتحقق منها. لا يتم تحديثها تلقائيًا.',
+  'backup.snapshotDownload': 'بدأ التنزيل. تحقق من تنزيلات المتصفح وانقل الملف إلى مجلد المشروع الذي اخترته.',
+  'backup.snapshotFailed': 'تعذر حفظ اللقطة أو التحقق منها. لم تتغير بياناتك الحالية.',
+  'backup.snapshotConfirmTitle': 'هل تريد حفظ سجلات محلية غير مشفرة؟',
+  'backup.snapshotConfirmBody': 'قد يحتوي الملف على كلمات مرور وبيانات شخصية ورسائل خاصة. يمكن لأي شخص يستطيع قراءته الاطلاع عليها. لا تحل هذه اللقطة اليدوية محل التخزين التلقائي أو النسخ الاحتياطي الكامل.',
+
+  'form.cancelKeepsDraft': 'لم تتغير المسودة وما زالت مفتوحة. استخدم زر الإغلاق عندما تريد المغادرة.',
   'settings.prefsStale': 'تغيّرت التفضيلات في مكان آخر أو تعذرت قراءتها. أعد التحميل قبل التعديل؛ لم تتم الكتابة فوقها.',
   'settings.prefsStorage': 'تعذر حفظ التفضيلات على هذا الجهاز.',
   'studio.saveError.stale': 'تغيّرت التفضيلات في مكان آخر. انسخ مسودتك وأعد التحميل قبل المحاولة مجددًا.',

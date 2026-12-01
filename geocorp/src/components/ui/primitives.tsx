@@ -390,6 +390,7 @@ export function Modal({
   children,
   footer,
   size = 'md',
+  closeOnBackdrop = true,
 }: {
   open: boolean
   onClose: () => void
@@ -398,6 +399,8 @@ export function Modal({
   children?: ReactNode
   footer?: ReactNode
   size?: 'md' | 'lg' | 'xl'
+  /** Whether a click outside the dialog closes it. */
+  closeOnBackdrop?: boolean
 }) {
   const t = useT()
   const ref = useRef<HTMLDivElement>(null)
@@ -405,7 +408,7 @@ export function Modal({
 
   if (!open) return null
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="overlay" onMouseDown={(e) => closeOnBackdrop && e.target === e.currentTarget && onClose()}>
       <div
         ref={ref}
         className={clsx('modal', size === 'lg' && 'modal--lg', size === 'xl' && 'modal--xl')}

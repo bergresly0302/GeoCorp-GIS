@@ -36,9 +36,14 @@ assert.equal(create.disabled, false)
 let prompts = 0
 window.confirm = () => { prompts++; return false }
 await act(async () => { Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel')!.click() })
-assert.equal(prompts, 1); assert.equal(closed, 0, 'cancelled confirmation preserves draft')
+assert.equal(prompts, 0); assert.equal(closed, 0, 'Cancel keeps the draft open without altering it')
+assert.equal(name.value, 'Draft')
+await act(async () => { document.querySelector('.overlay')!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true })) })
+assert.equal(closed, 0, 'clicking the backdrop does not close the add dialog')
+await act(async () => { (document.querySelector('button[aria-label="Close dialog"]') as HTMLButtonElement).click() })
+assert.equal(prompts, 1); assert.equal(closed, 0, 'declining explicit close keeps the draft')
 window.confirm = () => true
-await act(async () => { Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel')!.click() })
+await act(async () => { (document.querySelector('button[aria-label="Close dialog"]') as HTMLButtonElement).click() })
 assert.equal(closed, 1)
 await render(null, false)
 await render(companies[0])

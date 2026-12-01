@@ -20,6 +20,7 @@ import {
   type RasterLayer,
 } from '../lib/rasterLayers'
 import { downloadBlob } from '../lib/dataExchange'
+import { createRecordSnapshot } from '../lib/recordSnapshot'
 import { useManagedLayers } from '../components/map/useManagedLayers'
 import { LayerRowControls } from '../components/map/LayerRowControls'
 import { clearSelectedLayer } from '../lib/layerSelection'
@@ -522,9 +523,45 @@ export function OfflineMaps() {
 export function Backup() {
   const t = useT()
   const navigate = useNavigate()
+  const guard = useGuardedAction()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const [confirmSnapshot, setConfirmSnapshot] = useState(false)
+  const saveSnapshot = async () => {
+    setBusy(true)
+    try {
+      const snapshot = createRecordSnapshot(localStorage)
+      const text = JSON.stringify(snapshot, null, 2)
+      const filename = `geocorp-records-${snapshot.createdAt.slice(0, 10)}.json`
+      const picker = (window as Window & { showSaveFilePicker?: (options: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileSystemFileHandle> }).showSaveFilePicker
+      if (picker) {
+        const handle = await picker.call(window, { suggestedName: filename, types: [{ description: 'JSON', accept: { 'application/json': ['.json'] } }] })
+        const writable = await handle.createWritable()
+        try { await writable.write(text); await writable.close() }
+        catch (error) { try { await writable.abort() } catch { /* original error is more useful */ }; throw error }
+        const saved = await handle.getFile()
+        if (await saved.text() !== text) throw new Error('File verification failed')
+        toast(t('backup.snapshotSaved', 'Record snapshot saved and verified. It does not update automatically.'), 'success')
+      } else {
+        downloadBlob(new Blob([text], { type: 'application/json' }), filename)
+        toast(t('backup.snapshotDownload', 'Download started. Check your browser’s downloads and move the file to your chosen project folder.'), 'info')
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      toast(t('backup.snapshotFailed', 'The snapshot could not be saved or verified. Your existing data was not changed.'), 'error')
+    } finally { setBusy(false) }
+  }
   return (
     <main className="page">
       <PageHeader eyebrow={t('nav.operations')} title={t('nav.backup')} description={t('backup.description')} />
+      <Card title={t('backup.snapshotTitle', 'Save a local record snapshot')}>
+        <div className="stack-3">
+          <p className="t-sm">{t('backup.snapshotScope', 'Save a copy of this browser’s GeoCorp local records, including companies, field definitions and available local history. Choose your project folder when the browser offers a save dialog.')}</p>
+          <p className="banner" data-tone="warning" role="status">{t('backup.snapshotWarning', 'The file is unencrypted and may contain company passwords, account data and private messages. Keep it in a protected location. It is a manual snapshot, not automatic project-file storage.')}</p>
+          <p className="t-xs t-muted">{t('backup.snapshotLimit', 'Imported maps, browser caches, external or bundled assets and session tokens are not included. History is limited to what this browser retained. Pause edits in other tabs while saving; unsaved in-memory changes are excluded. In-app restore and a complete backup are not yet available.')}</p>
+          <div><Button variant="primary" icon="download" loading={busy} onClick={() => guard('backup.create', () => setConfirmSnapshot(true))}>{t('backup.snapshotAction', 'Save record snapshot')}</Button></div>
+        </div>
+      </Card>
       <Card title={t('backup.unavailableTitle', 'Backup and restore unavailable')}>
         <div className="stack-3">
           <p className="t-sm" role="status">{t('backup.unavailableBody', 'This local demo does not yet create or restore complete backups. Automatic backups, encryption and verification are not available. Do not rely on this screen to protect your data.')}</p>
@@ -532,6 +569,10 @@ export function Backup() {
           <div><Button variant="secondary" icon="download" onClick={() => navigate('/import-export')}>{t('nav.importExport')}</Button></div>
         </div>
       </Card>
+      <ConfirmDialog open={confirmSnapshot} title={t('backup.snapshotConfirmTitle', 'Save unencrypted local records?')}
+        body={t('backup.snapshotConfirmBody', 'The file may contain passwords, personal data and private messages. Anyone who can read it can see them. This manual snapshot does not replace automatic storage or a complete backup.')}
+        confirmLabel={t('backup.snapshotAction', 'Save record snapshot')} tone="primary" onCancel={() => setConfirmSnapshot(false)}
+        onConfirm={() => guard('backup.create', () => { setConfirmSnapshot(false); if (!busy) void saveSnapshot() })} />
     </main>
   )
 }
