@@ -7,6 +7,7 @@ import { I18nProvider } from '../src/lib/i18n'
 import { StoreProvider, useStore, type CompanyImportOperation } from '../src/lib/store'
 import { ToastProvider } from '../src/components/ui/primitives'
 import { ImportExport } from '../src/pages/ImportExport'
+import { imageNameBase } from '../src/lib/dataExchange'
 import { authenticate, startSession } from '../src/lib/auth'
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://example.test/', storageQuota: 100_000_000 })
@@ -45,6 +46,17 @@ assert.equal(store!.companies.length, snapshot.length + 1)
 assert.ok(store!.companies.some(c => c.name === 'New from import'))
 assert.equal(store!.companies.find(c => c.id === first.id)?.name, 'Updated from import')
 assert.deepEqual(store!.commitCompanyImport(ops, snapshot), { ok: false, reason: 'stale' })
+const image = { id: 'import-logo', name: 'old.png', src: 'data:image/png;base64,QQ==', kind: 'photo' as const }
+const imageOps: CompanyImportOperation[] = [{ kind: 'create', input: { name: 'Named import', city: 'Oslo', photos: [image], logo: image, primaryPhotoId: image.id }, importedPhotoIds: [image.id], naming: { enabled: true, fields: ['id', 'city', 'createdAt'] } }]
+await act(async () => { result = store!.commitCompanyImport(imageOps, store!.companies) })
+assert.deepEqual(result!, { ok: true })
+const namedRecord = store!.companies.find(c => c.name === 'Named import')!
+assert.equal(namedRecord.photos[0].name, imageNameBase(namedRecord, ['id', 'city', 'createdAt']) + '.png', 'uses final saved record id and dates')
+assert.equal(namedRecord.logo?.name, namedRecord.photos[0].name, 'renamed logo remains linked')
+const beforeNamingError = localStorage.getItem('geocorp.records.v1')!
+const badOps: CompanyImportOperation[] = [{ ...imageOps[0], naming: { enabled: true, fields: ['custom:missing'] } }]
+assert.deepEqual(store!.commitCompanyImport(badOps, store!.companies), { ok: false, reason: 'naming' })
+assert.equal(localStorage.getItem('geocorp.records.v1'), beforeNamingError)
 const viewer = authenticate('marco@acme-holding.com', 'demo1234'); assert.ok(viewer.ok); await act(async () => startSession(viewer.account))
 // A user without data.import cannot perform a commit even by invoking the store directly.
 const viewerResult = store!.commitCompanyImport(ops, store!.companies)

@@ -1,3 +1,4 @@
+import { classificationOptions } from '../lib/classification'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import clsx from 'clsx'
@@ -131,7 +132,7 @@ export function Companies() {
   const toast = useToast()
   const t = useT()
   const guard = useGuardedAction()
-  const { companies, categories, archiveCompany, duplicateCompany, can } = useStore()
+  const { companies, categories, fieldDefs, archiveCompany, duplicateCompany, can } = useStore()
   const [params, setParams] = useSearchParams()
 
   const [q, setQ] = useState(params.get('q') ?? '')
@@ -281,12 +282,12 @@ export function Companies() {
   const colSpan = 3 + orderedColumns.length
   const allSelected = pageRows.length > 0 && pageRows.every((r) => selected.includes(r.id))
   const importanceOptions = useMemo(
-    () => [...new Set(companies.map((c) => c.importance).filter(Boolean))].sort(),
-    [companies],
+    () => classificationOptions('importance', companies, fieldDefs),
+    [companies, fieldDefs],
   )
   const typeOptions = useMemo(
-    () => [...new Set(companies.map((c) => c.type).filter(Boolean))].sort(),
-    [companies],
+    () => classificationOptions('type', companies, fieldDefs),
+    [companies, fieldDefs],
   )
   const hasFilters = Boolean(debouncedQ) || lowHealth || cat !== 'all' || status !== 'all' || importance !== 'all' || type !== 'all'
 
@@ -353,11 +354,11 @@ export function Companies() {
           </select>
           <select className="select select--sm" value={importance} onChange={(e) => setImportance(e.target.value)} aria-label={t('io.attrImportance', 'Importance')} style={{ width: 'auto' }}>
             <option value="all">{t('filter.allImportance', 'All importance')}</option>
-            {importanceOptions.map((v) => <option key={v} value={v}>{v}</option>)}
+            {importanceOptions.map((v) => <option key={v} value={v}>{t(`importance.${v}`, v)}</option>)}
           </select>
           <select className="select select--sm" value={type} onChange={(e) => setType(e.target.value)} aria-label={t('io.attrType', 'Type')} style={{ width: 'auto' }}>
             <option value="all">{t('filter.allType', 'All types')}</option>
-            {typeOptions.map((v) => <option key={v} value={v}>{v}</option>)}
+            {typeOptions.map((v) => <option key={v} value={v}>{t(`type.${v}`, v)}</option>)}
           </select>
           {lowHealth && <Badge tone="warning">{t('list.lowHealthFilter', 'Health below 60')}</Badge>}
           {hasFilters && (

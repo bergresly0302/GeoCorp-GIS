@@ -38,7 +38,9 @@
     "test:profile-host": "python3 scripts/test-profile-host.py",
     "test:profile-browser": "node scripts/test-profile-browser.mjs",
     "test:categories-save": "node scripts/test-categories-save.mjs",
-    "test:import-commit": "node scripts/test-import-commit.mjs"
+    "test:import-commit": "node scripts/test-import-commit.mjs",
+    "test:image-archives": "node scripts/test-image-archives.mjs",
+    "test:classification-ui": "node scripts/test-classification-ui.mjs"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "2.0.10",

@@ -1,3 +1,4 @@
+import { classificationOptions, canonicalClassification } from '../lib/classification'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, Card, Field, Modal, PageHeader, Segmented, ToggleRow, Toggle, useToast } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
@@ -14,7 +15,6 @@ import {
   buildExport,
   describeExport,
   downloadBlob,
-  imageNameBase,
   normKey,
   parseImportFile,
   toNumberLoose,
@@ -63,6 +63,7 @@ const BASE_TARGET_FIELDS = [
   { key: 'registerCode', label: 'Register code', required: false },
   { key: 'id', label: 'Record ID', required: false },
   { key: 'tags', label: 'Tags', required: false },
+  { key: 'customFields', label: 'Custom fields', required: false },
 ]
 
 /** The bundled sample, used when the user has no file to hand. */
@@ -113,7 +114,8 @@ const makeStatusResolver = (statuses: { id: string; name: string }[]) => (raw: s
     normKey(s.name) === n
     || LANGS.some((l) => normKey(translate(l.id as Lang, `status.${s.id}`, undefined, s.name)) === n),
   )
-  return byName?.id ?? 'active'
+  const legacy: Record<string, string> = { pendingreview: 'pending', onboarding: 'onboarding', needsattention: 'flagged' }
+  return byName?.id ?? legacy[n] ?? 'active'
 }
 
 interface ValidationIssue { row: number; field: string; message: string; tone: 'warning' | 'danger' }
@@ -157,7 +159,7 @@ export function ImportExport() {
   /* Custom fields are import targets too: `custom:<key>` in the mapping. */
   /* Targets are labelled in the interface language, the same as export columns. */
   const TARGET_FIELDS = [
-    ...BASE_TARGET_FIELDS.map((f) => ({ ...f, label: t(`export.col.${f.key}`, f.label) })),
+    ...BASE_TARGET_FIELDS.map((f) => ({ ...f, label: f.key === 'customFields' ? t('export.customFieldsCol', f.label) : t(`export.col.${f.key}`, f.label) })),
     ...fieldDefs
       .filter((d) => d.target === 'custom' && !d.private && d.type !== 'password')
       .map((d) => ({ key: `custom:${d.key}`, label: `${d.label} (${t('export.customSuffix', 'custom')})`, required: false })),
@@ -240,12 +242,12 @@ export function ImportExport() {
   const [attrStatuses, setAttrStatuses] = useState<string[]>([])
 
   const importanceOptions = useMemo(
-    () => [...new Set(companies.map((c) => c.importance).filter(Boolean))].sort(),
-    [companies],
+    () => classificationOptions('importance', companies, fieldDefs),
+    [companies, fieldDefs],
   )
   const typeOptions = useMemo(
-    () => [...new Set(companies.map((c) => c.type).filter(Boolean))].sort(),
-    [companies],
+    () => classificationOptions('type', companies, fieldDefs),
+    [companies, fieldDefs],
   )
   const filtersActive =
     timeFilter !== 'all' || fromDate !== '' || toDate !== ''
@@ -428,53 +430,11 @@ export function ImportExport() {
         .split(/[|,]/)
         .map((s) => s.trim())
         .filter(Boolean)
-      /* Rename the incoming attachments from the chosen field values once the
-         values are known — before anything is created or merged. */
-      const renaming = naming
-      if (renaming.enabled && renaming.fields.length && photos.length) {
-        const pseudo = {
-          id: refId || 'import',
-          name: record.name ?? '',
-          city: record.city ?? '',
-          country: record.country ?? '',
-          region: record.region ?? '',
-          address: record.address ?? '',
-          governorate: record.governorate ?? '',
-          summary: record.summary ?? '',
-          description: record.description ?? '',
-          website: record.website ?? '',
-          email: record.email ?? '',
-          phone: record.phone ?? '',
-          ipAddress: record.ipAddress ?? '',
-          username: record.username ?? '',
-          port: record.port ?? '',
-          password: record.password ?? '',
-          importance: record.importance ?? '',
-          type: record.type ?? '',
-          note: record.note ?? '',
-          number: record.number ?? '',
-          serialNumber: record.serialNumber ?? '',
-          registerCode: record.registerCode ?? '',
-          employees: toNumberLoose(record.employees) ?? 0,
-          revenue: toNumberLoose(record.revenue) ?? 0,
-          healthScore: 50,
-          lat: toNumberLoose(record.lat),
-          lng: toNumberLoose(record.lng),
-          tags,
-          photos,
-          customFields: custom as unknown as Company['customFields'],
-        } as unknown as Partial<Company>
-        const base = imageNameBase(pseudo, renaming.fields)
-        const multi = photos.length > 1
-        photos = photos.map((photo, index) => {
-          const ext = /\.([a-z0-9]+)$/i.exec(photo.name)?.[1] ?? 'jpg'
-          return { ...photo, name: `${base}${multi ? `_${index + 1}` : ''}.${ext}` }
-        })
-      }
       const primaryFromArchive = photos.find((photo) => photo.primary)?.id ?? photos[0]?.id ?? null
 
       const payload = {
         ...(photos.length && primaryFromArchive ? { primaryPhotoId: primaryFromArchive } : {}),
+        ...(refId && source?.logos?.[refId] ? { logo: source.logos[refId] } : {}),
         name: record.name,
         summary: record.summary ?? '',
         governorate: record.governorate ?? '',
@@ -482,8 +442,8 @@ export function ImportExport() {
         username: record.username ?? '',
         port: record.port ?? '',
         password: record.password ?? '',
-        importance: record.importance ?? '',
-        type: record.type ?? '',
+        importance: canonicalClassification('importance', record.importance ?? ''),
+        type: canonicalClassification('type', record.type ?? ''),
         note: record.note ?? '',
         number: record.number ?? '',
         serialNumber: record.serialNumber ?? '',
@@ -508,10 +468,10 @@ export function ImportExport() {
       if (existing && updateExisting) {
         /* Merging photos only when the archive actually carries them avoids wiping
            imagery already attached to the matched record. */
-        operations.push({ kind: 'update', id: existing.id, input: photos.length ? { ...payload, photos: [...existing.photos, ...photos] } : payload })
+        operations.push({ kind: 'update', id: existing.id, input: photos.length ? { ...payload, photos: [...existing.photos, ...photos] } : payload, importedPhotoIds: photos.map((photo) => photo.id), naming })
         updated += 1
       } else {
-        operations.push({ kind: 'create', input: { ...payload, photos } })
+        operations.push({ kind: 'create', input: { ...payload, photos }, importedPhotoIds: photos.map((photo) => photo.id), naming })
         created += 1
       }
     }
@@ -538,7 +498,7 @@ export function ImportExport() {
 
   /* ------------------------------ Export pipeline --------------------------- */
   const scopeRows = filteredRows
-  const photoCount = scopeRows.reduce((sum, c) => sum + c.photos.length, 0)
+  const photoCount = scopeRows.reduce((sum, c) => sum + c.photos.length + (c.logo?.src && !c.photos.some((photo) => photo.src === c.logo?.src) ? 1 : 0), 0)
   const options: ExportOptions = {
     format: exportFormat,
     fields,
@@ -560,7 +520,7 @@ export function ImportExport() {
     }
     setExporting(true)
     try {
-      const { blob, filename } = await buildExport(scopeRows, options, fieldDefs)
+      const { blob, filename } = await buildExport(scopeRows, options, fieldDefs, categories)
       downloadBlob(blob, filename)
       setRecent((prev) => [
         {
@@ -945,13 +905,13 @@ export function ImportExport() {
                       />
                       <ChipGroup
                         label={t('io.attrImportance')}
-                        options={importanceOptions.map((v) => ({ value: v, label: v }))}
+                        options={importanceOptions.map((v) => ({ value: v, label: t(`importance.${v}`, v) }))}
                         selected={attrImportance}
                         onToggle={(v) => setAttrImportance((prev) => toggleValue(prev, v))}
                       />
                       <ChipGroup
                         label={t('io.attrType')}
-                        options={typeOptions.map((v) => ({ value: v, label: v }))}
+                        options={typeOptions.map((v) => ({ value: v, label: t(`type.${v}`, v) }))}
                         selected={attrTypes}
                         onToggle={(v) => setAttrTypes((prev) => toggleValue(prev, v))}
                       />
@@ -985,7 +945,7 @@ export function ImportExport() {
                               onClick={() => {
                                 const keys = list.map((f) => f.key)
                                 const allOn = keys.every((k) => fields.includes(k))
-                                setFields((prev) => (allOn ? prev.filter((k) => !keys.includes(k)) : [...new Set([...prev, ...keys])]))
+                                setFields((prev) => (allOn ? prev.filter((k) => !keys.includes(k) || k === 'id' || k === 'name') : [...new Set([...prev, ...keys])]))
                               }}
                             >
                               {list.every((f) => fields.includes(f.key)) ? t('io.groupNone', 'None') : t('io.groupAll', 'All')}

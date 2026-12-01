@@ -488,7 +488,7 @@ OOXML codecs (`lib/spreadsheet.ts`), and one field table that drives every forma
 | Export all / selected / filtered | Scope control, plus time-of-addition (today / 7 / 30 days / date range) and Category / Importance / Type / Status chip filters |
 | Choose destination | Browser download, filename stamped with the date |
 | Include/exclude fields | Per-field and per-group checkboxes |
-| Export images and attachments | ZIP archives carry the full set under `All_images/<name>/` (naming on) or `images/library/` (naming off) with `manifest.json`, each primary under `images/`, plus available document files, a manifest identifying missing files, and README; XLSX cells hyperlink to each record's primary image |
+| Export images and attachments | ZIP archives carry the full set under `All_images/<record>/` with `All_images/manifest.json`, each primary under `images/` in both naming modes, plus available document files, a manifest identifying missing files, and README; XLSX cells hyperlink to each record's primary image |
 | Import from the same formats | File picker and drag-and-drop, `.zip`/`.kmz` unpacked, images re-attached from the manifest |
 | Import: map, validate, review, commit | Auto-mapping by header with manual override; duplicate detection against name + city; WGS84 validation; per-row skip reasons; downloadable report |
 
@@ -718,3 +718,11 @@ Company logos and gallery uploads accept BMP, JPEG, PNG, WebP, GIF and AVIF when
 ### Archive deletion
 
 The Archive supports selecting individual archived records or all archived records, then confirming permanent deletion; individual delete and restore actions are also available. Delete requires the local demo `companies.delete` permission and restore requires `companies.archive`. The app checks record state and attempts the storage write before reporting success. Deletion removes the current record and embedded attachments from the active registry, not existing exports, backups, older browser copies or local history; it is not secure physical erasure. In project-volume mode the browser copy is updated asynchronously and can temporarily lag or fail. The local history is best-effort and retains names and IDs for removal events.
+
+### Image archive naming and attribute filters
+
+When **Include images** is enabled and an archive is produced, `All_images/` contains all gallery images and the company logo, with a manifest; `images/` contains the selected primary photo (or the logo, then the first image when no primary is selected). Both directories are included whether field-based naming is enabled or not. The importer also reads older `images/manifest.json` and `photos/manifest.json` archives. Nested KMZ files include their own image copies. Unreadable images stop the export rather than being silently omitted.
+
+The naming control independently selects built-in and visible non-private custom fields in selection order on import and export. Nonempty values are joined with underscores after filesystem-safe normalization; individual values are limited to 60 characters. A combination exceeding 180 UTF-8 bytes is rejected rather than silently dropping later fields. A built-in password can be deliberately selected and is then exposed in filenames; private custom fields are never offered. Use caution when sharing archives. Import naming is applied to the final saved record values and only to incoming images.
+
+Registry, map and export filtering offer the requested standard importance and type choices even when no record uses them, while retaining user-defined choices. Category filters use the configured category list. Status ids from existing records are retained, with the display names Active, Under Review, In Preparation, Inactive and Needs Review.

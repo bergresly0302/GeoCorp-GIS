@@ -54,6 +54,13 @@ localStorage.setItem('geocorp.map.raster-overlays.v2', JSON.stringify([{ id: 'bu
 await act(async () => { root.render(<MemoryRouter initialEntries={['/companies/c-101']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><I18nProvider><ToastProvider><StoreProvider><Routes><Route path="/companies/:id" element={<AllViewers />} /></Routes></StoreProvider></ToastProvider></I18nProvider></MemoryRouter>); await new Promise((r) => setTimeout(r, 200)) })
 const offline = document.querySelector('[data-viewer="import"]')!
 const main = document.querySelector('[data-viewer="main"]')!
+const importanceSelect = main.querySelector('select[aria-label="Importance"]') as HTMLSelectElement
+const typeSelect = main.querySelector('select[aria-label="Type"]') as HTMLSelectElement
+assert.deepEqual([...importanceSelect.options].slice(1, 5).map((o) => o.textContent), ['Critical', 'High', 'Medium', 'Low'])
+assert.deepEqual([...typeSelect.options].slice(1, 4).map((o) => o.textContent), ['Customer', 'Partner', 'Supplier'])
+const statusSelect = main.querySelector('select[aria-label="Status"]') as HTMLSelectElement
+assert.deepEqual([...statusSelect.options].slice(1).map((o) => o.textContent), ['Active', 'Under Review', 'In Preparation', 'Inactive', 'Needs Review'])
+
 const stack = () => JSON.parse(document.querySelector('[data-testid="layer-stack"]')!.textContent!) as Array<{ kind: string; id: string; visible: boolean }>
 assert.deepEqual(stack(), [], 'old background and visibility never implicitly enable layers')
 assert.ok(main.querySelector('[data-testid="empty-layer-view"]'))

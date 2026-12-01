@@ -196,9 +196,9 @@ export const CORE_FIELDS: CustomFieldDef[] = [
   { id: 'cf-type', key: 'type', label: 'Type', type: 'select', target: 'type', options: ['Customer', 'Partner', 'Supplier'], builtin: true, placeholder: 'Select type' },
   {
     id: 'cf-status', key: 'statusId', label: 'Status', type: 'select', target: 'statusId', builtin: true, placeholder: 'Select status',
-    options: ['Active', 'Inactive', 'Pending'],
-    /* The record stores the status id, the user sees the label. */
-    optionValues: { Active: 'active', Inactive: 'inactive', Pending: 'pending' },
+    options: ['Active', 'Under Review', 'In Preparation', 'Inactive', 'Needs Review'],
+    /* Stable ids retain compatibility with previously saved records. */
+    optionValues: { Active: 'active', 'Under Review': 'pending', 'In Preparation': 'onboarding', Inactive: 'inactive', 'Needs Review': 'flagged' },
   },
   { id: 'cf-note', key: 'note', label: 'Note', type: 'long_text', target: 'note', builtin: true, placeholder: 'Add a note or reminder' },
   /* The internal description is a built-in custom field, so it travels through

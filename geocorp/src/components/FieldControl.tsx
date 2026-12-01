@@ -3,6 +3,7 @@ import { Icon } from './ui/Icon'
 import { placeholderFor } from '../lib/placeholder'
 import { fileToAttachment, PHOTO_ACCEPT } from '../lib/photoStore'
 import type { AttachedFile } from '../lib/types'
+import { statuses } from '../lib/seed'
 import { optionPairs, withOption, type CustomFieldDef, type FieldValue } from '../lib/customFields'
 
 /**
@@ -92,6 +93,14 @@ export function FieldControl({
   if (def.type === 'select' || def.type === 'radio' || def.type === 'multiselect') {
     const options = def.options ?? []
     const pairs = optionPairs(def)
+    if (def.builtin && def.key === 'statusId') {
+      for (const status of statuses) if (!pairs.some((pair) => pair.value === status.id)) pairs.push({ value: status.id, label: status.name })
+    }
+    const choiceLabel = (label: string, stored: string) => {
+      if (def.builtin && def.key === 'statusId') { const status = statuses.find((item) => item.id === stored); if (status) return tr(`status.${stored}`, status.name) }
+      if (def.builtin && (def.key === 'importance' || def.key === 'type')) return tr(`${def.key}.${stored}`, label)
+      return label
+    }
     if (def.type === 'select') {
       return (
         <div className="stack-2">
@@ -104,7 +113,7 @@ export function FieldControl({
               onChange={(e) => onChange(e.target.value)}
             >
               <option value="">{placeholder ?? (def.required ? tr('field.selectOption', 'Select an option…') : tr('field.notSet', 'Not set'))}</option>
-              {pairs.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {pairs.map((o) => <option key={o.value} value={o.value}>{choiceLabel(o.label, o.value)}</option>)}
               {/* A value that is no longer in the option list must stay visible. */}
               {text && !pairs.some((p) => p.value === text) && <option value={text}>{text}</option>}
             </select>
@@ -143,7 +152,7 @@ export function FieldControl({
                 onClick={() => toggle(stored)}
               >
                 {def.type !== 'radio' && <Icon name={active ? 'check' : 'plus'} size={12} />}
-                {option}
+                {choiceLabel(option, stored)}
               </button>
             )
           })}

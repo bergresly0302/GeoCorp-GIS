@@ -1,3 +1,4 @@
+import { renameImportedImages, type ImageNaming } from './dataExchange'
 import { documentBytes, documentTotalBytes, MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, MAX_DOCUMENT_TOTAL } from './documents'
 import {
   createContext,
@@ -304,8 +305,8 @@ interface Store {
   reviewAccount: (accountId: string, decision: 'approve' | 'reject') => { ok: boolean; name?: string }
 }
 
-export type CompanyImportOperation = { kind: 'create'; input: Partial<Company> } | { kind: 'update'; id: string; input: Partial<Company> }
-export type ImportCommitResult = { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
+export type CompanyImportOperation = ({ kind: 'create'; input: Partial<Company> } | { kind: 'update'; id: string; input: Partial<Company> }) & { importedPhotoIds?: string[]; naming?: ImageNaming }
+export type ImportCommitResult = { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' | 'naming' }
 
 export type FieldDraftResult = { ok: true; fields: CustomFieldDef[] } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
 export type ArchiveActionResult = { ok: true; count: number } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
@@ -810,18 +811,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (JSON.stringify(current) !== JSON.stringify(expected)) return { ok: false, reason: 'stale' }
     if (!operations.length) return { ok: false, reason: 'invalid' }
     let next = [...current]
-    for (const op of operations) {
-      if (typeof op.input.name !== 'string' || !op.input.name.trim() || !op.input.city?.trim() || (op.input.categoryId !== undefined && !knownCategoryIds.has(op.input.categoryId)) || (op.input.statusId !== undefined && !STATUS_IDS.has(op.input.statusId))) return { ok: false, reason: 'invalid' }
-      if (op.kind === 'update') {
-        const index = next.findIndex((company) => company.id === op.id)
-        if (index < 0) return { ok: false, reason: 'stale' }
-        next[index] = { ...next[index], ...op.input, id: op.id, updatedAt: new Date().toISOString(), syncState: 'pending' }
-      } else {
-        const id = `c-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
-        if (next.some((company) => company.id === id)) return { ok: false, reason: 'invalid' }
-        next = [makeCompany(op.input, acting, id), ...next]
+    try {
+      for (const op of operations) {
+        if (typeof op.input.name !== 'string' || !op.input.name.trim() || !op.input.city?.trim() || (op.input.categoryId !== undefined && !knownCategoryIds.has(op.input.categoryId)) || (op.input.statusId !== undefined && !STATUS_IDS.has(op.input.statusId))) return { ok: false, reason: 'invalid' }
+        let candidate: Company
+        let index = -1
+        if (op.kind === 'update') {
+          index = next.findIndex((company) => company.id === op.id)
+          if (index < 0) return { ok: false, reason: 'stale' }
+          candidate = { ...next[index], ...op.input, id: op.id, updatedAt: new Date().toISOString(), syncState: 'pending' }
+        } else {
+          const id = `c-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+          if (next.some((company) => company.id === id)) return { ok: false, reason: 'invalid' }
+          candidate = makeCompany(op.input, acting, id)
+        }
+        if (op.naming?.enabled && op.importedPhotoIds?.length) {
+          const ids = new Set(op.importedPhotoIds)
+          const incoming = candidate.photos.filter((photo) => ids.has(photo.id))
+          const renamed = renameImportedImages(incoming, candidate, op.naming, fieldDefsRef.current, categoryListRef.current)
+          const byId = new Map(renamed.map((photo) => [photo.id, photo]))
+          candidate = { ...candidate, photos: candidate.photos.map((photo) => byId.get(photo.id) ?? photo), logo: candidate.logo ? byId.get(candidate.logo.id) ?? candidate.logo : candidate.logo }
+        }
+        if (index >= 0) next[index] = candidate
+        else next = [candidate, ...next]
       }
-    }
+    } catch { return { ok: false, reason: 'naming' } }
     try {
       const raw = localStorage.getItem(DATA_KEY)
       if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }

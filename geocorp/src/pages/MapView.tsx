@@ -1,3 +1,4 @@
+import { classificationOptions } from '../lib/classification'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -38,7 +39,7 @@ export function MapView() {
   const toast = useToast()
   const t = useT()
   const guard = useGuardedAction()
-  const { companies, categories } = useStore()
+  const { companies, categories, fieldDefs } = useStore()
   const [params] = useSearchParams()
 
   const [selectedId, setSelectedId] = useState<string | null>(params.get('focus'))
@@ -130,12 +131,12 @@ export function MapView() {
   const selected = companies.find((c) => c.id === selectedId) ?? null
 
   const importanceOptions = useMemo(
-    () => [...new Set(companies.map((c) => c.importance).filter(Boolean))].sort(),
-    [companies],
+    () => classificationOptions('importance', companies, fieldDefs),
+    [companies, fieldDefs],
   )
   const typeOptions = useMemo(
-    () => [...new Set(companies.map((c) => c.type).filter(Boolean))].sort(),
-    [companies],
+    () => classificationOptions('type', companies, fieldDefs),
+    [companies, fieldDefs],
   )
   const clearAllFilters = () => { setSearch(''); setCategory('all'); setImportance('all'); setType('all'); setStatus('all') }
 
@@ -246,7 +247,7 @@ export function MapView() {
               aria-label={t('io.attrImportance', 'Importance')}
             >
               <option value="all">{t('filter.allImportance', 'All importance')}</option>
-              {importanceOptions.map((v) => <option key={v} value={v}>{v}</option>)}
+              {importanceOptions.map((v) => <option key={v} value={v}>{t(`importance.${v}`, v)}</option>)}
             </select>
             <select
               className="select select--sm"
@@ -255,7 +256,7 @@ export function MapView() {
               aria-label={t('io.attrType', 'Type')}
             >
               <option value="all">{t('filter.allType', 'All types')}</option>
-              {typeOptions.map((v) => <option key={v} value={v}>{v}</option>)}
+              {typeOptions.map((v) => <option key={v} value={v}>{t(`type.${v}`, v)}</option>)}
             </select>
             <select
               className="select select--sm"

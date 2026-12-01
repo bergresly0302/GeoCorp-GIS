@@ -25,6 +25,16 @@ export const dirOf = (lang: Lang): 'ltr' | 'rtl' => (lang === 'ar' ? 'rtl' : 'lt
 /* ------------------------------- Dictionary ------------------------------- */
 /* eslint-disable max-lines */
 const en: Record<string, string> = {
+  'export.col.createdBy': 'Created by',
+  'export.col.contacts': 'Contact names',
+  'io.namingCustomFields': 'Custom fields',
+  'io.namingRemoveUnavailable': 'Remove unavailable naming field',
+  'io.namingUnavailable': 'A selected naming field is no longer available. Review the field selection.',
+  'io.namingTooLong': 'The selected field values produce a filename that is too long. Select fewer fields or shorten their values.',
+  'io.namingLimits': 'Empty values are omitted. Names are made filesystem-safe and each value is limited to 60 characters; very long combinations must be shortened. Private custom fields are excluded.',
+  'io.imageReadFailed': 'An image could not be read. The archive was not created; check the images and try again.',
+  'io.commitError.naming': 'Image naming failed. Review the selected fields and their lengths; no company changes were saved.',
+
   'io.commitError.denied': 'You do not have permission to import companies.',
   'io.commitError.stale': 'The registry or categories changed elsewhere. Reload and review the import again; no changes were saved.',
   'io.commitError.storage': 'The import could not be saved. Check storage space and retry; no company changes were made.',
@@ -1315,10 +1325,10 @@ const en: Record<string, string> = {
 
   /* statuses */
   'status.active': 'Active',
-  'status.pending': 'Pending review',
-  'status.onboarding': 'Onboarding',
+  'status.pending': 'Under Review',
+  'status.onboarding': 'In Preparation',
   'status.inactive': 'Inactive',
-  'status.flagged': 'Needs attention',
+  'status.flagged': 'Needs Review',
 
   /* validation */
   'valid.required': '{name} is required',
@@ -2039,8 +2049,8 @@ const en: Record<string, string> = {
   'export.generated': 'Generated',
   'export.dataFiles': 'Data files',
   'export.imagesLine': 'Images',
-  'export.imagesIncluded': 'included under images/ (manifest.json lists one entry per record)',
-  'export.imagesIncludedNamed': 'included — All_images/<name>/ holds the full set (manifest: All_images/manifest.json); images/ holds each primary image as <name>.jpg (the company logo)',
+  'export.imagesIncluded': 'included — All_images/ holds the full set and manifest; images/ holds each primary image',
+  'export.imagesIncludedNamed': 'included — All_images/ holds the full set and manifest; images/ holds each primary image',
   'export.attachmentsCol': 'Attachments',
   'export.documentsLine': 'Documents',
   'export.excluded': 'excluded',
@@ -2487,6 +2497,16 @@ const en: Record<string, string> = {
 }
 
 const ar: Record<string, string> = {
+  'export.col.createdBy': 'أنشأه',
+  'export.col.contacts': 'أسماء جهات الاتصال',
+  'io.namingCustomFields': 'الحقول المخصصة',
+  'io.namingRemoveUnavailable': 'إزالة حقل التسمية غير المتاح',
+  'io.namingUnavailable': 'لم يعد أحد حقول التسمية المحددة متاحًا. راجع اختيار الحقول.',
+  'io.namingTooLong': 'تنتج قيم الحقول المحددة اسم ملف طويلًا جدًا. اختر حقولًا أقل أو اختصر قيمها.',
+  'io.namingLimits': 'تُحذف القيم الفارغة. تُهيأ الأسماء لنظام الملفات وتُحد كل قيمة بـ 60 حرفًا؛ يجب اختصار التركيبات الطويلة جدًا. تُستبعد الحقول المخصصة الخاصة.',
+  'io.imageReadFailed': 'تعذرت قراءة صورة. لم يُنشأ الأرشيف؛ تحقق من الصور وأعد المحاولة.',
+  'io.commitError.naming': 'فشلت تسمية الصور. راجع الحقول المحددة وأطوالها؛ لم تُحفظ تغييرات الشركات.',
+
   'io.commitError.denied': 'ليست لديك صلاحية استيراد الشركات.',
   'io.commitError.stale': 'تغير السجل أو الفئات في مكان آخر. أعد التحميل وراجع الاستيراد مجددًا؛ لم تُحفظ التغييرات.',
   'io.commitError.storage': 'تعذر حفظ الاستيراد. تحقق من مساحة التخزين وأعد المحاولة؛ لم تتغير بيانات الشركات.',
@@ -4506,8 +4526,8 @@ const ar: Record<string, string> = {
   'export.generated': 'تاريخ الإنشاء',
   'export.dataFiles': 'ملفات البيانات',
   'export.imagesLine': 'الصور',
-  'export.imagesIncluded': 'مضمنة تحت images/ (يسرد manifest.json سجلًا واحدًا لكل شركة)',
-  'export.imagesIncludedNamed': 'مضمنة — All_images/<name>/ تضم المجموعة كاملة (البيان: All_images/manifest.json)؛ images/ تضم الصورة الرئيسية لكل شركة باسم <name>.jpg (شعار الشركة)',
+  'export.imagesIncluded': 'مضمنة — يضم All_images/ المجموعة كاملة والبيان؛ ويضم images/ الصورة الرئيسية لكل شركة',
+  'export.imagesIncludedNamed': 'مضمنة — يضم All_images/ المجموعة كاملة والبيان؛ ويضم images/ الصورة الرئيسية لكل شركة',
   'export.attachmentsCol': 'المرفقات',
   'export.documentsLine': 'المستندات',
   'export.excluded': 'مستبعدة',
