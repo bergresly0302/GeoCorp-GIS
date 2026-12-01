@@ -1,16 +1,16 @@
 # GeoCorp GIS — application build
 
-Implementation of the consolidated master specification
-(`../spec/GeoCorp_GIS_Consolidated_Master_Specification.md`): an offline-first,
-cross-platform company mapping and management product for multi-organization groups.
+A local, offline-capable company mapping and management **demo**, informed by the consolidated specification
+(`../spec/GeoCorp_GIS_Consolidated_Master_Specification.md`). It does not implement the entire specification or provide production security, remote synchronization, or a complete backup system. See [REVIEW.md](REVIEW.md) before real-world use.
 
-Bilingual (English / Arabic, full RTL). React 18 · TypeScript · Vite 5 · react-router-dom 6 · d3-geo + topojson-client.
-No CSS framework, no CDN assets, no network calls at runtime — the design system,
-icon set, basemap and service worker are all bundled.
+Bilingual (English / Arabic, RTL support). React 18 · TypeScript · Vite 6 · react-router-dom 7 · d3-geo + topojson-client.
+The design system, icon set, basemap and service worker are bundled; optional map services and the local profile host use network requests.
 
 ---
 
 ## Run it
+
+Use Node.js 20 or newer and npm. The development server binds all interfaces and is intended only for a trusted development environment, not production.
 
 ```bash
 npm install
@@ -42,11 +42,11 @@ npm run test:interface-design # interface configuration and navigation checks
 | `/form-builder` | Form builder | E-8 | 30 field types in 8 groups, sections, reordering, inspector, device preview, publish + revert; library scrolls independently |
 | `/map-data` | Offline maps | E-9 | Install/remove map packages with live progress |
 | `/import-export` | Import & export | E-10 | 4-stage import pipeline, column mapping, row-level validation, GeoJSON/CSV/XLSX/PDF export |
-| `/sync` | Sync centre | E-11 | Queue, conflict resolution, history, simulated connectivity |
+| `/sync` | Sync centre | E-11 | Demonstration queue and simulated connectivity only; no remote synchronization |
 | `/users` | Users & roles | E-12 | Invites, role changes, suspend/remove, 5-role permission matrix |
-| `/backup` | Backup & restore | E-13 | Manual and scheduled backups with verification |
-| `/audit` | Audit history | E-14 | Filterable immutable event log |
-| `/archive` | Archive | E-15 | Restore archived records |
+| `/backup` | Backup & restore | E-13 | Partial manual snapshots and browser-copy exports; not a complete backup/restore |
+| `/audit` | Audit history | E-14 | Best-effort local history, capped and not tamper-resistant |
+| `/archive` | Archive | E-15 | Restore or permanently delete selected archived records |
 | `/notifications` | Notifications | E-16 | All/unread, mark all read |
 | `/settings` | Settings | E-17 | Appearance (theme, density, accent, corners, UI scale, motion, elevation, contrast, touch), form layout for Add / edit company (columns, field size, spacing, label position, field order, required markers, helper text), organization, offline & storage, notifications, security, about |
 | `/help` | Help | E-18 | Guides, FAQ accordion, shortcut reference |
@@ -691,7 +691,7 @@ This is a point-in-time manual copy, **not** continuous backup, sync, or a compl
 
 The project volume mode runs the built application from a Python program on the same computer. It stores `geocorp.*` record values (company records, embedded images and documents, definitions, settings, local accounts, local messages and the available local history) in the managed file `geocorp/volume/geocorp-profile.sqlite3`. There is no folder picker: the volume is inside the app's own project folder. Moving or deleting the project folder also moves or deletes its volume. The local host uses `http://127.0.0.1:43122/`; the remote Arena preview and ordinary Vite/browser mode still use browser site storage and cannot write to your computer's project folder.
 
-**Setup on Windows (source checkout):** Install Python 3 with the Windows `py` launcher and Node.js/npm. In the `geocorp` folder, run `npm ci` and `npm run build`, then double-click `Start-GeoCorp-Volume.cmd`. Keep the command window open while using the app; open `http://127.0.0.1:43122/` if the browser does not open automatically. Use a writable project folder (Windows usually protects `C:\Program Files`). A fresh volume starts with the demo's bundled sample records and accounts; it does not automatically see records from another browser origin. There is no Windows installer yet and this mode has not been tested on Windows.
+**Setup on Windows (source checkout):** Install Python 3 with the Windows `py` launcher and Node.js 20 or newer with npm. In the `geocorp` folder, run `npm ci` and `npm run build`, then double-click `Start-GeoCorp-Volume.cmd`. Keep the command window open while using the app; open `http://127.0.0.1:43122/` if the browser does not open automatically. Use a writable project folder (Windows usually protects `C:\Program Files`). A fresh volume starts with the demo's bundled sample records and accounts; it does not automatically see records from another browser origin. There is no Windows installer yet and this mode has not been tested on Windows.
 
 **Bring existing browser records over before first use:** In the original app/origin, open Backup → Save record snapshot and keep the unencrypted JSON file safe. Before opening the new volume in a browser, run from the `geocorp` folder:
 

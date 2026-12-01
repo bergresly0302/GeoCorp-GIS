@@ -25,6 +25,19 @@ export const dirOf = (lang: Lang): 'ltr' | 'rtl' => (lang === 'ar' ? 'rtl' : 'lt
 /* ------------------------------- Dictionary ------------------------------- */
 /* eslint-disable max-lines */
 const en: Record<string, string> = {
+  'io.commitError.denied': 'You do not have permission to import companies.',
+  'io.commitError.stale': 'The registry or categories changed elsewhere. Reload and review the import again; no changes were saved.',
+  'io.commitError.storage': 'The import could not be saved. Check storage space and retry; no company changes were made.',
+  'io.commitError.invalid': 'The import has no valid changes or contains invalid company data; nothing was saved.',
+
+  'settings.localOnlineMode': 'Online mode selected. This demo does not synchronize data.',
+  'settings.localOfflineMode': 'Offline mode selected. Saves remain local and can fail.',
+  'cat.saveError.denied': 'You do not have permission to manage categories.',
+  'cat.saveError.stale': 'Categories or company records changed elsewhere or are unreadable. Reload before editing; no changes were saved.',
+  'cat.saveError.storage': 'Categories could not be saved. Check storage and retry; your draft is still open.',
+  'cat.saveError.invalid': 'Keep at least one category, with unique non-empty names.',
+  'cat.saveError.inUse': 'A category is still used by a company, including archived companies. Reassign it before deleting.',
+
   'dash.activityPermission': 'Activity history requires audit access.',
   'dash.quickSettingsUnavailable': 'Automatic synchronization, marker-clustering preferences and email digests are not available in this local demo.',
 
@@ -2474,6 +2487,19 @@ const en: Record<string, string> = {
 }
 
 const ar: Record<string, string> = {
+  'io.commitError.denied': 'ليست لديك صلاحية استيراد الشركات.',
+  'io.commitError.stale': 'تغير السجل أو الفئات في مكان آخر. أعد التحميل وراجع الاستيراد مجددًا؛ لم تُحفظ التغييرات.',
+  'io.commitError.storage': 'تعذر حفظ الاستيراد. تحقق من مساحة التخزين وأعد المحاولة؛ لم تتغير بيانات الشركات.',
+  'io.commitError.invalid': 'لا يحتوي الاستيراد على تغييرات صالحة أو يتضمن بيانات غير صالحة؛ لم يُحفظ شيء.',
+
+  'settings.localOnlineMode': 'تم اختيار وضع الاتصال. لا يزامن هذا العرض البيانات.',
+  'settings.localOfflineMode': 'تم اختيار وضع عدم الاتصال. الحفظ محلي وقد يفشل.',
+  'cat.saveError.denied': 'ليست لديك صلاحية إدارة الفئات.',
+  'cat.saveError.stale': 'تغيرت الفئات أو سجلات الشركات في مكان آخر أو تعذرت قراءتها. أعد التحميل قبل التعديل؛ لم تُحفظ التغييرات.',
+  'cat.saveError.storage': 'تعذر حفظ الفئات. تحقق من التخزين وأعد المحاولة؛ ما زالت مسودتك مفتوحة.',
+  'cat.saveError.invalid': 'احتفظ بفئة واحدة على الأقل وبأسماء فريدة غير فارغة.',
+  'cat.saveError.inUse': 'لا تزال شركة، بما في ذلك الشركات المؤرشفة، تستخدم إحدى الفئات. أعد تعيينها قبل الحذف.',
+
   'dash.activityPermission': 'يتطلب سجل النشاط صلاحية عرض التدقيق.',
   'dash.quickSettingsUnavailable': 'المزامنة التلقائية وتفضيلات تجميع العلامات وملخصات البريد الإلكتروني غير متاحة في هذا العرض المحلي.',
 

@@ -3,7 +3,7 @@ import { Badge, Button, Card, Field, Modal, PageHeader, Segmented, ToggleRow, To
 import { Icon } from '../components/ui/Icon'
 import { useGuardedAction } from '../components/ui/PermissionGate'
 import type { Company } from '../lib/types'
-import { useStore } from '../lib/store'
+import { useStore, type CompanyImportOperation } from '../lib/store'
 import { useT } from '../lib/i18n'
 import { isCategoryCustomized } from '../lib/categoryLabels'
 import {
@@ -94,14 +94,14 @@ const FORMATS: { id: ExportFormat; label: string; icon: FormatIcon }[] = [
 /** Resolve a category reference (id, English name or localized name) to a known category id. */
 const makeCategoryResolver = (categories: { id: string; name: string }[]) => (raw: string) => {
   const n = normKey(raw || '')
-  if (!n) return 'technology'
+  if (!n) return categories[0]?.id ?? 'technology'
   const direct = categories.find((c) => normKey(c.id) === n)
   if (direct) return direct.id
   const byName = categories.find((c) =>
     normKey(c.name) === n
     || (!isCategoryCustomized(c.id) && LANGS.some((l) => normKey(translate(l.id as Lang, `cat.${c.id}`, undefined, c.name)) === n)),
   )
-  return byName?.id ?? 'technology'
+  return byName?.id ?? categories[0]?.id ?? 'technology'
 }
 
 const makeStatusResolver = (statuses: { id: string; name: string }[]) => (raw: string) => {
@@ -151,7 +151,7 @@ const toggleValue = (list: string[], value: string) =>
 export function ImportExport() {
   const toast = useToast()
   const guard = useGuardedAction()
-  const { createCompany, updateCompany, restoreCompanies, companies, fieldDefs, categories } = useStore()
+  const { commitCompanyImport, companies, fieldDefs, categories } = useStore()
   const t = useT()
 
   /* Custom fields are import targets too: `custom:<key>` in the mapping. */
@@ -394,9 +394,8 @@ export function ImportExport() {
   }
 
   const commit = () => {
-    /* Snapshot first: a failure mid-loop must leave the registry exactly as it
-       was, not half-applied. `restoreCompanies` reverts via a single state set. */
-    const snapshot = companies
+    // Build the import without changing the registry; commit it as one checked write.
+    const operations: CompanyImportOperation[] = []
     const frozen = { valid: validRows.length, skipped, unlocated }
     let created = 0
     let updated = 0
@@ -509,19 +508,19 @@ export function ImportExport() {
       if (existing && updateExisting) {
         /* Merging photos only when the archive actually carries them avoids wiping
            imagery already attached to the matched record. */
-        updateCompany(existing.id, photos.length ? { ...payload, photos: [...existing.photos, ...photos] } : payload)
+        operations.push({ kind: 'update', id: existing.id, input: photos.length ? { ...payload, photos: [...existing.photos, ...photos] } : payload })
         updated += 1
       } else {
-        createCompany({ ...payload, photos }, { silent: true })
+        operations.push({ kind: 'create', input: { ...payload, photos } })
         created += 1
       }
     }
     } catch {
-      restoreCompanies(snapshot)
-      setStage('review')
-      toast(t('io.importRolledBack', 'Import failed — every change was rolled back, nothing was saved'), 'error')
+      toast(t('io.importRolledBack', 'Import failed — no changes were saved.'), 'error')
       return
     }
+    const result = commitCompanyImport(operations, companies)
+    if (!result.ok) { toast(t(`io.commitError.${result.reason}`, 'Import could not be saved; no company changes were made.'), 'error'); return }
     setLastCommit(frozen)
     setStage('done')
     toast(t('io.importSummary', '{created} companies imported, {updated} updated')

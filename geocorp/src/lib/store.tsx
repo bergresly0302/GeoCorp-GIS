@@ -162,6 +162,18 @@ function readFields(): CustomFieldDef[] {
 const STATUS_IDS = new Set(TAXONOMY_STATUSES.map((s) => s.id))
 
 const CAT_KEY = 'geocorp.categories.v1'
+type CategorySaveResult = { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' | 'inUse' }
+const categoryData = (items: Category[]) => items.map(({ count: _count, ...item }) => item)
+function validCategories(value: unknown): value is Category[] {
+  if (!Array.isArray(value) || !value.length) return false
+  const ids = new Set<string>()
+  for (const cat of value) {
+    if (!cat || typeof cat.id !== 'string' || !cat.id || ids.has(cat.id) || typeof cat.name !== 'string' || !cat.name.trim() || typeof cat.color !== 'string' || typeof cat.icon !== 'string' || (cat.description !== undefined && typeof cat.description !== 'string')) return false
+    ids.add(cat.id)
+  }
+  return true
+}
+
 
 /**
  * The user's category list. Stored as the full list (not a diff) so a category
@@ -174,12 +186,8 @@ function readCategories(): Category[] {
     const raw = localStorage.getItem(CAT_KEY)
     if (!raw) return TAXONOMY_CATEGORIES
     const parsed = JSON.parse(raw) as Category[]
-    if (!Array.isArray(parsed) || !parsed.length) return TAXONOMY_CATEGORIES
-    const clean = parsed.filter(
-      (c) => c && typeof c.id === 'string' && typeof c.name === 'string'
-        && typeof c.color === 'string' && typeof c.icon === 'string',
-    )
-    if (!clean.length) return TAXONOMY_CATEGORIES
+    if (!validCategories(parsed)) return TAXONOMY_CATEGORIES
+    const clean = parsed
     for (const c of clean) {
       registerCategoryId(c.id)
       const seed = TAXONOMY_CATEGORIES.find((s) => s.id === c.id)
@@ -239,6 +247,7 @@ interface Store {
   /* data */
   companies: Company[]
   updateCompany: (id: string, patch: Partial<Company>) => void
+  commitCompanyImport: (operations: CompanyImportOperation[], expected: Company[]) => ImportCommitResult
   saveCompanyForm: (input: Partial<Company>, expected?: { id: string; snapshot: string }) => CompanySaveResult
   saveCompanyDocuments: (id: string, change: { add: AttachedFile } | { removeId: string }) => boolean
   addPhoto: (id: string, photo: AttachedFile) => void
@@ -251,10 +260,8 @@ interface Store {
   commitArchiveAction: (targets: { id: string; snapshot: string }[], mode: 'delete' | 'restore') => ArchiveActionResult
   duplicateCompany: (id: string) => void
   categories: Category[]
-  addCategory: (draft: { name: string; description?: string; color: string; icon: Category['icon'] }) => Category
-  updateCategory: (id: string, patch: Partial<Pick<Category, 'name' | 'description' | 'color' | 'icon'>>) => void
-  /** Returns false (and changes nothing) while any record references the category. */
-  removeCategory: (id: string) => boolean
+  /** Saves all category changes as one checked write, or leaves them unchanged. */
+  saveCategories: (next: Category[], expected: Category[]) => CategorySaveResult
   pendingCount: number
   conflictCount: number
 
@@ -296,6 +303,9 @@ interface Store {
   /** Approve or reject a pending registration; keeps bell notifications in step. */
   reviewAccount: (accountId: string, decision: 'approve' | 'reject') => { ok: boolean; name?: string }
 }
+
+export type CompanyImportOperation = { kind: 'create'; input: Partial<Company> } | { kind: 'update'; id: string; input: Partial<Company> }
+export type ImportCommitResult = { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
 
 export type FieldDraftResult = { ok: true; fields: CustomFieldDef[] } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
 export type ArchiveActionResult = { ok: true; count: number } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
@@ -415,11 +425,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /* Categories register themselves with the normalize registry inside readCategories,
      and MUST run before the records are normalised below. */
   const [categoryList, setCategoryList] = useState<Category[]>(readCategories)
+  const categoryListRef = useRef(categoryList)
+  categoryListRef.current = categoryList
+  const categoryToken = useRef<string | null | undefined>(undefined)
+  const categoriesBlocked = useRef(false)
+  if (categoryToken.current === undefined && !categoriesBlocked.current) {
+    try {
+      const raw = localStorage.getItem(CAT_KEY)
+      categoryToken.current = raw
+      if (raw !== null && !validCategories(JSON.parse(raw))) categoriesBlocked.current = true
+    } catch { categoriesBlocked.current = true }
+  }
   const persisted = useRef(readData()).current
   // Never replace a malformed existing registry with seed data. Track the exact
   // record we last observed/wrote so a stale tab cannot silently overwrite it.
   const dataToken = useRef<string | null | undefined>(undefined)
-  const dataBlocked = useRef(false)
+  // Unreadable category definitions make company normalization unsafe to persist.
+  const dataBlocked = useRef(categoriesBlocked.current)
   if (dataToken.current === undefined && !dataBlocked.current) {
     try {
       dataToken.current = localStorage.getItem(DATA_KEY)
@@ -545,7 +567,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       // Record a change only after the local registry write succeeds. Events contain
       // no field values or credentials. Historical activity before installation is unknown.
-      if (dataBlocked.current || localStorage.getItem(DATA_KEY) !== dataToken.current) {
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || localStorage.getItem(DATA_KEY) !== dataToken.current) {
         dataBlocked.current = true
         setRegistrySaveStatus('conflict')
         toast(tx('forms.registryStale', 'Local registry changed elsewhere or is unreadable. Reload before editing; no overwrite was made.'), 'warning')
@@ -595,14 +617,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [fieldDefs, toast])
 
   useEffect(() => {
-    try {
-      localStorage.setItem(CAT_KEY, JSON.stringify(categoryList))
-    } catch {
-      toast(tx('settings.categoriesSaveFailed', 'Categories could not be saved. Changes may be lost when you reload.'), 'error')
-    }
-  }, [categoryList, toast])
-
-  useEffect(() => {
     const on = () => setOnlineState(true)
     const off = () => setOnlineState(false)
     window.addEventListener('online', on)
@@ -638,40 +652,40 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const setOnline = useCallback(
     (v: boolean) => {
       setOnlineState(v)
-      toast(v ? 'Back online — changes will synchronize' : 'Offline — changes are saved locally', v ? 'success' : 'warning')
+      toast(v ? tx('settings.localOnlineMode', 'Online mode selected. This demo does not synchronize data.') : tx('settings.localOfflineMode', 'Offline mode selected. Saves remain local and can fail.'), 'info')
     },
     [toast],
   )
 
   const knownCategoryIds = useMemo(() => new Set(categoryList.map((c) => c.id)), [categoryList])
 
-  const addCategory = useCallback((draft: { name: string; description?: string; color: string; icon: Category['icon'] }): Category => {
-    const name = draft.name.trim()
-    const cat: Category = {
-      id: `cat-${Date.now().toString(36)}`,
-      name,
-      description: draft.description?.trim() ?? '',
-      color: draft.color,
-      icon: draft.icon,
-      count: 0,
-    }
-    registerCategoryId(cat.id)
-    markCategoryCustomized(cat.id)
-    setCategoryList((l) => [...l, cat])
-    return cat
-  }, [])
-
-  const updateCategory = useCallback((id: string, patch: Partial<Pick<Category, 'name' | 'description' | 'color' | 'icon'>>) => {
-    if (patch.name !== undefined || patch.description !== undefined) markCategoryCustomized(id)
-    setCategoryList((l) => l.map((c) => (c.id === id ? { ...c, ...patch, id: c.id } : c)))
-  }, [])
-
-  const removeCategory = useCallback((id: string): boolean => {
-    if (companiesRef.current.some((c) => c.categoryId === id)) return false
-    setCategoryList((l) => l.filter((c) => c.id !== id))
-    unregisterCategoryId(id)
-    unmarkCategoryCustomized(id)
-    return true
+  const saveCategories = useCallback((next: Category[], expected: Category[]): CategorySaveResult => {
+    if (!getSession() || !permissionsFor(readActor(), rolesRef.current).has('settings.categories.manage')) return { ok: false, reason: 'denied' }
+    if (!validCategories(next) || new Set(next.map((item) => item.name.trim().toLocaleLowerCase())).size !== next.length) return { ok: false, reason: 'invalid' }
+    const current = categoryListRef.current
+    if (JSON.stringify(categoryData(current)) !== JSON.stringify(categoryData(expected))) return { ok: false, reason: 'stale' }
+    const ids = new Set(next.map((item) => item.id))
+    const removed = current.filter((item) => !ids.has(item.id))
+    if (removed.some((item) => companiesRef.current.some((company) => company.categoryId === item.id))) return { ok: false, reason: 'inUse' }
+    try {
+      if (categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current) return { ok: false, reason: 'stale' }
+      // Deleting a category also depends on the company registry not changing elsewhere.
+      if (removed.length && (dataBlocked.current || localStorage.getItem(DATA_KEY) !== dataToken.current)) return { ok: false, reason: 'stale' }
+      const clean = next.map((item) => ({ ...item, name: item.name.trim(), count: 0 }))
+      const serialized = JSON.stringify(clean)
+      localStorage.setItem(CAT_KEY, serialized)
+      categoryToken.current = serialized
+      categoryListRef.current = clean
+      for (const item of removed) { unregisterCategoryId(item.id); unmarkCategoryCustomized(item.id) }
+      for (const item of clean) {
+        registerCategoryId(item.id)
+        const seed = TAXONOMY_CATEGORIES.find((cat) => cat.id === item.id)
+        if (!seed || seed.name !== item.name || (seed.description ?? '') !== (item.description ?? '')) markCategoryCustomized(item.id)
+        else unmarkCategoryCustomized(item.id)
+      }
+      setCategoryList(clean)
+      return { ok: true }
+    } catch { return { ok: false, reason: 'storage' } }
   }, [])
 
   const updateCompany = useCallback((id: string, patch: Partial<Company>) => {
@@ -700,7 +714,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const documents = 'add' in change ? [...company.documents, change.add] : company.documents.filter((item) => item.id !== change.removeId)
     const next = current.map((item) => item.id === id ? { ...item, documents, updatedAt: new Date().toISOString(), syncState: 'pending' as const } : item)
     try {
-      if (dataBlocked.current || localStorage.getItem(DATA_KEY) !== dataToken.current) return false
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || localStorage.getItem(DATA_KEY) !== dataToken.current) return false
       const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
       localStorage.setItem(DATA_KEY, serialized)
       dataToken.current = serialized
@@ -723,7 +737,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (currentSnapshot && JSON.stringify(currentSnapshot.form) !== JSON.stringify(current)) return { ok: false, reason: 'invalid' }
     try {
       const raw = localStorage.getItem(DATA_KEY)
-      if (dataBlocked.current || !raw || raw !== dataToken.current) return { ok: false, reason: 'stale' }
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || !raw || raw !== dataToken.current) return { ok: false, reason: 'stale' }
       {
         const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
         if (JSON.stringify(stored.form) !== JSON.stringify(current) ||
@@ -787,6 +801,41 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return company
   }, [pushNotification])
 
+  // Imports build their entire result first, then commit one registry value. A
+  // quota error or stale tab must never be reported as a successful import.
+  const commitCompanyImport = useCallback((operations: CompanyImportOperation[], expected: Company[]): ImportCommitResult => {
+    const acting = readActor()
+    if (!getSession() || !permissionsFor(acting, rolesRef.current).has('data.import')) return { ok: false, reason: 'denied' }
+    const current = companiesRef.current
+    if (JSON.stringify(current) !== JSON.stringify(expected)) return { ok: false, reason: 'stale' }
+    if (!operations.length) return { ok: false, reason: 'invalid' }
+    let next = [...current]
+    for (const op of operations) {
+      if (typeof op.input.name !== 'string' || !op.input.name.trim() || !op.input.city?.trim() || (op.input.categoryId !== undefined && !knownCategoryIds.has(op.input.categoryId)) || (op.input.statusId !== undefined && !STATUS_IDS.has(op.input.statusId))) return { ok: false, reason: 'invalid' }
+      if (op.kind === 'update') {
+        const index = next.findIndex((company) => company.id === op.id)
+        if (index < 0) return { ok: false, reason: 'stale' }
+        next[index] = { ...next[index], ...op.input, id: op.id, updatedAt: new Date().toISOString(), syncState: 'pending' }
+      } else {
+        const id = `c-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+        if (next.some((company) => company.id === id)) return { ok: false, reason: 'invalid' }
+        next = [makeCompany(op.input, acting, id), ...next]
+      }
+    }
+    try {
+      const raw = localStorage.getItem(DATA_KEY)
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
+      const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
+      if (JSON.stringify(stored.companies) !== JSON.stringify(current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
+      const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
+      localStorage.setItem(DATA_KEY, serialized)
+      dataToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    companiesRef.current = next
+    setCompanies(next)
+    return { ok: true }
+  }, [knownCategoryIds])
+
   // A company form save must reach storage before reporting success or closing.
   // Check the registry token and the opened record to avoid overwriting another tab
   // or a newer edit in this tab. This is local best effort, not server locking.
@@ -809,7 +858,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const next = existing ? current.map((item) => item.id === existing.id ? result : item) : [result, ...current]
     try {
       const raw = localStorage.getItem(DATA_KEY)
-      if (dataBlocked.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
       const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
       if (JSON.stringify(stored.companies) !== JSON.stringify(current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
       const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
@@ -883,7 +932,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       : current.map((company) => ids.has(company.id) ? { ...company, archived: false, updatedAt: now, syncState: 'pending' as const } : company)
     try {
       const raw = localStorage.getItem(DATA_KEY)
-      if (dataBlocked.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
       const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
       if (JSON.stringify(stored.companies) !== JSON.stringify(current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
       const serialized = JSON.stringify({ companies: next, form: formRef.current, formVersions: formVersionsRef.current })
@@ -1093,6 +1142,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       retryRegistrySave,
       companies,
       updateCompany,
+      commitCompanyImport,
       saveCompanyForm,
       saveCompanyDocuments,
       addPhoto,
@@ -1107,9 +1157,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ...cat,
         count: companies.filter((c) => c.categoryId === cat.id && !c.archived).length,
       })),
-      addCategory,
-      updateCategory,
-      removeCategory,
+      saveCategories,
       pendingCount,
       conflictCount,
       form,
@@ -1140,8 +1188,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       can: (code: PermissionCode) => permissions.has(code),
       canAny: (codes: PermissionCode[]) => canAny(actor, codes, roles),
     }),
-    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, registrySaveStatus, retryRegistrySave, companies, updateCompany, saveCompanyForm, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
-      archiveCompany, restoreCompany, commitArchiveAction, duplicateCompany, pendingCount, conflictCount, form, formVersions, publishForm, restoreFormVersion, fieldDefs,
+    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, registrySaveStatus, retryRegistrySave, companies, updateCompany, commitCompanyImport, saveCompanyForm, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
+      archiveCompany, restoreCompany, commitArchiveAction, duplicateCompany, categoryList, saveCategories, pendingCount, conflictCount, form, formVersions, publishForm, restoreFormVersion, fieldDefs,
       addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden, applyFieldDesign, applyFieldDraft,
       setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, applyInterfaceDesign, notifications, markAllRead, clearNotification, pushNotification, pendingUsers, reviewAccount, syncNow,
       actor, roles, setRolePermissions, permissions],
