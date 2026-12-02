@@ -12,13 +12,18 @@ The design system, icon set, basemap and service worker are bundled; optional ma
 
 Use Node.js 20 or newer and npm. The development server binds all interfaces and is intended only for a trusted development environment, not production.
 
+`npm run dev` starts the **whole stack in one command**: the local project-volume program (Python) plus the Vite dev server, pre-wired together. The page boots in project-volume mode — records auto-save into `volume/geocorp-profile.sqlite3`, the best-effort browser copy mirror runs, and the volume badge is shown — exactly like `Start-GeoCorp-Volume.cmd`, which you do not need to launch separately. If a GeoCorp Volume program is already running, dev joins it instead of opening a second one; if Python is missing, dev still starts and says plainly that it is browser-only. Use `npm run dev:browser` to force plain browser-only development.
+
 ```bash
 npm install
-npm run dev        # http://localhost:5173  (binds 0.0.0.0)
+npm run dev        # http://localhost:5173  (binds 0.0.0.0) — Vite + project volume, auto-save active
+npm run dev:browser # Vite only, browser-storage mode (no volume host)
 npm run build      # tsc --noEmit && vite build  → dist/
 npm run preview    # serves the production build
 npm run typecheck  # tsc --noEmit
 npm run test:i18n  # dictionary parity, interpolation and literal-key checks
+npm run test:volume-dev    # npm run dev full stack: volume host + Vite proxy, auto-save and mirror
+npm run test:volume-survival # registry survives a full browsing-data clear (Ctrl+Shift+Delete)
 npm run test:offline-sample # two-layer sample integrity and tile lookup
 npm run test:paired-download # paired download, byte preservation and lifecycle
 npm run test:vector-overlays # overlay ordering, projection and zoom checks

@@ -205,8 +205,10 @@ def main():
     parser.add_argument('--open', action='store_true', help='Open the local app in the default browser')
     parser.add_argument('--map', help='Optional indexed raster MBTiles file to serve read-only')
     parser.add_argument('--import-records', metavar='SNAPSHOT', help='Import a manual record snapshot into a new empty volume before starting')
+    parser.add_argument('--token', help='Session token to embed in served pages (generated when omitted; used by the dev orchestrator)')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535: parser.error('Invalid port')
+    if args.token is not None and (not args.token or len(args.token) > 512): parser.error('Invalid token')
     if not (DIST / 'index.html').is_file(): parser.error('App build is missing. Run npm install and npm run build first.')
     try:
         store = open_project_profile(PROJECT)
@@ -216,7 +218,7 @@ def main():
         map_path = pathlib.Path(args.map).expanduser().resolve(strict=True) if args.map else None
         if map_path is not None and not map_path.is_file(): raise ProfileError('Map is not a regular file')
         map_layer = inspect_map(map_path) if map_path is not None else None
-        token = secrets.token_urlsafe(32)
+        token = args.token if args.token is not None else secrets.token_urlsafe(32)
         server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(store, token, map_path, map_layer))
     except (OSError, ProfileError, ValueError, sqlite3.Error) as exc:
         print(f'Cannot start project volume: {exc}', file=sys.stderr)

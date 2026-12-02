@@ -33,14 +33,25 @@ async function login(page) {
   await page.locator('button[type=submit]').click()
   await page.waitForURL((url) => !url.pathname.startsWith('/login'))
 }
+const watchdog = setTimeout(async () => {
+  console.error('[volume-survival] watchdog: exceeded 150s — cleaning up')
+  try { if (browser) await browser.close() } catch { /* already gone */ }
+  try { if (host) host.kill('SIGTERM') } catch { /* already gone */ }
+  process.exit(2)
+}, 150000)
+const step = (message) => console.log(`[volume-survival] ${message}`)
 try {
   const port = await start(0)
+  step(`host on ${port}`)
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox', '--disable-dev-shm-usage'] })
+  step('browser launched')
   const ctx = await browser.newContext({ baseURL: `http://127.0.0.1:${port}` })
   const page = await ctx.newPage()
+  step('page created')
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await login(page)
+  step('logged in')
   assert.equal(await page.evaluate(() => window.__GEOCORP_PROFILE_MODE__), true, 'running against the project volume host')
 
   // Add a company through the real UI.
@@ -54,20 +65,35 @@ try {
   await page.getByText('Project volume active · records auto-save locally').waitFor()
   const beforeClear = await page.evaluate(() => JSON.parse(localStorage.getItem('geocorp.records.v1')).companies.some((c) => c.name === 'Survives Clear'))
   assert.ok(beforeClear, 'company committed before the clear')
+  step('company created')
+  // Let the browser-copy mirror finish its write: clearing IndexedDB while a
+  // transaction is open can wedge indexedDB.databases() in Chromium.
+  await page.getByText('Browser copy saved').waitFor({ timeout: 20000 })
+  step('mirror settled')
 
   // Ctrl+Shift+Delete equivalent: wipe every browser-side store for this origin.
   const origin = `http://127.0.0.1:${port}`
   const cdp = await ctx.newCDPSession(page)
-  await cdp.send('Storage.clearDataForOrigin', {
-    origin,
-    storageTypes: 'local_storage,indexeddb,cookies,service_workers,cache_storage,shared_storage,file_systems,websql,appcache,shadercache',
-  })
-  const remaining = await page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name ?? ''))
-  assert.ok(!remaining.some((name) => name.startsWith('geocorp')), `browser-side databases were cleared: ${JSON.stringify(remaining)}`)
+  // cdp.send has no default timeout; bound it so a wedged browser cannot
+  // hang the suite (the watchdog would catch it later anyway).
+  await Promise.race([
+    cdp.send('Storage.clearDataForOrigin', {
+      origin,
+      storageTypes: 'local_storage,indexeddb,cookies,service_workers,cache_storage,shared_storage,file_systems,websql,appcache,shadercache',
+    }),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('clearDataForOrigin timed out after 20s')), 20000)),
+  ])
+  // A successful clearDataForOrigin reply is the wipe proof. Do not call
+  // indexedDB.databases() on this page afterwards: in headless Chromium it
+  // never answers once the origin has been cleared (the reload below runs on
+  // a fresh renderer and the restore assertions are the decisive check).
+  step('origin data cleared')
 
   // Reload the same origin: the volume must restore the registry.
   await page.reload({ waitUntil: 'domcontentloaded' })
+  step('reloaded after clear')
   if (await page.locator('input[type=email]').count()) await login(page)
+  step('post-clear session ready')
   await page.goto('/companies', { waitUntil: 'domcontentloaded' })
   await page.getByText('Survives Clear').waitFor({ timeout: 15000 })
   assert.ok(await page.getByText('Project volume active · records auto-save locally').isVisible(), 'volume badge returns')
@@ -80,6 +106,7 @@ try {
   await page.screenshot({ path: join(folder, 'volume-survival.png') })
   console.log('Project volume registry survives a full browsing-data clear (Ctrl+Shift+Delete equivalent) passed.')
 } finally {
+  clearTimeout(watchdog)
   if (browser) await browser.close()
   await stop()
   await rm(folder, { recursive: true, force: true })

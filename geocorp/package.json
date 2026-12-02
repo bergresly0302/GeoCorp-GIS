@@ -5,7 +5,7 @@
   "type": "module",
   "description": "GeoCorp GIS — offline-first company mapping and management (desktop + PWA)",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev-volume.mjs",
     "build": "tsc -b --noEmit && vite build && node scripts/generate-precache.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc --noEmit",
@@ -42,7 +42,9 @@
     "test:image-archives": "node scripts/test-image-archives.mjs",
     "test:classification-ui": "node scripts/test-classification-ui.mjs",
     "test:media-store": "node scripts/test-media-store.mjs",
-    "test:volume-survival": "node scripts/test-volume-survival.mjs"
+    "test:volume-survival": "node scripts/test-volume-survival.mjs",
+    "dev:browser": "vite",
+    "test:volume-dev": "node scripts/test-volume-dev.mjs"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "2.0.10",
