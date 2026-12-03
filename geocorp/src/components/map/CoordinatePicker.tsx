@@ -5,7 +5,8 @@ import type { FeatureCollection, Geometry } from 'geojson'
 import world from 'world-atlas/countries-110m.json'
 import { Icon } from '../ui/Icon'
 import { useT } from '../../lib/i18n'
-import { BASE, MAX_K, MIN_K, defaultView, project, projectionFor, unproject, type Frame, type View } from './geo'
+import { BASE, DEFAULT_CENTER, DEFAULT_K, MAX_K, MIN_K, projectionFor, type Frame, type View } from './geo'
+import type { VectorOverlay } from '../../lib/vectorOverlays'
 
 /**
  * Mini-map coordinate picker used by the registration/edit modal.
@@ -15,21 +16,30 @@ import { BASE, MAX_K, MIN_K, defaultView, project, projectionFor, unproject, typ
  * reachable without typing numbers.
  */
 export function CoordinatePicker({
-  lat, lng, onChange, height = 260,
+  lat, lng, onChange, height = 260, overlays = [], showBaseMap = true,
 }: {
   lat: number | null
   lng: number | null
   onChange: (lat: number, lng: number) => void
   height?: number
+  overlays?: VectorOverlay[]
+  showBaseMap?: boolean
 }) {
   const t = useT()
+  const projection = useMemo(() => projectionFor(BASE.width, BASE.height), [])
+  const project = (latitude: number, longitude: number): [number, number] => projection([longitude, latitude]) ?? [0, 0]
+  const unproject = (x: number, y: number): [number, number] => {
+    const point = projection.invert?.([x, y]) ?? [0, 0]
+    return [point[1], point[0]]
+  }
   const [view, setView] = useState<View>(() => {
     if (lat !== null && lng !== null) {
       const [x, y] = project(lat, lng)
       const k = 22
       return { k, x: BASE.width / 2 - x * k, y: BASE.height / 2 - y * k }
     }
-    return defaultView()
+    const [x, y] = project(...DEFAULT_CENTER)
+    return { k: DEFAULT_K, x: BASE.width / 2 - x * DEFAULT_K, y: BASE.height / 2 - y * DEFAULT_K }
   })
   const [frame, setFrame] = useState<Frame>({ w: BASE.width, h: BASE.height, scale: 1, ox: 0, oy: 0 })
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null)
@@ -59,9 +69,9 @@ export function CoordinatePicker({
   const { land, graticule } = useMemo(() => {
     const topo = world as unknown as { objects: { countries: Parameters<typeof feature>[1] } }
     const fc = feature(topo as never, topo.objects.countries as never) as unknown as FeatureCollection<Geometry>
-    const path = geoPath(projectionFor(BASE.width, BASE.height))
+    const path = geoPath(projection)
     return { land: path(fc) ?? '', graticule: path(geoGraticule10()) ?? '' }
-  }, [])
+  }, [projection])
 
   const measure = (el: HTMLDivElement | null) => {
     if (!el || el === measured.current) return
@@ -120,8 +130,27 @@ export function CoordinatePicker({
         <svg viewBox={`0 0 ${BASE.width} ${BASE.height}`} preserveAspectRatio="xMidYMid slice" className="picker__svg" aria-hidden="true">
           <rect width={BASE.width} height={BASE.height} fill="var(--bg-sunken)" />
           <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-            <path d={graticule} fill="none" stroke="var(--line-subtle)" strokeWidth={0.5 / view.k} />
-            <path d={land} fill="var(--bg-raised)" stroke="var(--line)" strokeWidth={0.8 / view.k} strokeLinejoin="round" />
+            {showBaseMap && <>
+              <path d={graticule} fill="none" stroke="var(--line-subtle)" strokeWidth={0.5 / view.k} />
+              <path d={land} fill="var(--bg-raised)" stroke="var(--line)" strokeWidth={0.8 / view.k} strokeLinejoin="round" />
+            </>}
+            {overlays.filter((overlay) => overlay.visible && overlay.opacity > 0).map((overlay) => {
+              const path = geoPath(projection).pointRadius(3 / view.k)
+              return <g key={overlay.id} opacity={overlay.opacity} pointerEvents="none" data-map-overlay={overlay.id}>
+                {overlay.data.features.map((item, index) => {
+                  const d = path(item)
+                  return d ? <path key={index} d={d} fill={overlay.color ?? '#ffd465'} fillOpacity={0.28} stroke={overlay.color ?? '#ffd465'} strokeWidth={1.5 / view.k} fillRule="evenodd" /> : null
+                })}
+              </g>
+            })}
+            {overlays.filter((overlay) => overlay.visible && overlay.opacity > 0 && overlay.labels).map((overlay) => {
+              const path = geoPath(projection)
+              return <g key={`labels:${overlay.id}`} opacity={overlay.opacity} pointerEvents="none">{overlay.data.features.map((item, index) => {
+                const name = typeof item.properties?.name === 'string' ? item.properties.name : null
+                const center = name ? path.centroid(item) : null
+                return name && center && center.every(Number.isFinite) ? <text key={index} x={center[0] + 4 / view.k} y={center[1] - 4 / view.k} fontSize={12 / view.k} fill="#fff" stroke="#192022" strokeWidth={3 / view.k} paintOrder="stroke">{name}</text> : null
+              })}</g>
+            })}
           </g>
         </svg>
 

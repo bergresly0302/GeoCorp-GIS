@@ -1,11 +1,15 @@
 import { useState } from 'react'
-import { Button, Field, Modal } from './ui/primitives'
+import { Button, Field, Modal, useToast } from './ui/primitives'
 import { Icon } from './ui/Icon'
-import { useT } from '../lib/i18n'
+import { useI18n, useT } from '../lib/i18n'
+import { useStore } from '../lib/store'
 import {
   CUSTOM_FIELD_TYPES,
+  displayFieldLabel,
   fieldTypeMeta,
+  companySectionTitle,
   makeField,
+  optionUsage,
   validateDraft,
   type CustomFieldDef,
   type CustomFieldType,
@@ -37,7 +41,9 @@ export function FieldEditor({
   onSubmit: (draft: FieldDraft) => void
   onDelete?: () => void
 }) {
-  const t = useT()
+  const { t, lang } = useI18n()
+  const toast = useToast()
+  const { formLayout, companies } = useStore()
   const [draft, setDraft] = useState<EditorDraft>(EMPTY)
   const [optionsText, setOptionsText] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -56,6 +62,8 @@ export function FieldEditor({
             required: Boolean(editing.required),
             help: editing.help ?? '',
             options: editing.options ?? [],
+            formWidth: editing.formWidth,
+            formSectionId: editing.formSectionId,
           }
         : EMPTY,
     )
@@ -70,6 +78,7 @@ export function FieldEditor({
   const submit = () => {
     if (!draft.type) {
       setErrors({ type: t('fields.typeRequired') })
+      toast(t('form.errors').replace('{n}', '1'), 'error')
       return
     }
     const options = choice
@@ -77,7 +86,12 @@ export function FieldEditor({
       : []
     const next = validateDraft({ ...draft, type: draft.type, options }, existing, editing?.id)
     setErrors(next)
-    if (Object.keys(next).length) return
+    if (Object.keys(next).length) { toast(t('form.errors').replace('{n}', String(Object.keys(next).length)), 'error'); return }
+    if (editing) {
+      const removed = (editing.options ?? []).filter((option) => !options.some((nextOption) => nextOption.toLowerCase() === option.toLowerCase()))
+      const used = removed.filter((option) => optionUsage(companies, editing, option) > 0)
+      if (used.length && !window.confirm(t('fields.optionsInUse', { list: used.join(', ') }))) return
+    }
     onSubmit({ ...draft, type: draft.type, options })
     onClose()
   }
@@ -174,10 +188,25 @@ export function FieldEditor({
           />
         </Field>
 
+        <div className="form-grid-2">
+          <Field label={t('designer.section')} htmlFor="fe-section">
+            <select id="fe-section" className="select" value={formLayout.sections.some((section) => section.id === draft.formSectionId) ? draft.formSectionId : ''} onChange={(e) => setDraft((d) => ({ ...d, formSectionId: e.target.value || undefined }))}>
+              <option value="">{t('designer.ungrouped')}</option>
+              {formLayout.sections.map((section) => <option key={section.id} value={section.id}>{companySectionTitle(section, lang) || t('designer.untitled')}</option>)}
+            </select>
+          </Field>
+          <Field label={t('designer.width')} htmlFor="fe-width">
+            <select id="fe-width" className="select" value={draft.formWidth ?? 'auto'} onChange={(e) => setDraft((d) => ({ ...d, formWidth: e.target.value as CustomFieldDef['formWidth'] }))}>
+              <option value="auto">{t('designer.widthAuto')}</option><option value="standard">{t('designer.widthStandard')}</option><option value="full">{t('designer.widthFull')}</option>
+            </select>
+          </Field>
+        </div>
+
         <label className="checkbox">
           <input
             type="checkbox"
-            checked={Boolean(draft.required)}
+            checked={editing?.key === 'name' || Boolean(draft.required)}
+            disabled={editing?.key === 'name'}
             onChange={(e) => setDraft((d) => ({ ...d, required: e.target.checked }))}
           />
           {t('field.formRequired')}
@@ -205,9 +234,16 @@ export function FieldEditor({
  * no separate custom-fields section.
  */
 export function FieldListBar({
-  defs, onAdd, onEdit, onRemove, onMove, onToggleHidden,
+  defs, dirty, stale, onApply, onDiscard, onRestore, onDragMove, onToggleRequired, onAdd, onEdit, onRemove, onMove, onToggleHidden,
 }: {
   defs: CustomFieldDef[]
+  dirty: boolean
+  stale: boolean
+  onApply: () => void
+  onDiscard: () => void
+  onRestore: () => void
+  onDragMove: (id: string, target: string) => void
+  onToggleRequired: (id: string, required: boolean) => void
   onAdd: () => void
   onEdit: (def: CustomFieldDef) => void
   onRemove: (def: CustomFieldDef) => void
@@ -216,6 +252,7 @@ export function FieldListBar({
 }) {
   const t = useT()
   const [open, setOpen] = useState(false)
+  const [dragged, setDragged] = useState<string | null>(null)
   const customCount = defs.filter((d) => !d.builtin).length
 
   return (
@@ -228,15 +265,22 @@ export function FieldListBar({
       >
         <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
         {t('fields.title')}
+        {dirty && <span className="field-admin__tag" role="status">{t('designer.unsaved')}</span>}
         <span className="t-2xs">{t('fields.count', { n: defs.length, custom: customCount })}</span>
       </button>
       {open && (
         <div className="field-admin__body">
+          <p className="field-admin__hint t-xs t-muted">{t('fields.draftHint')}</p>
+          {stale && <div className="field-admin__hint banner" data-tone="warning" role="alert">{t('designer.stale')} <Button size="sm" variant="secondary" onClick={onDiscard}>{t('designer.reload')}</Button></div>}
           <ul className="field-admin__list" role="list">
             {defs.map((def, i) => {
-              const name = t(`field.${def.key}`, def.label)
+              const name = displayFieldLabel(def, (key, fallback) => t(key, fallback))
               return (
-                <li key={def.id} data-hidden={def.hidden ? '' : undefined}>
+                <li key={def.id} data-hidden={def.hidden ? '' : undefined}
+                  draggable={!stale} onDragStart={() => setDragged(def.id)} onDragEnd={() => setDragged(null)}
+                  onDragOver={(event) => { if (!stale && dragged) event.preventDefault() }}
+                  onDrop={(event) => { event.preventDefault(); if (!stale && dragged) onDragMove(dragged, def.id); setDragged(null) }}
+                  onKeyDown={(event) => { if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) { event.preventDefault(); onMove(def.id, event.key === 'ArrowUp' ? -1 : 1) } }}>
                   <span className="field-admin__name">
                     <Icon name="sort" size={13} />
                     <span className="t-truncate">{name}</span>
@@ -246,11 +290,12 @@ export function FieldListBar({
                   <span className="field-admin__type">
                     {t(`fieldType.${def.type}`, fieldTypeMeta(def.type).label)}
                   </span>
+                  <label className="field-admin__required"><input type="checkbox" checked={Boolean(def.required) || def.key === 'name'} disabled={def.key === 'name' || stale} onChange={(event) => onToggleRequired(def.id, event.target.checked)} aria-label={t('fields.requiredNamed', { name })} /><span>{t('common.required')}</span></label>
                   <span className="field-admin__actions">
                     <button
                       type="button"
                       aria-label={t('fields.moveUp', { name })}
-                      disabled={i === 0}
+                      disabled={stale || i === 0}
                       onClick={() => onMove(def.id, -1)}
                     >
                       <Icon name="chevronUp" size={13} />
@@ -258,7 +303,7 @@ export function FieldListBar({
                     <button
                       type="button"
                       aria-label={t('fields.moveDown', { name })}
-                      disabled={i === defs.length - 1}
+                      disabled={stale || i === defs.length - 1}
                       onClick={() => onMove(def.id, 1)}
                     >
                       <Icon name="chevronDown" size={13} />
@@ -266,6 +311,7 @@ export function FieldListBar({
                     <button
                       type="button"
                       aria-label={t('fields.edit', { name })}
+                      disabled={stale}
                       onClick={() => onEdit(def)}
                     >
                       <Icon name="edit" size={13} />
@@ -273,6 +319,8 @@ export function FieldListBar({
                     <button
                       type="button"
                       aria-label={t(def.hidden ? 'fields.show' : 'fields.hide', { name })}
+                      disabled={stale || def.key === 'name'}
+                      title={def.key === 'name' ? t('designer.nameRequired') : undefined}
                       onClick={() => onToggleHidden(def.id, !def.hidden)}
                     >
                       <Icon name={def.hidden ? 'eyeOff' : 'eye'} size={13} />
@@ -280,6 +328,8 @@ export function FieldListBar({
                     <button
                       type="button"
                       aria-label={t('fields.remove', { name })}
+                      disabled={stale || def.key === 'name'}
+                      title={def.key === 'name' ? t('designer.nameRequired') : undefined}
                       onClick={() => onRemove(def)}
                     >
                       <Icon name="trash" size={13} />
@@ -290,11 +340,11 @@ export function FieldListBar({
             })}
           </ul>
           <div className="field-admin__foot">
-            <button type="button" className="btn btn--ghost btn--sm" onClick={onAdd}>
-              <Icon name="plus" size={13} />
-              {t('fields.add')}
-            </button>
-            <span className="t-2xs t-subtle">{t('fields.savedNote')}</span>
+            <Button type="button" variant="ghost" size="sm" icon="plus" disabled={stale} onClick={onAdd}>{t('fields.add')}</Button>
+            <Button type="button" variant="ghost" size="sm" disabled={stale} onClick={onRestore}>{t('designer.restore')}</Button>
+            <span className="spacer" />
+            <Button type="button" variant="secondary" size="sm" disabled={!dirty && !stale} onClick={onDiscard}>{t('designer.discard')}</Button>
+            <Button type="button" variant="primary" size="sm" disabled={!dirty || stale} onClick={onApply}>{t('designer.apply')}</Button>
           </div>
         </div>
       )}

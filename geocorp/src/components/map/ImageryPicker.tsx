@@ -1,10 +1,9 @@
 import { Icon } from '../ui/Icon'
 import { useT } from '../../lib/i18n'
-import { pickLayerForKind } from '../../lib/rasterLayers'
 import { CoordinatePicker } from './CoordinatePicker'
 import { TileMap } from './TileMap'
 import { BasemapToggle } from './BasemapToggle'
-import { useRasterLayers } from './useRasterLayers'
+import { useManagedLayers } from './useManagedLayers'
 
 /**
  * Imagery location picker for the company form — the same offline Satellite /
@@ -25,22 +24,24 @@ export function ImageryPicker({
   height?: number
 }) {
   const t = useT()
-  const { layers, activeLayer } = useRasterLayers()
-  const satellite = pickLayerForKind(layers, 'satellite')
-  const terrain = pickLayerForKind(layers, 'terrain')
-  const imagery = layers.find((l) => l.id === activeLayer?.id && (l.kind === 'satellite' || l.kind === 'terrain')) ?? satellite ?? terrain
+  const { referenceRaster, displayedVectors, displayedRasters, drawingStack, worldBaseVisible } = useManagedLayers()
 
   const pick = (latV: number, lngV: number) =>
     onChange(Number(Math.max(-90, Math.min(90, latV)).toFixed(6)), Number(Math.max(-180, Math.min(180, lngV)).toFixed(6)))
 
   /* No imagery pack installed — keep the form usable with the vector picker. */
-  if (!imagery) return <CoordinatePicker lat={lat} lng={lng} onChange={onChange} height={height} />
+  if (!referenceRaster) return <div className="map-overlay-host"><CoordinatePicker lat={lat} lng={lng} onChange={onChange} height={height} overlays={displayedVectors} showBaseMap={worldBaseVisible} /><BasemapToggle className="basemap-toggle--overlay" /></div>
 
   return (
     <div className="picker">
       <div className="picker__map" style={{ height }} onClick={(e) => e.stopPropagation()}>
         <TileMap
-          layer={imagery}
+          layer={referenceRaster}
+          anchorIsBase={false}
+          preserveViewOnLayerChange
+          overlays={displayedVectors}
+          rasterOverlays={displayedRasters}
+          drawingStack={drawingStack}
           companies={[]}
           categories={[]}
           statuses={[]}

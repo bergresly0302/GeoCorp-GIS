@@ -49,14 +49,14 @@ export class ErrorBoundary extends Component<Props, State> {
     const { error } = this.state
     if (!error) return this.props.children
 
-    const message = error.message || 'Unknown error'
+    const message = error.message || translate(currentLang(), 'boundary.unknown')
 
     if (this.props.compact) {
       return (
         <div className="crash crash--compact" role="alert">
           <Icon name="warning" size={15} />
           <div>
-            <div className="t-xs" style={{ fontWeight: 600 }}>{this.props.scope}</div>
+            <div className="t-xs" style={{ fontWeight: 600 }}>{translate(currentLang(), this.props.scope)}</div>
             <code className="crash__message">{message}</code>
             <button className="crash__retry" onClick={this.reset}>{translate(currentLang(), 'boundary.retry', undefined, 'Try again')}</button>
           </div>
@@ -68,15 +68,15 @@ export class ErrorBoundary extends Component<Props, State> {
       <div className="crash" role="alert">
         <span className="crash__icon"><Icon name="warning" size={20} /></span>
         <div style={{ minWidth: 0 }}>
-          <div className="t-sm" style={{ fontWeight: 620 }}>{this.props.scope}</div>
+          <div className="t-sm" style={{ fontWeight: 620 }}>{translate(currentLang(), this.props.scope)}</div>
           <p className="t-xs t-muted" style={{ marginTop: 3 }}>
-            The rest of the app is still usable. Nothing was lost — your records are stored locally.
+            {translate(currentLang(), 'boundary.safe')}
           </p>
           <code className="crash__message">{message}</code>
           <div className="row" style={{ gap: 'var(--sp-2)', marginTop: 'var(--sp-3)' }}>
             <Button size="sm" variant="primary" icon="refresh" onClick={this.reset}>{translate(currentLang(), 'boundary.retry', undefined, 'Try again')}</Button>
             <Button size="sm" variant="ghost" icon="dashboard" onClick={() => { window.location.href = '/' }}>
-              Back to dashboard
+              {translate(currentLang(), 'action.backToDashboard')}
             </Button>
           </div>
         </div>

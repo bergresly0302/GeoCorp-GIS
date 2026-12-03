@@ -3,12 +3,17 @@ import clsx from 'clsx'
 import { Icon } from '../ui/Icon'
 import { MapPopup } from './MapPopup'
 import { initialOf, markerColor } from './geo'
-import { getTileBytes, setActiveRasterId, type RasterLayer } from '../../lib/rasterLayers'
+import { getTileBytes, type RasterLayer } from '../../lib/rasterLayers'
 import { GcpPins } from './GcpPins'
 import { lngLatToWebMercator, type ControlPoint } from '../../lib/georef'
 import type { Category, Company, StatusDef } from '../../lib/types'
 import { useT } from '../../lib/i18n'
 import { categoryLabel } from '../../lib/categoryLabels'
+import { drawVectorOverlays, type VectorOverlay } from '../../lib/vectorOverlays'
+import { rasterZoomBounds } from '../../lib/mapZoom'
+import type { RasterOverlay } from './useRasterOverlays'
+import { paintIndependentMap, paintLayerStack, rasterTileWindow, type DrawingLayer } from '../../lib/rasterStack'
+import { fitMercatorBounds, type LayerFocus } from '../../lib/layerExtent'
 
 /**
  * Google-Maps-style offline raster engine.
@@ -69,12 +74,25 @@ interface Props {
    */
   variant?: 'full' | 'preview' | 'compact'
   focusToken?: number
+  layerFocus?: LayerFocus | null
   suppressPopup?: boolean
   onDetails?: (id: string) => void
   onEdit?: (company: Company) => void
   canEdit?: boolean
   /** Extra in-map controls rendered in the top-right stack, after the reset/target button. */
   controls?: React.ReactNode
+  /** Imported WGS84 vector maps composited above the raster basemap. */
+  overlays?: VectorOverlay[]
+  /** Other raster sources stacked over the selected base, from bottom to top. */
+  rasterOverlays?: RasterOverlay[]
+  drawingStack?: DrawingLayer[]
+  baseInStack?: boolean
+  /** False when a raster is used only to establish a shared coordinate grid. */
+  anchorIsBase?: boolean
+  /** Draw the selected background separately from all enabled overlays. */
+  independentBackground?: boolean
+  /** Keep the same center and zoom when the background changes. */
+  preserveViewOnLayerChange?: boolean
   /** A single location pin (e.g. the form's chosen coordinate), screen-projected. */
   pin?: { lat: number; lng: number } | null
   /** Control points captured on the canvas (persisted by the caller). */
@@ -86,9 +104,10 @@ interface Props {
 
 export function TileMap({
   layer, companies, categories, statuses, selectedId, onSelect, labels,
-  showMarkers = true, height = 560, variant = 'full', focusToken = 0,
+  showMarkers = true, height = 560, variant = 'full', focusToken = 0, layerFocus = null,
   suppressPopup = false, onDetails, onEdit, canEdit = true,
-  controlPoints = [], captureMode = false, onCapture, pin = null, controls,
+  controlPoints = [], captureMode = false, onCapture, pin = null, controls, overlays, rasterOverlays, drawingStack, baseInStack = true, anchorIsBase = true,
+  independentBackground = false, preserveViewOnLayerChange = false,
 }: Props) {
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
@@ -103,20 +122,24 @@ export function TileMap({
   const pinch = useRef<{ dist: number; mid: { x: number; y: number }; zoom: number; camX: number; camY: number } | null>(null)
   const tileCache = useRef(new Map<string, HTMLImageElement>())
   const tileQueue = useRef(new Set<string>())
-  const layerIdRef = useRef(layer.id)
+  const tileMissing = useRef(new Set<string>())
+  const generation = useRef(0)
 
   /* Fresh camera + caches when the layer *changes* (by id — a mere object-identity
      refresh from the layer list must not clobber the user's pan/zoom). */
   /* StrictMode re-invokes effects on mount — apply the default camera only when
      the layer actually changed, so the re-run can't clobber a focus request. */
-  const appliedLayerRef = useRef<string | null>(null)
+  const appliedLayerRef = useRef<{ id: string; packageId?: string } | null>(null)
   useEffect(() => {
-    layerIdRef.current = layer.id
+    generation.current += 1
     tileCache.current.clear()
     tileQueue.current.clear()
-    if (appliedLayerRef.current !== layer.id) {
-      appliedLayerRef.current = layer.id
-      setView(viewFor(layer))
+    tileMissing.current.clear()
+    if (appliedLayerRef.current?.id !== layer.id) {
+      const previousLayer = appliedLayerRef.current
+      const samePackage = Boolean(layer.packageId && previousLayer?.packageId === layer.packageId)
+      appliedLayerRef.current = { id: layer.id, packageId: layer.packageId }
+      if (!samePackage && (!preserveViewOnLayerChange || !previousLayer)) setView(viewFor(layer))
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [layer.id])
@@ -135,7 +158,15 @@ export function TileMap({
     return () => ro.disconnect()
   }, [height])
 
-  const zoomBounds = useMemo(() => ({ min: layer.minZoom, max: Math.min(layer.maxZoom + 3, 14) }), [layer.maxZoom, layer.minZoom])
+  // Source zooms above 21 remain reachable, subject to numeric safety.
+  const baseSetting = rasterOverlays?.find((item) => item.layer.id === layer.id)
+  const baseVisible = anchorIsBase && (independentBackground || (baseInStack && (baseSetting?.visible ?? true)))
+  const baseOpacity = independentBackground ? 1 : baseSetting?.opacity ?? 1
+  const visibleRasters = useMemo(() => (rasterOverlays ?? []).filter((item) => item.visible && item.opacity > 0 && (independentBackground || !anchorIsBase || item.layer.id !== layer.id)), [rasterOverlays, layer.id, anchorIsBase, independentBackground])
+  const zoomBounds = useMemo(() => {
+    const shown = [...(baseVisible && baseOpacity > 0 ? [layer] : []), ...visibleRasters.map((item) => item.layer)]
+    return rasterZoomBounds(shown.length ? Math.min(...shown.map((item) => item.minZoom)) : 0, shown.length ? Math.max(...shown.map((item) => item.maxZoom)) : layer.maxZoom)
+  }, [layer, visibleRasters, baseVisible, baseOpacity])
 
   const toScreen = useCallback(
     (lng: number, lat: number, v: View = view): [number, number] => {
@@ -174,7 +205,7 @@ export function TileMap({
     const top = view.camY - size.h / 2
 
     /* Coverage rectangle (packs carry bounds metadata) */
-    if (layer.bounds) {
+    if (baseVisible && baseOpacity > 0 && layer.bounds) {
       const [lon0, lat0, lon1, lat1] = layer.bounds
       const x0 = lngToWorldX(lon0, view.zoom) - left
       const y0 = latToWorldY(lat1, view.zoom) - top
@@ -187,58 +218,82 @@ export function TileMap({
       ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1)
     }
 
-    /* Tiles — fetched for the nearest discrete zoom, overscaled smoothly */
-    const tileZoom = clamp(Math.round(view.zoom), layer.minZoom, layer.maxZoom)
-    const tileScale = Math.pow(2, view.zoom - tileZoom)
-    const tilePx = TILE * tileScale
-    const n = Math.pow(2, tileZoom)
-    const tx0 = Math.floor(left / tilePx)
-    const tx1 = Math.floor((left + size.w - 1) / tilePx)
-    const ty0 = Math.floor(top / tilePx)
-    const ty1 = Math.floor((top + size.h - 1) / tilePx)
-
-    for (let ty = ty0; ty <= ty1; ty++) {
-      for (let tx = tx0; tx <= tx1; tx++) {
-        if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue
-        const key = `${layer.id}:${tileZoom}/${tx}/${ty}`
-        const img = tileCache.current.get(key)
-        const dx = tx * tilePx - left
-        const dy = ty * tilePx - top
-        if (img) {
-          tileCache.current.delete(key)
-          tileCache.current.set(key, img) /* LRU touch */
-          ctx.imageSmoothingEnabled = true
-          ctx.imageSmoothingQuality = 'high'
-          ctx.drawImage(img, dx, dy, tilePx, tilePx)
-        } else {
-          /* Shimmer placeholder */
-          ctx.fillStyle = '#16202c'
-          ctx.fillRect(dx, dy, tilePx, tilePx)
-          if (!tileQueue.current.has(key)) {
-            tileQueue.current.add(key)
-            void getTileBytes(layer, tileZoom, tx, ty).then((bytes) => {
-              tileQueue.current.delete(key)
-              if (!bytes || layerIdRef.current !== layer.id) return
-              const isPng = bytes.length > 3 && bytes[0] === 0x89 && bytes[1] === 0x50
-              const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: isPng ? 'image/png' : 'image/jpeg' })
-              const url = URL.createObjectURL(blob)
-              const image = new Image()
-              image.onload = () => {
-                URL.revokeObjectURL(url)
-                const cache = tileCache.current
-                cache.set(key, image)
-                /* Bound the cache: drop oldest beyond 420 tiles */
-                while (cache.size > 420) cache.delete(cache.keys().next().value as string)
-                setTilesVersion((v) => v + 1)
-              }
-              image.src = url
-            })
+    /* Every source uses its own native tile zoom on the shared Mercator grid.
+       Missing overlay tiles stay transparent, never covering lower layers. */
+    const drawRaster = (source: RasterLayer, opacity: number, isBase: boolean) => {
+      // A high-minzoom source has no overview tiles. Avoid enumerating its
+      // potentially enormous number of tiles when zoomed out below that level.
+      const window = rasterTileWindow(source, view.zoom, left, top, size.w, size.h)
+      if (!window) return
+      const { zoom: tileZoom, pixelSize: tilePx, minX: tx0, maxX: tx1, minY: ty0, maxY: ty1 } = window
+      ctx.save()
+      ctx.globalAlpha = opacity
+      for (let ty = ty0; ty <= ty1; ty++) {
+        for (let tx = tx0; tx <= tx1; tx++) {
+          const key = `${source.id}:${tileZoom}/${tx}/${ty}`
+          const img = tileCache.current.get(key)
+          const dx = tx * tilePx - left
+          const dy = ty * tilePx - top
+          if (img) {
+            tileCache.current.delete(key)
+            tileCache.current.set(key, img)
+            ctx.imageSmoothingEnabled = true
+            ctx.imageSmoothingQuality = 'high'
+            ctx.drawImage(img, dx, dy, tilePx, tilePx)
+          } else {
+            if (isBase) { ctx.fillStyle = '#16202c'; ctx.fillRect(dx, dy, tilePx, tilePx) }
+            if (!tileQueue.current.has(key) && !tileMissing.current.has(key)) {
+              tileQueue.current.add(key)
+              const requestedGeneration = generation.current
+              void getTileBytes(source, tileZoom, tx, ty).then((bytes) => {
+                if (requestedGeneration !== generation.current) return
+                if (!bytes) {
+                  tileQueue.current.delete(key)
+                  tileMissing.current.add(key)
+                  if (tileMissing.current.size > 5000) tileMissing.current.delete(tileMissing.current.values().next().value as string)
+                  return
+                }
+                const isPng = bytes.length > 3 && bytes[0] === 0x89 && bytes[1] === 0x50
+                const isWebp = bytes.length > 11 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45
+                const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: isPng ? 'image/png' : isWebp ? 'image/webp' : 'image/jpeg' })
+                const url = URL.createObjectURL(blob)
+                const image = new Image()
+                image.onload = () => {
+                  URL.revokeObjectURL(url)
+                  if (requestedGeneration !== generation.current) return
+                  tileQueue.current.delete(key)
+                  const cache = tileCache.current
+                  cache.set(key, image)
+                  while (cache.size > 420) cache.delete(cache.keys().next().value as string)
+                  setTilesVersion((v) => v + 1)
+                }
+                image.onerror = () => { URL.revokeObjectURL(url); if (requestedGeneration === generation.current) { tileQueue.current.delete(key); tileMissing.current.add(key) } }
+                image.src = url
+              }).catch(() => {
+                if (requestedGeneration === generation.current) { tileQueue.current.delete(key); tileMissing.current.add(key) }
+              })
+            }
           }
         }
       }
+      ctx.restore()
+    }
+    const projectOverlay = (lng: number, lat: number): [number, number] => [lngToWorldX(lng, view.zoom) - left, latToWorldY(lat, view.zoom) - top]
+    const paintRaster = (item: RasterOverlay) => drawRaster(item.layer, item.opacity, false)
+    const paintVector = (item: VectorOverlay) => drawVectorOverlays(ctx, [item], projectOverlay, worldSize(view.zoom), 'geometry')
+    const paintLabels = (items: VectorOverlay[]) => drawVectorOverlays(ctx, items, projectOverlay, worldSize(view.zoom), 'labels')
+    if (drawingStack && independentBackground && baseVisible) {
+      paintIndependentMap(layer, drawingStack, (background) => drawRaster(background, 1, true), paintRaster, paintVector, paintLabels)
+    } else if (drawingStack) {
+      if (baseVisible && baseOpacity > 0) drawRaster(layer, baseOpacity, true)
+      paintLayerStack(drawingStack, anchorIsBase ? layer.id : null, paintRaster, paintVector, paintLabels)
+    } else {
+      if (baseVisible && baseOpacity > 0) drawRaster(layer, baseOpacity, true)
+      visibleRasters.forEach(({ layer: source, opacity }) => drawRaster(source, opacity, false))
+      if (overlays?.length) drawVectorOverlays(ctx, overlays, projectOverlay, worldSize(view.zoom))
     }
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [size, view, layer, tilesVersion])
+  }, [size, view, layer, tilesVersion, overlays, visibleRasters, baseVisible, baseOpacity, drawingStack, anchorIsBase, independentBackground])
 
   /* ------------------------------ Markers ------------------------------- */
   const located = useMemo(
@@ -295,6 +350,13 @@ export function TileMap({
       return { camX: lngToWorldX(lng, z), camY: latToWorldY(lat, z), zoom: z }
     })
   }, [layer.maxZoom, zoomBounds])
+
+  const lastLayerFocus = useRef(0)
+  useEffect(() => {
+    if (!layerFocus || layerFocus.token === lastLayerFocus.current) return
+    lastLayerFocus.current = layerFocus.token
+    setView(fitMercatorBounds(layerFocus.bounds, size.w, size.h, layerFocus.minZoom ?? 0, (layerFocus.maxZoom ?? 19) + 3))
+  }, [layerFocus, size.w, size.h])
 
   /* useRef(0): a mount-time focusToken must not be swallowed */
   const lastFocus = useRef(0)
@@ -576,7 +638,7 @@ export function TileMap({
               <path d="M12 5.5 14.2 12 12 10.6 9.8 12 12 5.5Z" fill="currentColor" stroke="none" />
               <path d="M12 18.5 9.8 12 12 13.4l2.2-1.4-2.2 6.5Z" fill="currentColor" opacity="0.35" stroke="none" />
             </svg>
-            <span className="t-2xs">N</span>
+            <span className="t-2xs">{t('map.northShort')}</span>
           </div>
 
           <div className="map-scale" aria-hidden="true">
@@ -597,6 +659,7 @@ export function TileMap({
           <div className="map-readout" aria-live="off" dir="ltr">
             <span className="t-2xs t-subtle">{t('map.zoomLabel', 'Zoom')}</span>
             <span className="t-num" style={{ fontWeight: 620 }}>{view.zoom.toFixed(1)}</span>
+            {baseVisible && baseOpacity > 0 && <span className="t-2xs t-subtle">{' '}· {t('map.nativeTileZoom', 'Max source tile zoom')} {layer.maxZoom}{view.zoom > layer.maxZoom ? ` · ${t('map.overscaled', 'Magnified, no additional source detail')}` : ''}</span>}
             <span className="t-2xs t-subtle">
               {' '}· {cursor
                 ? `${t('map.lat', 'Lat')} ${cursor.lat.toFixed(4)} | ${t('map.lng', 'Lng')} ${cursor.lng.toFixed(4)}`
@@ -607,16 +670,11 @@ export function TileMap({
           <div className="map-basemap-badge" role="note">
             <Icon name="layers" size={12} />
             <span className="t-xs">{layer.name}</span>
-            <button type="button" className="map-basemap-badge__clear"
-              aria-label={t('map.useBundled', 'Use the built-in map')}
-              title={t('map.useBundled', 'Use the built-in map')}
-              onClick={() => setActiveRasterId(null)}>
-              <Icon name="x" size={11} />
-            </button>
+
           </div>
 
           </>)}
-          <div className="map-attribution" aria-hidden="true">{layer.attribution}</div>
+          <div className="map-attribution">{[...new Set([...(baseVisible && baseOpacity > 0 ? [layer.attribution] : []), ...visibleRasters.map((item) => item.layer.attribution)].filter(Boolean))].join(' · ')}</div>
         </>
       )}
     </div>

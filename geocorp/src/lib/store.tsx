@@ -1,3 +1,6 @@
+import { renameImportedImages, type ImageNaming } from './dataExchange'
+import { getMedia, isMediaStored, mediaRef, mediaRefId, referencedMediaIds, releaseUnusedMedia, rememberMedia, trackMedia } from './mediaStore'
+import { documentBytes, documentTotalBytes, MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, MAX_DOCUMENT_TOTAL } from './documents'
 import {
   createContext,
   useCallback,
@@ -9,22 +12,23 @@ import {
   type ReactNode,
 } from 'react'
 import type { AttachedFile, Category, Company, FormDef } from './types'
-import { companies as seedCompanies, seedForm, syncQueue as seedQueue, categories as TAXONOMY_CATEGORIES, statuses as TAXONOMY_STATUSES } from './seed'
+import { companies as seedCompanies, seedForm, categories as TAXONOMY_CATEGORIES, statuses as TAXONOMY_STATUSES } from './seed'
 import { useToast } from '../components/ui/primitives'
 import { normalizeCompany, registerCategoryId, unregisterCategoryId } from './normalize'
 import { markCategoryCustomized, unmarkCategoryCustomized } from './categoryLabels'
 import {
   SEED_FIELD_DEFS,
+  mergeFieldDesign,
   moveField,
   type CustomFieldDef,
+  type CompanyFormSection,
   type FieldDraft,
   makeField,
   withOption,
   withoutOption,
 } from './customFields'
 import {
-  DEFAULT_ACTOR,
-  SEEDED_ROLES,
+  SEEDED_ROLES, PERMISSION_CODES,
   canAny,
   permissionsFor,
   type Actor,
@@ -35,9 +39,13 @@ import {
   approveAccount,
   countPendingAccounts,
   rejectAccount,
+  getSession, subscribeSession,
   subscribeAccounts,
 } from './auth'
 import { currentLang, translate } from './i18n'
+import { DEFAULT_INTERFACE_DESIGN, normalizeInterfaceDesign, type InterfaceDesign } from './interfaceDesign'
+import { appendLocalAudit, type LocalAuditAction, type LocalAuditEvent } from './localAudit'
+import { parseFormVersions, validForm, type FormVersionSnapshot, type FormVersionResult } from './formVersions'
 
 const tx = (key: string, fallback: string, vars?: Record<string, string | number>) =>
   translate(currentLang(), key, vars, fallback)
@@ -58,6 +66,7 @@ export interface FormLayout {
   showRequired: boolean
   /** Show the helper hint under each field when one is defined. */
   showHints: boolean
+  sections: CompanyFormSection[]
 }
 
 /** App-wide customization — every element reads these through CSS custom properties. */
@@ -78,11 +87,12 @@ interface Prefs {
   density: 'comfortable' | 'compact'
   formLayout: FormLayout
   appearance: AppearanceSettings
+  interfaceDesign: InterfaceDesign
 }
 
 export const DEFAULT_FORM_LAYOUT: FormLayout = {
   columns: 1, fieldSize: 'md', spacing: 'comfortable', labelPosition: 'top',
-  fieldOrder: 'builder', showRequired: true, showHints: true,
+  fieldOrder: 'builder', showRequired: true, showHints: true, sections: [],
 }
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   accent: 'teal', radius: 'default', uiscale: 'md', motion: 'full', elevation: 'default',
@@ -90,18 +100,10 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
 }
 
 const PREFS_KEY = 'geocorp.prefs.v1'
-const ACTOR_KEY = 'geocorp.actor.v1'
-
-/** The signed-in identity survives reloads, like a real session. */
+/** The actor always comes from the validated signed-in session, never a role preview. */
 function readActor(): Actor {
-  try {
-    const raw = localStorage.getItem(ACTOR_KEY)
-    if (!raw) return DEFAULT_ACTOR
-    const parsed = JSON.parse(raw) as Partial<Actor>
-    return { ...DEFAULT_ACTOR, ...parsed }
-  } catch {
-    return DEFAULT_ACTOR
-  }
+  const session = getSession()
+  return session ? { name: session.name, email: session.email, roleId: session.roleId } : { name: '', email: '', roleId: '' }
 }
 const DATA_KEY = 'geocorp.records.v1'
 const defaultPrefs: Prefs = {
@@ -110,6 +112,7 @@ const defaultPrefs: Prefs = {
   density: 'comfortable',
   formLayout: DEFAULT_FORM_LAYOUT,
   appearance: DEFAULT_APPEARANCE,
+  interfaceDesign: DEFAULT_INTERFACE_DESIGN,
 }
 
 function readPrefs(): Prefs {
@@ -121,8 +124,9 @@ function readPrefs(): Prefs {
     return {
       ...defaultPrefs,
       ...parsed,
-      formLayout: { ...DEFAULT_FORM_LAYOUT, ...(parsed.formLayout ?? {}) },
+      formLayout: { ...DEFAULT_FORM_LAYOUT, ...(parsed.formLayout ?? {}), sections: Array.isArray(parsed.formLayout?.sections) ? parsed.formLayout.sections.filter((s) => s && typeof s.id === 'string' && typeof s.titleEn === 'string' && typeof s.titleAr === 'string') : [] },
       appearance: { ...DEFAULT_APPEARANCE, ...(parsed.appearance ?? {}) },
+      interfaceDesign: normalizeInterfaceDesign(parsed.interfaceDesign),
     }
   } catch {
     return defaultPrefs
@@ -160,6 +164,18 @@ function readFields(): CustomFieldDef[] {
 const STATUS_IDS = new Set(TAXONOMY_STATUSES.map((s) => s.id))
 
 const CAT_KEY = 'geocorp.categories.v1'
+type CategorySaveResult = { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' | 'inUse' }
+const categoryData = (items: Category[]) => items.map(({ count: _count, ...item }) => item)
+function validCategories(value: unknown): value is Category[] {
+  if (!Array.isArray(value) || !value.length) return false
+  const ids = new Set<string>()
+  for (const cat of value) {
+    if (!cat || typeof cat.id !== 'string' || !cat.id || ids.has(cat.id) || typeof cat.name !== 'string' || !cat.name.trim() || typeof cat.color !== 'string' || typeof cat.icon !== 'string' || (cat.description !== undefined && typeof cat.description !== 'string')) return false
+    ids.add(cat.id)
+  }
+  return true
+}
+
 
 /**
  * The user's category list. Stored as the full list (not a diff) so a category
@@ -172,12 +188,8 @@ function readCategories(): Category[] {
     const raw = localStorage.getItem(CAT_KEY)
     if (!raw) return TAXONOMY_CATEGORIES
     const parsed = JSON.parse(raw) as Category[]
-    if (!Array.isArray(parsed) || !parsed.length) return TAXONOMY_CATEGORIES
-    const clean = parsed.filter(
-      (c) => c && typeof c.id === 'string' && typeof c.name === 'string'
-        && typeof c.color === 'string' && typeof c.icon === 'string',
-    )
-    if (!clean.length) return TAXONOMY_CATEGORIES
+    if (!validCategories(parsed)) return TAXONOMY_CATEGORIES
+    const clean = parsed
     for (const c of clean) {
       registerCategoryId(c.id)
       const seed = TAXONOMY_CATEGORIES.find((s) => s.id === c.id)
@@ -191,21 +203,64 @@ function readCategories(): Category[] {
   }
 }
 
-function readData(): { companies: Company[]; form: FormDef } | null {
+function readData(): { companies: Company[]; form: FormDef; formVersions: unknown } | null {
   try {
     const raw = localStorage.getItem(DATA_KEY)
     if (!raw) return null
-    const parsed = JSON.parse(raw) as { companies?: Company[]; form?: FormDef }
-    if (!parsed.companies?.length || !parsed.form) return null
+    const parsed = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
+    if (!Array.isArray(parsed.companies) || !validForm(parsed.form)) return null
     /* Older builds (and hand-edited storage) may hold rows the current model
        cannot render — normalise before anything reads them. */
     return {
       companies: parsed.companies.map((c, i) => normalizeCompany(c, c?.id ?? `c-stored-${i}`)),
       form: parsed.form,
+      formVersions: parsed.formVersions === undefined ? [] : parsed.formVersions,
     }
   } catch {
     return null
   }
+}
+
+/* --------------------- Media-backed photo persistence ----------------------
+   Photo bytes live outside the registry JSON (see lib/mediaStore.ts), so the
+   number of photos is not bounded by browser quotas or the profile's
+   per-value cap. Saves write `geocorp-media://<id>` references for images
+   whose bytes are already stored; everything else stays inline exactly as
+   before, so small registries and older data behave unchanged. */
+
+/** Photos whose bytes are confirmed in a media store persist as references. */
+function stubCompanies(companies: Company[]): Company[] {
+  let changed = false
+  const out = companies.map((company) => {
+    const photos = company.photos.map((photo) =>
+      photo.src.startsWith('data:') && isMediaStored(photo.id) ? { ...photo, src: mediaRef(photo.id) } : photo)
+    const logo = company.logo && company.logo.src.startsWith('data:') && isMediaStored(company.logo.id)
+      ? { ...company.logo, src: mediaRef(company.logo.id) }
+      : company.logo
+    if (logo === company.logo && photos.every((photo, index) => photo === company.photos[index])) return company
+    changed = true
+    return { ...company, photos, logo }
+  })
+  return changed ? out : companies
+}
+
+const serializeRegistry = (companies: Company[], form: FormDef, formVersions: unknown): string =>
+  JSON.stringify({ companies: stubCompanies(companies), form, formVersions })
+
+const mediaCanonicalSrc = (src: string) => (src.startsWith('data:') || mediaRefId(src) !== null ? '<media>' : src)
+
+/**
+ * Same-tab divergence check that ignores whether photo bytes are inline or
+ * referenced: migrating an image into the media store is not a foreign write.
+ * Any real foreign change still alters the exact token string checked first.
+ */
+function registryCompaniesEqual(stored: Company[] | undefined, current: Company[]): boolean {
+  const canonical = (list: Company[] | undefined) => JSON.stringify((list ?? []).map((company) => ({
+    ...company,
+    photos: company.photos.map((photo) => ({ ...photo, src: mediaCanonicalSrc(photo.src) })),
+    logo: company.logo ? { ...company.logo, src: mediaCanonicalSrc(company.logo.src) } : company.logo,
+  })))
+  return canonical(stored) === canonical(current)
 }
 
 /* -------------------------------- Store API ------------------------------- */
@@ -222,16 +277,23 @@ interface Store {
   setFormLayout: (patch: Partial<FormLayout>) => void
   appearance: AppearanceSettings
   setAppearance: (patch: Partial<AppearanceSettings>) => void
+  interfaceDesign: InterfaceDesign
+  applyInterfaceDesign: (design: InterfaceDesign) => { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' }
 
   /* connectivity */
   online: boolean
   setOnline: (v: boolean) => void
   syncing: boolean
   lastSyncAt: string | null
+  registrySaveStatus: 'saved' | 'failed' | 'conflict'
+  retryRegistrySave: () => void
 
   /* data */
   companies: Company[]
   updateCompany: (id: string, patch: Partial<Company>) => void
+  commitCompanyImport: (operations: CompanyImportOperation[], expected: Company[]) => ImportCommitResult
+  saveCompanyForm: (input: Partial<Company>, expected?: { id: string; snapshot: string }) => CompanySaveResult
+  saveCompanyDocuments: (id: string, change: { add: AttachedFile } | { removeId: string }) => boolean
   addPhoto: (id: string, photo: AttachedFile) => void
   removePhoto: (id: string, photoId: string) => void
   createCompany: (input: Partial<Company>, opts?: { silent?: boolean }) => Company
@@ -239,34 +301,34 @@ interface Store {
   restoreCompanies: (snapshot: Company[]) => void
   archiveCompany: (id: string) => void
   restoreCompany: (id: string) => void
+  commitArchiveAction: (targets: { id: string; snapshot: string }[], mode: 'delete' | 'restore') => ArchiveActionResult
   duplicateCompany: (id: string) => void
   categories: Category[]
-  addCategory: (draft: { name: string; description?: string; color: string; icon: Category['icon'] }) => Category
-  updateCategory: (id: string, patch: Partial<Pick<Category, 'name' | 'description' | 'color' | 'icon'>>) => void
-  /** Returns false (and changes nothing) while any record references the category. */
-  removeCategory: (id: string) => boolean
+  /** Saves all category changes as one checked write, or leaves them unchanged. */
+  saveCategories: (next: Category[], expected: Category[]) => CategorySaveResult
   pendingCount: number
   conflictCount: number
 
   /* forms */
   form: FormDef
-  setForm: (f: FormDef) => void
+  formVersions: FormVersionSnapshot[] | null
+  publishForm: (draft: FormDef) => FormVersionResult
+  restoreFormVersion: (version: number) => FormVersionResult
 
   /* company fields — one ordered definition list drives every screen */
   fieldDefs: CustomFieldDef[]
-  addField: (draft: FieldDraft) => CustomFieldDef
+  addField: (draft: FieldDraft) => void
   updateField: (id: string, patch: Partial<CustomFieldDef>) => void
   removeField: (id: string) => void
   reorderField: (id: string, delta: number) => void
   addOption: (fieldId: string, option: string) => void
   removeOption: (fieldId: string, option: string) => void
   setFieldHidden: (id: string, hidden: boolean) => void
+  applyFieldDesign: (draft: CustomFieldDef[]) => void
+  applyFieldDraft: (baseline: CustomFieldDef[], draft: CustomFieldDef[]) => FieldDraftResult
 
   /* access control */
   actor: Actor
-  /** Apply a signed-in identity (name/email/role) from the auth session. */
-  applyActor: (actor: Actor) => void
-  setActorRole: (roleId: string) => Promise<void>
   roles: RoleDef[]
   setRolePermissions: (roleId: string, permissions: PermissionCode[]) => void
   can: (code: PermissionCode) => boolean
@@ -278,12 +340,20 @@ interface Store {
   /* notifications */
   notifications: NotificationItem[]
   markAllRead: () => void
+  clearNotification: (id: string) => void
   pushNotification: (n: { title: string; body: string; action?: NotificationAction; audience?: 'admin' }) => void
   /** Pending self-registration accounts awaiting administrator review. */
   pendingUsers: number
   /** Approve or reject a pending registration; keeps bell notifications in step. */
   reviewAccount: (accountId: string, decision: 'approve' | 'reject') => { ok: boolean; name?: string }
 }
+
+export type CompanyImportOperation = ({ kind: 'create'; input: Partial<Company> } | { kind: 'update'; id: string; input: Partial<Company> }) & { importedPhotoIds?: string[]; naming?: ImageNaming }
+export type ImportCommitResult = { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' | 'naming' }
+
+export type FieldDraftResult = { ok: true; fields: CustomFieldDef[] } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
+export type ArchiveActionResult = { ok: true; count: number } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
+export type CompanySaveResult = { ok: true; company: Company } | { ok: false; reason: 'denied' | 'stale' | 'storage' | 'invalid' }
 
 export type NotificationAction =
   | { kind: 'account-approval'; accountId: string; name: string; email: string; roleId: string }
@@ -302,6 +372,20 @@ export interface NotificationItem {
 }
 
 const NOTIFICATIONS_KEY = 'geocorp.notifications.v1'
+const ROLES_KEY = 'geocorp.rolePermissions.v1'
+
+function readRoles(): RoleDef[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(ROLES_KEY) || '{}')
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return SEEDED_ROLES
+    const values = stored as Record<string, unknown>
+    return SEEDED_ROLES.map((role) => {
+      const saved = values[role.id]
+      return Array.isArray(saved) && saved.every((code) => typeof code === 'string' && PERMISSION_CODES.includes(code as PermissionCode))
+        ? { ...role, permissions: [...new Set(saved)] as PermissionCode[] } : role
+    })
+  } catch { return SEEDED_ROLES }
+}
 
 const StoreCtx = createContext<Store | null>(null)
 
@@ -311,43 +395,212 @@ export const useStore = () => {
   return ctx
 }
 
+/** Construct the same normalized company for regular imports and confirmed form saves. */
+function makeCompany(input: Partial<Company>, actorSnapshot: Actor, id: string): Company {
+  return normalizeCompany({
+      id,
+      name: input.name || 'Untitled company',
+      categoryId: input.categoryId || 'technology',
+      statusId: input.statusId || 'active',
+      country: input.country || '',
+      region: input.region || '',
+      city: input.city || '',
+      address: input.address || '',
+      lat: input.lat ?? null,
+      lng: input.lng ?? null,
+      phone: input.phone || '',
+      email: input.email || '',
+      website: input.website || '',
+      employees: input.employees ?? 0,
+      revenue: input.revenue ?? 0,
+      description: input.description || '',
+      tags: input.tags || [],
+      contacts: input.contacts || [],
+      formVersion: 3,
+      syncState: 'pending',
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      createdBy: actorSnapshot.name,
+      healthScore: 60,
+      photos: input.photos ?? [],
+      primaryPhotoId: input.primaryPhotoId ?? null,
+      documents: input.documents ?? [],
+      recordVersion: 1,
+      customFields: input.customFields ?? {},
+      summary: input.summary || '',
+      governorate: input.governorate || '',
+      port: input.port || '',
+      ipAddress: input.ipAddress || '',
+      username: input.username || '',
+      password: input.password || '',
+      importance: input.importance || '',
+      type: input.type || '',
+      note: input.note || '',
+      number: input.number || '',
+      serialNumber: input.serialNumber || '',
+      registerCode: input.registerCode || '',
+      logo: input.logo ?? null,
+    }, id)
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const toast = useToast()
   const [prefs, setPrefs] = useState<Prefs>(readPrefs)
+  const prefsRef = useRef(prefs)
+  prefsRef.current = prefs
+  const prefsToken = useRef<string | null | undefined>(undefined)
+  const prefsBlocked = useRef(false)
+  if (prefsToken.current === undefined && !prefsBlocked.current) {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY)
+      prefsToken.current = raw
+      if (raw !== null) {
+        const parsed: unknown = JSON.parse(raw)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) prefsBlocked.current = true
+      }
+    } catch { prefsBlocked.current = true }
+  }
+  const [registrySaveStatus, setRegistrySaveStatus] = useState<'saved' | 'failed' | 'conflict'>('saved')
+  const [registryRetry, setRegistryRetry] = useState(0)
+  const retryRegistrySave = useCallback(() => setRegistryRetry((value) => value + 1), [])
   const [online, setOnlineState] = useState(() => navigator.onLine)
-  const [syncing, setSyncing] = useState(false)
-  const [lastSyncAt, setLastSyncAt] = useState<string | null>('2026-11-22T08:04:00Z')
+  const syncing = false
+  const lastSyncAt: string | null = null
   /* Categories register themselves with the normalize registry inside readCategories,
      and MUST run before the records are normalised below. */
   const [categoryList, setCategoryList] = useState<Category[]>(readCategories)
+  const categoryListRef = useRef(categoryList)
+  categoryListRef.current = categoryList
+  const categoryToken = useRef<string | null | undefined>(undefined)
+  const categoriesBlocked = useRef(false)
+  if (categoryToken.current === undefined && !categoriesBlocked.current) {
+    try {
+      const raw = localStorage.getItem(CAT_KEY)
+      categoryToken.current = raw
+      if (raw !== null && !validCategories(JSON.parse(raw))) categoriesBlocked.current = true
+    } catch { categoriesBlocked.current = true }
+  }
   const persisted = useRef(readData()).current
+  // Never replace a malformed existing registry with seed data. Track the exact
+  // record we last observed/wrote so a stale tab cannot silently overwrite it.
+  const dataToken = useRef<string | null | undefined>(undefined)
+  // Unreadable category definitions make company normalization unsafe to persist.
+  const dataBlocked = useRef(categoriesBlocked.current)
+  if (dataToken.current === undefined && !dataBlocked.current) {
+    try {
+      dataToken.current = localStorage.getItem(DATA_KEY)
+      if (dataToken.current !== null && !persisted) dataBlocked.current = true
+    } catch { dataBlocked.current = true }
+  }
   const [companies, setCompanies] = useState<Company[]>(
     () => (persisted?.companies ?? seedCompanies).map((c, i) => normalizeCompany(c, c?.id ?? `c-seed-${i}`)),
   )
   const [form, setForm] = useState<FormDef>(persisted?.form ?? seedForm)
+  const [formVersionsRaw, setFormVersionsRaw] = useState<unknown>(persisted ? persisted.formVersions : [])
+  const formVersionsRef = useRef(formVersionsRaw)
+  formVersionsRef.current = formVersionsRaw
+  const formVersions = useMemo(() => parseFormVersions(formVersionsRaw), [formVersionsRaw])
+  const formRef = useRef(form)
+  formRef.current = form
   const [fieldDefs, setFieldDefs] = useState<CustomFieldDef[]>(readFields)
+  const fieldToken = useRef<string | null | undefined>(undefined)
+  const fieldsBlocked = useRef(false)
+  if (fieldToken.current === undefined && !fieldsBlocked.current) {
+    try {
+      const raw = localStorage.getItem(FIELD_KEY)
+      fieldToken.current = raw
+      if (raw !== null) {
+        const parsed: unknown = JSON.parse(raw)
+        if (!Array.isArray(parsed) || !parsed.length || parsed.some((d) => !d || typeof d.id !== 'string' || typeof d.key !== 'string')) fieldsBlocked.current = true
+      }
+    } catch { fieldsBlocked.current = true }
+  }
+  const fieldDefsRef = useRef(fieldDefs)
+  fieldDefsRef.current = fieldDefs
   const companiesRef = useRef<Company[]>(companies)
+  const lastPersistedCompanies = useRef<Company[]>(companies)
   useEffect(() => { companiesRef.current = companies }, [companies])
+  /* Resolve photo references once per mount and migrate legacy inline images
+     into the media store in the background, so the next save is small. */
+  const mediaHydrated = useRef(false)
+  useEffect(() => {
+    if (mediaHydrated.current || dataBlocked.current) return
+    mediaHydrated.current = true
+    const referenceIds = new Set<string>()
+    const inline: Pick<AttachedFile, 'id' | 'src'>[] = []
+    for (const company of companiesRef.current) {
+      for (const photo of company.logo ? [...company.photos, company.logo] : company.photos) {
+        const id = mediaRefId(photo.src)
+        if (id) referenceIds.add(id)
+        else if (photo.src.startsWith('data:')) inline.push(photo)
+      }
+    }
+    let cancelled = false
+    if (referenceIds.size) {
+      void Promise.all([...referenceIds].map(async (id) => [id, await getMedia(id)] as const))
+        .then((pairs) => {
+          const resolved = new Map(pairs.filter((pair): pair is [string, string] => Boolean(pair[1])))
+          if (cancelled || !resolved.size) return
+          const next = companiesRef.current.map((company) => {
+            const photos = company.photos.map((photo) => {
+              const id = mediaRefId(photo.src)
+              return id && resolved.has(id) ? { ...photo, src: resolved.get(id)! } : photo
+            })
+            let logo = company.logo
+            if (logo) {
+              const id = mediaRefId(logo.src)
+              if (id && resolved.has(id)) logo = { ...logo, src: resolved.get(id)! }
+            }
+            return { ...company, photos, logo }
+          })
+          for (const id of resolved.keys()) trackMedia(id)
+          // Storage already holds these references; hydration must not look like edits.
+          lastPersistedCompanies.current = next
+          companiesRef.current = next
+          setCompanies(next)
+        })
+        .catch(() => { /* references remain until a later load can resolve them */ })
+    }
+    /* Legacy registries keep bytes inline: move them into the media store and
+       force one save so the registry text shrinks. Failed puts leave the bytes
+       inline exactly as before. */
+    if (inline.length) {
+      void Promise.all(inline.map((photo) => rememberMedia(photo)))
+        .then((results) => {
+          if (cancelled || !results.some(Boolean)) return
+          setCompanies((prev) => [...prev])
+        })
+        .catch(() => { /* inline fallback remains */ })
+    }
+    return () => { cancelled = true }
+  }, [])
   const [actor, setActor] = useState<Actor>(readActor)
+  useEffect(() => subscribeSession(() => setActor(readActor())), [])
   const actorRef = useRef(actor)
   useEffect(() => { actorRef.current = actor }, [actor])
-  const [roles, setRoles] = useState<RoleDef[]>(SEEDED_ROLES)
+  const [roles, setRoles] = useState<RoleDef[]>(readRoles)
+  const rolesRef = useRef(roles)
+  rolesRef.current = roles
   const [notifications, setNotifications] = useState<NotificationItem[]>(() => {
     try {
       const raw = localStorage.getItem(NOTIFICATIONS_KEY)
       if (raw) {
         const parsed = JSON.parse(raw) as NotificationItem[]
-        if (Array.isArray(parsed)) return parsed
+        if (Array.isArray(parsed)) {
+          // Remove only the four exact legacy sample notifications, not real events.
+          const samples = new Map([
+            ['n1', 'Conflict requires review'], ['n2', 'Import completed'],
+            ['n3', 'Backup verified'], ['n4', 'Storage warning'],
+          ])
+          return parsed.filter((item) => samples.get(item.id) !== item.title)
+        }
       }
     } catch {
       /* private mode — fall through to seeds */
     }
-    return [
-      { id: 'n1', title: 'Conflict requires review', body: 'MediCore Labs has 2 conflicting field edits.', at: '2026-11-22T09:10:00Z', read: false },
-      { id: 'n2', title: 'Import completed', body: '128 records imported into Companies with 3 skipped.', at: '2026-11-22T07:40:00Z', read: false },
-      { id: 'n3', title: 'Backup verified', body: 'Overnight backup of Acme Holding passed checksum verification.', at: '2026-11-21T02:00:00Z', read: false },
-      { id: 'n4', title: 'Storage warning', body: 'Offline map storage is at 78% of the device quota.', at: '2026-11-20T19:15:00Z', read: true },
-    ]
+    // No synthetic backup, import or conflict events: only actual local events
+    // should appear in the notification centre.
+    return []
   })
   useEffect(() => {
     try {
@@ -391,36 +644,77 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (a.contrast) el.dataset.contrast = 'high'
     else delete el.dataset.contrast
     el.dataset.touch = a.touch ? 'on' : 'off'
+    el.dataset.uiButtons = prefs.interfaceDesign.buttonSize
+    el.dataset.uiCards = prefs.interfaceDesign.cardSpacing
+    el.dataset.uiTables = prefs.interfaceDesign.tableSpacing
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+      if (prefsBlocked.current || localStorage.getItem(PREFS_KEY) !== prefsToken.current) {
+        prefsBlocked.current = true
+        toast(tx('settings.prefsStale', 'Preferences changed elsewhere or cannot be read. Reload before editing; no overwrite was made.'), 'warning')
+        return
+      }
+      const serialized = JSON.stringify(prefs)
+      localStorage.setItem(PREFS_KEY, serialized)
+      prefsToken.current = serialized
     } catch {
-      /* storage may be unavailable — preferences stay in memory */
+      toast(tx('settings.prefsStorage', 'Preferences could not be saved on this device.'), 'error')
     }
-  }, [prefs, resolvedTheme])
+  }, [prefs, resolvedTheme, toast])
 
   useEffect(() => {
     try {
-      localStorage.setItem(DATA_KEY, JSON.stringify({ companies, form }))
+      // Record a change only after the local registry write succeeds. Events contain
+      // no field values or credentials. Historical activity before installation is unknown.
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || localStorage.getItem(DATA_KEY) !== dataToken.current) {
+        dataBlocked.current = true
+        setRegistrySaveStatus('conflict')
+        toast(tx('forms.registryStale', 'Local registry changed elsewhere or is unreadable. Reload before editing; no overwrite was made.'), 'warning')
+        return
+      }
+      const serialized = serializeRegistry(companies, form, formVersionsRaw)
+      localStorage.setItem(DATA_KEY, serialized)
+      dataToken.current = serialized
+      setRegistrySaveStatus('saved')
+      const old = new Map(lastPersistedCompanies.current.map((c) => [c.id, c]))
+      const current = new Map(companies.map((c) => [c.id, c]))
+      const events: LocalAuditEvent[] = []
+      const add = (company: Company, action: LocalAuditAction) => events.push({
+        id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        at: new Date().toISOString(), actor: actorRef.current.name, action,
+        companyId: company.id, companyName: company.name,
+      })
+      for (const company of companies) {
+        const previous = old.get(company.id)
+        if (!previous) add(company, 'created')
+        else if (JSON.stringify(previous) !== JSON.stringify(company)) {
+          add(company, !previous.archived && company.archived ? 'archived' : previous.archived && !company.archived ? 'restored' : 'updated')
+        }
+      }
+      for (const previous of lastPersistedCompanies.current) if (!current.has(previous.id)) add(previous, 'removed')
+      lastPersistedCompanies.current = companies
+      // Photos no record references any more are removed from the media store.
+      releaseUnusedMedia(referencedMediaIds(companies))
+      if (!appendLocalAudit(events)) toast(tx('audit.localSaveFailed', 'Local history could not be saved. Registry changes may not appear in the history.'), 'warning')
     } catch {
-      /* quota exceeded — the session continues in memory */
+      // The current UI may contain edits not yet committed; keep a persistent warning.
+      setRegistrySaveStatus('failed')
     }
-  }, [companies, form])
+  }, [companies, form, formVersionsRaw, toast, registryRetry])
 
   useEffect(() => {
     try {
-      localStorage.setItem(FIELD_KEY, JSON.stringify(fieldDefs))
+      if (fieldsBlocked.current || localStorage.getItem(FIELD_KEY) !== fieldToken.current) {
+        fieldsBlocked.current = true
+        toast(tx('fields.storageStale', 'Field definitions changed elsewhere or cannot be read. Reload before editing; no overwrite was made.'), 'warning')
+        return
+      }
+      const serialized = JSON.stringify(fieldDefs)
+      localStorage.setItem(FIELD_KEY, serialized)
+      fieldToken.current = serialized
     } catch {
-      /* quota exceeded — definitions stay in memory for this session */
+      toast(tx('fields.storageFailed', 'Field definitions could not be saved on this device.'), 'error')
     }
-  }, [fieldDefs])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(CAT_KEY, JSON.stringify(categoryList))
-    } catch {
-      /* quota exceeded — categories stay in memory */
-    }
-  }, [categoryList])
+  }, [fieldDefs, toast])
 
   useEffect(() => {
     const on = () => setOnlineState(true)
@@ -458,40 +752,40 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const setOnline = useCallback(
     (v: boolean) => {
       setOnlineState(v)
-      toast(v ? 'Back online — changes will synchronize' : 'Offline — changes are saved locally', v ? 'success' : 'warning')
+      toast(v ? tx('settings.localOnlineMode', 'Online mode selected. This demo does not synchronize data.') : tx('settings.localOfflineMode', 'Offline mode selected. Saves remain local and can fail.'), 'info')
     },
     [toast],
   )
 
   const knownCategoryIds = useMemo(() => new Set(categoryList.map((c) => c.id)), [categoryList])
 
-  const addCategory = useCallback((draft: { name: string; description?: string; color: string; icon: Category['icon'] }): Category => {
-    const name = draft.name.trim()
-    const cat: Category = {
-      id: `cat-${Date.now().toString(36)}`,
-      name,
-      description: draft.description?.trim() ?? '',
-      color: draft.color,
-      icon: draft.icon,
-      count: 0,
-    }
-    registerCategoryId(cat.id)
-    markCategoryCustomized(cat.id)
-    setCategoryList((l) => [...l, cat])
-    return cat
-  }, [])
-
-  const updateCategory = useCallback((id: string, patch: Partial<Pick<Category, 'name' | 'description' | 'color' | 'icon'>>) => {
-    if (patch.name !== undefined || patch.description !== undefined) markCategoryCustomized(id)
-    setCategoryList((l) => l.map((c) => (c.id === id ? { ...c, ...patch, id: c.id } : c)))
-  }, [])
-
-  const removeCategory = useCallback((id: string): boolean => {
-    if (companiesRef.current.some((c) => c.categoryId === id)) return false
-    setCategoryList((l) => l.filter((c) => c.id !== id))
-    unregisterCategoryId(id)
-    unmarkCategoryCustomized(id)
-    return true
+  const saveCategories = useCallback((next: Category[], expected: Category[]): CategorySaveResult => {
+    if (!getSession() || !permissionsFor(readActor(), rolesRef.current).has('settings.categories.manage')) return { ok: false, reason: 'denied' }
+    if (!validCategories(next) || new Set(next.map((item) => item.name.trim().toLocaleLowerCase())).size !== next.length) return { ok: false, reason: 'invalid' }
+    const current = categoryListRef.current
+    if (JSON.stringify(categoryData(current)) !== JSON.stringify(categoryData(expected))) return { ok: false, reason: 'stale' }
+    const ids = new Set(next.map((item) => item.id))
+    const removed = current.filter((item) => !ids.has(item.id))
+    if (removed.some((item) => companiesRef.current.some((company) => company.categoryId === item.id))) return { ok: false, reason: 'inUse' }
+    try {
+      if (categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current) return { ok: false, reason: 'stale' }
+      // Deleting a category also depends on the company registry not changing elsewhere.
+      if (removed.length && (dataBlocked.current || localStorage.getItem(DATA_KEY) !== dataToken.current)) return { ok: false, reason: 'stale' }
+      const clean = next.map((item) => ({ ...item, name: item.name.trim(), count: 0 }))
+      const serialized = JSON.stringify(clean)
+      localStorage.setItem(CAT_KEY, serialized)
+      categoryToken.current = serialized
+      categoryListRef.current = clean
+      for (const item of removed) { unregisterCategoryId(item.id); unmarkCategoryCustomized(item.id) }
+      for (const item of clean) {
+        registerCategoryId(item.id)
+        const seed = TAXONOMY_CATEGORIES.find((cat) => cat.id === item.id)
+        if (!seed || seed.name !== item.name || (seed.description ?? '') !== (item.description ?? '')) markCategoryCustomized(item.id)
+        else unmarkCategoryCustomized(item.id)
+      }
+      setCategoryList(clean)
+      return { ok: true }
+    } catch { return { ok: false, reason: 'storage' } }
   }, [])
 
   const updateCompany = useCallback((id: string, patch: Partial<Company>) => {
@@ -501,10 +795,80 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const next = { ...c, ...patch }
         if (patch.categoryId !== undefined && !knownCategoryIds.has(patch.categoryId)) next.categoryId = c.categoryId
         if (patch.statusId !== undefined && !STATUS_IDS.has(patch.statusId)) next.statusId = c.statusId
-        return { ...next, updatedAt: new Date().toISOString(), syncState: navigator.onLine ? 'synced' : 'pending' }
+        return { ...next, updatedAt: new Date().toISOString(), syncState: 'pending' }
       }),
     )
   }, [knownCategoryIds])
+
+  // Document edits need an explicit durability result: do not claim success or
+  // mutate state if browser storage rejects the entire updated registry.
+  const saveCompanyDocuments = useCallback((id: string, change: { add: AttachedFile } | { removeId: string }): boolean => {
+    if (!getSession() || !permissionsFor(readActor(), rolesRef.current).has('companies.edit')) return false
+    const current = companiesRef.current
+    const company = current.find((item) => item.id === id)
+    if (!company) return false
+    if ('add' in change) {
+      const bytes = documentBytes(change.add.src)
+      if (!bytes || !bytes.length || bytes.length > MAX_DOCUMENT_BYTES || company.documents.length >= MAX_DOCUMENTS || documentTotalBytes(company.documents) + bytes.length > MAX_DOCUMENT_TOTAL) return false
+    }
+    const documents = 'add' in change ? [...company.documents, change.add] : company.documents.filter((item) => item.id !== change.removeId)
+    const next = current.map((item) => item.id === id ? { ...item, documents, updatedAt: new Date().toISOString(), syncState: 'pending' as const } : item)
+    try {
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || localStorage.getItem(DATA_KEY) !== dataToken.current) return false
+      const serialized = serializeRegistry(next, formRef.current, formVersionsRef.current)
+      localStorage.setItem(DATA_KEY, serialized)
+      dataToken.current = serialized
+    } catch { return false }
+    companiesRef.current = next
+    setCompanies(next)
+    return true
+  }, [])
+
+  // Commit definition and snapshots in one localStorage record. A failed write
+  // does not change in-memory state, and unreadable history is never replaced.
+  const commitFormVersion = useCallback((draft: FormDef, restoredFrom?: number): FormVersionResult => {
+    const acting = readActor()
+    if (!getSession() || !permissionsFor(acting, rolesRef.current).has('forms.publish')) return { ok: false, reason: 'denied' }
+    const current = formRef.current
+    const history = parseFormVersions(formVersionsRef.current)
+    if (!history || !validForm(current) || !validForm(draft) || draft.id !== current.id) return { ok: false, reason: 'invalid' }
+    if (restoredFrom === undefined && draft.version !== current.version) return { ok: false, reason: 'stale' }
+    const currentSnapshot = history.find((item) => item.form.version === current.version)
+    if (currentSnapshot && JSON.stringify(currentSnapshot.form) !== JSON.stringify(current)) return { ok: false, reason: 'invalid' }
+    try {
+      const raw = localStorage.getItem(DATA_KEY)
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || !raw || raw !== dataToken.current) return { ok: false, reason: 'stale' }
+      {
+        const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
+        if (JSON.stringify(stored.form) !== JSON.stringify(current) ||
+            JSON.stringify(stored.formVersions === undefined ? [] : stored.formVersions) !== JSON.stringify(formVersionsRef.current) ||
+            !registryCompaniesEqual(stored.companies, companiesRef.current)) return { ok: false, reason: 'stale' }
+      }
+      const baseline: FormVersionSnapshot[] = history.some((v) => v.form.version === current.version) ? [] : [
+        { form: current, actor: '', recordedAt: current.updatedAt, action: 'baseline' },
+      ]
+      const nextVersion = Math.max(current.version, ...history.map((v) => v.form.version)) + 1
+      if (!Number.isSafeInteger(nextVersion)) return { ok: false, reason: 'invalid' }
+      const next: FormDef = { ...draft, version: nextVersion, status: 'published', updatedAt: new Date().toISOString() }
+      const snapshot: FormVersionSnapshot = { form: next, actor: acting.name, recordedAt: next.updatedAt,
+        action: restoredFrom === undefined ? 'published' : 'restored', ...(restoredFrom === undefined ? {} : { restoredFrom }) }
+      const nextVersions = [...history, ...baseline, snapshot]
+      const serialized = serializeRegistry(companiesRef.current, next, nextVersions)
+      localStorage.setItem(DATA_KEY, serialized)
+      dataToken.current = serialized
+      formRef.current = next
+      formVersionsRef.current = nextVersions
+      setForm(next)
+      setFormVersionsRaw(nextVersions)
+      return { ok: true, form: next }
+    } catch { return { ok: false, reason: 'storage' } }
+  }, [])
+  const publishForm = useCallback((draft: FormDef) => commitFormVersion(draft), [commitFormVersion])
+  const restoreFormVersion = useCallback((version: number): FormVersionResult => {
+    const snapshot = parseFormVersions(formVersionsRef.current)?.find((item) => item.form.version === version)
+    if (!snapshot) return { ok: false, reason: 'invalid' }
+    return commitFormVersion(snapshot.form, version)
+  }, [commitFormVersion])
 
   const pushNotification = useCallback((draft: { title: string; body: string; action?: NotificationAction; audience?: 'admin' }) => {
     setNotifications((prev) => [
@@ -516,49 +880,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const createCompany = useCallback((input: Partial<Company>, opts?: { silent?: boolean }) => {
     const actorSnapshot = actorRef.current
     const id = `c-${Math.floor(Math.random() * 9000) + 1000}`
-    const company: Company = normalizeCompany({
-      id,
-      name: input.name || 'Untitled company',
-      categoryId: input.categoryId || 'technology',
-      statusId: input.statusId || 'active',
-      country: input.country || '',
-      region: input.region || '',
-      city: input.city || '',
-      address: input.address || '',
-      lat: input.lat ?? null,
-      lng: input.lng ?? null,
-      phone: input.phone || '',
-      email: input.email || '',
-      website: input.website || '',
-      employees: input.employees ?? 0,
-      revenue: input.revenue ?? 0,
-      description: input.description || '',
-      tags: input.tags || [],
-      contacts: input.contacts || [],
-      formVersion: 3,
-      syncState: navigator.onLine ? 'synced' : 'pending',
-      updatedAt: new Date().toISOString(),
-      createdAt: new Date().toISOString(),
-      createdBy: actorSnapshot.name,
-      healthScore: 60,
-      photos: input.photos ?? [],
-      documents: input.documents ?? [],
-      recordVersion: 1,
-      customFields: input.customFields ?? {},
-      summary: input.summary || '',
-      governorate: input.governorate || '',
-      port: input.port || '',
-      ipAddress: input.ipAddress || '',
-      username: input.username || '',
-      password: input.password || '',
-      importance: input.importance || '',
-      type: input.type || '',
-      note: input.note || '',
-      number: input.number || '',
-      serialNumber: input.serialNumber || '',
-      registerCode: input.registerCode || '',
-      logo: input.logo ?? null,
-    }, id)
+    const company = makeCompany(input, actorSnapshot, id)
     setCompanies((prev) => [company, ...prev])
     /* Alert administrators that a record was added — includes who and when.
        Bulk imports pass { silent: true } so a 30-row import doesn't post 30 alerts. */
@@ -578,6 +900,98 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     return company
   }, [pushNotification])
+
+  // Imports build their entire result first, then commit one registry value. A
+  // quota error or stale tab must never be reported as a successful import.
+  const commitCompanyImport = useCallback((operations: CompanyImportOperation[], expected: Company[]): ImportCommitResult => {
+    const acting = readActor()
+    if (!getSession() || !permissionsFor(acting, rolesRef.current).has('data.import')) return { ok: false, reason: 'denied' }
+    const current = companiesRef.current
+    if (JSON.stringify(current) !== JSON.stringify(expected)) return { ok: false, reason: 'stale' }
+    if (!operations.length) return { ok: false, reason: 'invalid' }
+    let next = [...current]
+    try {
+      for (const op of operations) {
+        if (typeof op.input.name !== 'string' || !op.input.name.trim() || !op.input.city?.trim() || (op.input.categoryId !== undefined && !knownCategoryIds.has(op.input.categoryId)) || (op.input.statusId !== undefined && !STATUS_IDS.has(op.input.statusId))) return { ok: false, reason: 'invalid' }
+        let candidate: Company
+        let index = -1
+        if (op.kind === 'update') {
+          index = next.findIndex((company) => company.id === op.id)
+          if (index < 0) return { ok: false, reason: 'stale' }
+          candidate = { ...next[index], ...op.input, id: op.id, updatedAt: new Date().toISOString(), syncState: 'pending' }
+        } else {
+          const id = `c-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+          if (next.some((company) => company.id === id)) return { ok: false, reason: 'invalid' }
+          candidate = makeCompany(op.input, acting, id)
+        }
+        if (op.naming?.enabled && op.importedPhotoIds?.length) {
+          const ids = new Set(op.importedPhotoIds)
+          const incoming = candidate.photos.filter((photo) => ids.has(photo.id))
+          const renamed = renameImportedImages(incoming, candidate, op.naming, fieldDefsRef.current, categoryListRef.current)
+          const byId = new Map(renamed.map((photo) => [photo.id, photo]))
+          candidate = { ...candidate, photos: candidate.photos.map((photo) => byId.get(photo.id) ?? photo), logo: candidate.logo ? byId.get(candidate.logo.id) ?? candidate.logo : candidate.logo }
+        }
+        if (index >= 0) next[index] = candidate
+        else next = [candidate, ...next]
+      }
+    } catch { return { ok: false, reason: 'naming' } }
+    try {
+      const raw = localStorage.getItem(DATA_KEY)
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
+      const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
+      if (!registryCompaniesEqual(stored.companies, current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
+      const serialized = serializeRegistry(next, formRef.current, formVersionsRef.current)
+      localStorage.setItem(DATA_KEY, serialized)
+      dataToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    companiesRef.current = next
+    setCompanies(next)
+    return { ok: true }
+  }, [knownCategoryIds])
+
+  // A company form save must reach storage before reporting success or closing.
+  // Check the registry token and the opened record to avoid overwriting another tab
+  // or a newer edit in this tab. This is local best effort, not server locking.
+  const saveCompanyForm = useCallback((input: Partial<Company>, expected?: { id: string; snapshot: string }): CompanySaveResult => {
+    const acting = readActor()
+    const permission = expected ? 'companies.edit' : 'companies.create'
+    if (!getSession() || !permissionsFor(acting, rolesRef.current).has(permission)) return { ok: false, reason: 'denied' }
+    if (typeof input.name !== 'string' || !input.name.trim()) return { ok: false, reason: 'invalid' }
+    const current = companiesRef.current
+    const existing = expected ? current.find((item) => item.id === expected.id) : undefined
+    if (expected && (!existing || JSON.stringify(existing) !== expected.snapshot)) return { ok: false, reason: 'stale' }
+    let result: Company
+    if (existing) {
+      if ((input.categoryId !== undefined && !knownCategoryIds.has(input.categoryId)) || (input.statusId !== undefined && !STATUS_IDS.has(input.statusId))) return { ok: false, reason: 'invalid' }
+      result = { ...existing, ...input, id: existing.id, updatedAt: new Date().toISOString(), syncState: 'pending' }
+    } else {
+      const id = `c-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+      result = makeCompany(input, acting, id)
+    }
+    const next = existing ? current.map((item) => item.id === existing.id ? result : item) : [result, ...current]
+    try {
+      const raw = localStorage.getItem(DATA_KEY)
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
+      const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
+      if (!registryCompaniesEqual(stored.companies, current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
+      const serialized = serializeRegistry(next, formRef.current, formVersionsRef.current)
+      localStorage.setItem(DATA_KEY, serialized)
+      dataToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    companiesRef.current = next
+    setCompanies(next)
+    if (!existing) {
+      const lang = currentLang()
+      const locale = lang === 'ar' ? 'ar' : 'en-GB'
+      const stamp = new Date().toLocaleString(locale, { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      pushNotification({
+        title: translate(lang, 'notif.companyAddedTitle', { name: result.name }, `Company added — ${result.name}`),
+        body: translate(lang, 'notif.companyAddedBody', { actor: acting.name, name: result.name, date: stamp }, `${acting.name} added ${result.name} on ${stamp}.`),
+        action: { kind: 'company-added', companyId: result.id, name: result.name }, audience: 'admin',
+      })
+    }
+    return { ok: true, company: result }
+  }, [knownCategoryIds, pushNotification])
 
   const restoreCompanies = useCallback((snapshot: Company[]) => {
     setCompanies(() => snapshot)
@@ -615,6 +1029,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
+  /** Checked archive mutations: never report deletion/restoration before storage commits. */
+  const commitArchiveAction = useCallback((targets: { id: string; snapshot: string }[], mode: 'delete' | 'restore'): ArchiveActionResult => {
+    const permission = mode === 'delete' ? 'companies.delete' : 'companies.archive'
+    if (!getSession() || !permissionsFor(readActor(), rolesRef.current).has(permission)) return { ok: false, reason: 'denied' }
+    if (!targets.length || new Set(targets.map((target) => target.id)).size !== targets.length) return { ok: false, reason: 'invalid' }
+    const current = companiesRef.current
+    for (const target of targets) {
+      const company = current.find((item) => item.id === target.id)
+      if (!company || !company.archived || JSON.stringify(company) !== target.snapshot) return { ok: false, reason: 'stale' }
+    }
+    const ids = new Set(targets.map((target) => target.id))
+    const now = new Date().toISOString()
+    const next = mode === 'delete' ? current.filter((company) => !ids.has(company.id))
+      : current.map((company) => ids.has(company.id) ? { ...company, archived: false, updatedAt: now, syncState: 'pending' as const } : company)
+    try {
+      const raw = localStorage.getItem(DATA_KEY)
+      if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || raw !== dataToken.current || !raw) return { ok: false, reason: 'stale' }
+      const stored = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
+      if (!registryCompaniesEqual(stored.companies, current) || JSON.stringify(stored.form) !== JSON.stringify(formRef.current) || JSON.stringify(stored.formVersions ?? []) !== JSON.stringify(formVersionsRef.current ?? [])) return { ok: false, reason: 'stale' }
+      const serialized = serializeRegistry(next, formRef.current, formVersionsRef.current)
+      localStorage.setItem(DATA_KEY, serialized)
+      dataToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    companiesRef.current = next
+    setCompanies(next)
+    return { ok: true, count: targets.length }
+  }, [])
+
   const duplicateCompany = useCallback((id: string) => {
     setCompanies((prev) => {
       const src = prev.find((c) => c.id === id)
@@ -626,10 +1068,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         createdBy: actorRef.current.name,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-        syncState: navigator.onLine ? 'synced' : 'pending',
+        syncState: 'pending',
       }
       return [copy, ...prev]
     })
+  }, [])
+
+  const clearNotification = useCallback((id: string) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== id || ((n.audience === 'admin' || n.action?.kind === 'account-approval') && getSession()?.roleId !== 'admin')))
   }, [])
 
   const markAllRead = useCallback(() => {
@@ -642,13 +1088,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    * account and pushes a short result notification so the trail stays auditable.
    */
   const reviewAccount = useCallback((accountId: string, decision: 'approve' | 'reject') => {
-    const reviewed = decision === 'approve' ? approveAccount(accountId) : rejectAccount(accountId)
+    let reviewed
+    try { reviewed = decision === 'approve' ? approveAccount(accountId) : rejectAccount(accountId) } catch { return { ok: false } }
     if (!reviewed) return { ok: false }
     setNotifications((prev) => [
       {
         id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         at: new Date().toISOString(),
         read: false,
+        audience: 'admin',
         title: decision === 'approve'
           ? tx('notif.accountApprovedTitle', 'Account approved')
           : tx('notif.accountRejectedTitle', 'Registration rejected'),
@@ -656,21 +1104,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ? tx('notif.accountApprovedBody', '{name} can now sign in.', { name: reviewed.name })
           : tx('notif.accountRejectedBody', '{name} was not granted access.', { name: reviewed.name }),
       },
-      ...prev.map((n) => (n.action?.kind === 'account-approval' && n.action.accountId === accountId ? { ...n, read: true, action: undefined } : n)),
+      ...prev.map((n) => (n.action?.kind === 'account-approval' && n.action.accountId === accountId ? { ...n, audience: 'admin' as const, read: true, action: undefined } : n)),
     ])
     return { ok: true, name: reviewed.name }
   }, [])
 
-  /* Simulated sync: flips pending records to synced and stamps the clock */
   /* ---------------------------- Field definitions --------------------------- */
   const addField = useCallback((draft: FieldDraft) => {
-    let created: CustomFieldDef | null = null
-    setFieldDefs((prev) => {
-      created = makeField(draft, prev)
-      return [...prev, created]
-    })
-    /* `created` is assigned synchronously inside the updater above */
-    return created as unknown as CustomFieldDef
+    setFieldDefs((prev) => [...prev, makeField(draft, prev)])
   }, [])
 
   const updateField = useCallback((id: string, patch: Partial<CustomFieldDef>) => {
@@ -703,68 +1144,93 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setFieldDefs((prev) => prev.map((d) => (d.id === fieldId ? withoutOption(d, option) : d)))
   }, [])
 
+  // Apply the manager draft in one checked write; never delete saved company values.
+  const applyFieldDraft = useCallback((baseline: CustomFieldDef[], draft: CustomFieldDef[]): FieldDraftResult => {
+    if (!getSession()) return { ok: false, reason: 'denied' }
+    const permissions = permissionsFor(readActor(), rolesRef.current)
+    if (JSON.stringify(fieldDefsRef.current) !== JSON.stringify(baseline)) return { ok: false, reason: 'stale' }
+    const previous = new Map(baseline.map((d) => [d.id, d]))
+    const nextIds = new Set(draft.map((d) => d.id))
+    const nextKeys = new Set(draft.map((d) => d.key))
+    if (!draft.length || nextIds.size !== draft.length || nextKeys.size !== draft.length) return { ok: false, reason: 'invalid' }
+    if (baseline.some((d) => d.key === 'name' && !nextIds.has(d.id))) return { ok: false, reason: 'invalid' }
+    const added = draft.filter((d) => !previous.has(d.id))
+    const removed = baseline.filter((d) => !nextIds.has(d.id))
+    if (added.some((d) => d.target !== 'custom' || d.builtin)) return { ok: false, reason: 'invalid' }
+    if (draft.some((d) => { const old = previous.get(d.id); return old && (old.key !== d.key || old.target !== d.target || old.builtin !== d.builtin) })) return { ok: false, reason: 'invalid' }
+    if (added.length && !permissions.has('fields.create')) return { ok: false, reason: 'denied' }
+    if (removed.length && !permissions.has('fields.remove')) return { ok: false, reason: 'denied' }
+    const oldSurviving = baseline.filter((d) => nextIds.has(d.id))
+    const newExisting = draft.filter((d) => previous.has(d.id))
+    if (JSON.stringify(oldSurviving) !== JSON.stringify(newExisting) && !permissions.has('fields.edit')) return { ok: false, reason: 'denied' }
+    const names = new Set<string>()
+    for (const d of draft) {
+      const label = d.label.trim().toLowerCase()
+      if (!label || names.has(label)) return { ok: false, reason: 'invalid' }
+      names.add(label)
+    }
+    const next = draft.map((d) => ({ ...d, ...(d.key === 'name' ? { hidden: false, required: true } : {}), ...((d.private || d.type === 'password' || previous.get(d.id)?.private || previous.get(d.id)?.type === 'password') ? { private: true } : {}) }))
+    try {
+      const raw = localStorage.getItem(FIELD_KEY)
+      if (fieldsBlocked.current || raw !== fieldToken.current || raw !== JSON.stringify(baseline)) return { ok: false, reason: 'stale' }
+      const serialized = JSON.stringify(next)
+      localStorage.setItem(FIELD_KEY, serialized)
+      fieldToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    fieldDefsRef.current = next
+    setFieldDefs(next)
+    return { ok: true, fields: next }
+  }, [])
+
+  // Commit the designer's presentation-only changes. Never replace storage keys,
+  // types, options or field membership from a stale draft.
+  const applyFieldDesign = useCallback((draft: CustomFieldDef[]) => {
+    if (!permissionsFor(actor, roles).has('fields.edit')) return
+    setFieldDefs((current) => mergeFieldDesign(current, draft))
+  }, [actor, roles])
+
   const setFieldHidden = useCallback((id: string, hidden: boolean) => {
     setFieldDefs((prev) => prev.map((d) => (d.id === id ? { ...d, hidden } : d)))
   }, [])
 
+  const applyInterfaceDesign = useCallback((design: InterfaceDesign): { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' } => {
+    if (!getSession() || !permissionsFor(readActor(), rolesRef.current).has('settings.organization.manage')) return { ok: false, reason: 'denied' }
+    const next = { ...prefsRef.current, interfaceDesign: normalizeInterfaceDesign(design) }
+    try {
+      if (prefsBlocked.current || localStorage.getItem(PREFS_KEY) !== prefsToken.current) return { ok: false, reason: 'stale' }
+      const serialized = JSON.stringify(next)
+      localStorage.setItem(PREFS_KEY, serialized)
+      prefsToken.current = serialized
+    } catch { return { ok: false, reason: 'storage' } }
+    prefsRef.current = next
+    setPrefs(next)
+    return { ok: true }
+  }, [])
+
   const syncNow = useCallback(() => {
-    if (!online) {
-      toast('Cannot synchronize while offline', 'warning')
-      return
-    }
-    setSyncing(true)
-    window.setTimeout(() => {
-      setCompanies((prev) =>
-        prev.map((c) => (c.syncState === 'pending' || c.syncState === 'syncing' ? { ...c, syncState: 'synced' } : c)),
-      )
-      setSyncing(false)
-      setLastSyncAt(new Date().toISOString())
-      toast('All changes synchronized')
-    }, 1200)
-  }, [online, toast])
+    // No remote service exists in the local demo. Never mark records as synced
+    // without sending them: doing so would falsely claim remote durability.
+    toast(tx('sync.noBackend', 'Synchronization is unavailable in this local demo. No changes were sent or marked as synchronized.'), 'warning')
+  }, [toast])
 
   const pendingCount = useMemo(
-    () =>
-      seedQueue.filter((q) => q.state === 'pending' || q.state === 'syncing').length +
-      companies.filter((c) => c.syncState === 'pending').length,
+    () => companies.filter((c) => c.syncState === 'pending' || c.syncState === 'syncing').length,
     [companies],
   )
-  const conflictCount = useMemo(() => companies.filter((c) => c.syncState === 'conflict').length + 1, [companies])
+  const conflictCount = useMemo(() => companies.filter((c) => c.syncState === 'conflict').length, [companies])
 
   /* ----------------------------- access control ---------------------------- */
   const permissions = useMemo(() => permissionsFor(actor, roles), [actor, roles])
 
   const setRolePermissions = useCallback((roleId: string, next: PermissionCode[]) => {
-    setRoles((prev) => prev.map((r) => (r.id === roleId ? { ...r, permissions: next } : r)))
-  }, [])
-
-  const applyActor = useCallback((next: Actor) => {
-    setActor(next)
-    try { localStorage.setItem(ACTOR_KEY, JSON.stringify(next)) } catch { /* private mode */ }
-  }, [])
-
-  /**
-   * Switching identity is how the demo proves enforcement: pick a role in the
-   * header, and every screen, button and action re-evaluates against G-2.
-   */
-  const setActorRole = useCallback(async (roleId: string) => {
-    const role = roles.find((r) => r.id === roleId)
-    setActor((prev) => {
-      const nextActor = { ...prev, roleId }
-      try { localStorage.setItem(ACTOR_KEY, JSON.stringify(nextActor)) } catch { /* private mode */ }
-      return nextActor
+    if (getSession()?.roleId !== 'admin') return
+    setRoles((prev) => {
+      const updated = prev.map((r) => (r.id === roleId ? { ...r, permissions: next.filter((p) => PERMISSION_CODES.includes(p)) } : r))
+      try { localStorage.setItem(ROLES_KEY, JSON.stringify(Object.fromEntries(updated.map((r) => [r.id, r.permissions]))) ) }
+      catch { toast(tx('users.permissionsStorageFailed', 'Permissions could not be saved on this device; changes will be lost after reload.'), 'warning') }
+      return updated
     })
-    toast(`Now signed in as ${role?.name ?? 'Administrator'}`, 'info')
-    const next = permissionsFor({ ...actor, roleId }, roles)
-    /* Keep records reachable: land on a screen the new role can actually open. */
-    if (!next.has('companies.view') && window.location.pathname !== '/' && window.location.pathname !== '/help') {
-      window.location.assign('/')
-      return
-    }
-    if (!next.has('settings.users.manage') && window.location.pathname === '/users') {
-      window.location.assign('/settings')
-    }
-  }, [actor, roles, toast])
+  }, [toast])
 
   const value = useMemo<Store>(
     () => ({
@@ -779,30 +1245,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setFormLayout,
       appearance: prefs.appearance,
       setAppearance,
+      interfaceDesign: prefs.interfaceDesign,
+      applyInterfaceDesign,
       online,
       setOnline,
       syncing,
       lastSyncAt,
+      registrySaveStatus,
+      retryRegistrySave,
       companies,
       updateCompany,
+      commitCompanyImport,
+      saveCompanyForm,
+      saveCompanyDocuments,
       addPhoto,
       removePhoto,
       createCompany,
       restoreCompanies,
       archiveCompany,
       restoreCompany,
+      commitArchiveAction,
       duplicateCompany,
       categories: categoryList.map((cat) => ({
         ...cat,
         count: companies.filter((c) => c.categoryId === cat.id && !c.archived).length,
       })),
-      addCategory,
-      updateCategory,
-      removeCategory,
+      saveCategories,
       pendingCount,
       conflictCount,
       form,
-      setForm,
+      formVersions,
+      publishForm,
+      restoreFormVersion,
       fieldDefs,
       addField,
       updateField,
@@ -811,29 +1285,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       addOption,
       removeOption,
       setFieldHidden,
+      applyFieldDesign,
+      applyFieldDraft,
       notifications,
       markAllRead,
+      clearNotification,
       pushNotification,
       pendingUsers,
       reviewAccount,
       syncNow,
       actor,
-      applyActor,
-      setActorRole,
       roles,
       setRolePermissions,
       permissions,
       can: (code: PermissionCode) => permissions.has(code),
       canAny: (codes: PermissionCode[]) => canAny(actor, codes, roles),
     }),
-    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, companies, updateCompany, addPhoto, removePhoto, createCompany, restoreCompanies,
-      archiveCompany, restoreCompany, duplicateCompany, pendingCount, conflictCount, form, fieldDefs,
-      addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden,
-      setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, notifications, markAllRead, pushNotification, pendingUsers, reviewAccount, syncNow,
-      actor, applyActor, setActorRole, roles, setRolePermissions, permissions],
+    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, registrySaveStatus, retryRegistrySave, companies, updateCompany, commitCompanyImport, saveCompanyForm, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
+      archiveCompany, restoreCompany, commitArchiveAction, duplicateCompany, categoryList, saveCategories, pendingCount, conflictCount, form, formVersions, publishForm, restoreFormVersion, fieldDefs,
+      addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden, applyFieldDesign, applyFieldDraft,
+      setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, applyInterfaceDesign, notifications, markAllRead, clearNotification, pushNotification, pendingUsers, reviewAccount, syncNow,
+      actor, roles, setRolePermissions, permissions],
   )
 
-  return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>
+  return <StoreCtx.Provider value={value}>{children}
+    {registrySaveStatus !== 'saved' && <div className="registry-save-warning" role="alert">
+      <span>{registrySaveStatus === 'conflict' ? tx('settings.registryConflict', 'Company records changed elsewhere or could not be read. Do not reload until you have copied unsaved work; the app did not overwrite the stored records.') : tx('settings.registrySaveFailed', 'Company changes could not be saved. They may be lost on reload. Check storage space, then retry.')}</span>
+      {registrySaveStatus === 'failed' && <button type="button" onClick={retryRegistrySave}>{tx('settings.retryRegistry', 'Retry saving')}</button>}
+    </div>}
+  </StoreCtx.Provider>
 }
 
 export const useSync = () => useContext(StoreCtx) as Store

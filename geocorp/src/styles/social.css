@@ -1,0 +1,62 @@
+.profile-avatar-image { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.profile-photo-editor { display: grid; gap: var(--sp-3); }
+.profile-photo-editor input[type="file"] { max-width: 100%; }
+.profile-photo-preview { width: 88px; height: 88px; border-radius: 50%; overflow: hidden; background: var(--bg-inset); display: grid; place-items: center; border: 1px solid var(--line); }
+.profile-photo-preview > img { width: 100%; height: 100%; object-fit: cover; }
+.messages-layout { display: grid; grid-template-columns: minmax(190px, 260px) minmax(0, 1fr); gap: var(--sp-4); align-items: stretch; }
+.messages-layout h2 { font-size: var(--fs-md); margin: 0 0 var(--sp-2); }
+.messages-people { list-style: none; margin: var(--sp-4) 0 0; padding: 0; display: grid; gap: var(--sp-1); }
+.messages-person { display: flex; align-items: center; gap: var(--sp-3); width: 100%; text-align: start; padding: var(--sp-3); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.messages-person:hover { background: var(--bg-hover); }
+.messages-person[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.messages-conversation > .card__body { display: flex; flex-direction: column; min-height: 480px; }
+.messages-heading { display: flex; gap: var(--sp-3); align-items: center; border-bottom: 1px solid var(--line); padding-bottom: var(--sp-3); }
+.messages-heading h2 { margin: 0; }
+.messages-placeholder { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; color: var(--fg-muted); gap: var(--sp-3); }
+.messages-placeholder p { margin: 0; }
+.messages-history { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); overflow-y: auto; max-height: 520px; padding: var(--sp-4) 0; }
+.message-bubble { max-width: min(85%, 600px); padding: var(--sp-3) var(--sp-4); background: var(--bg-inset); border: 1px solid var(--line); border-radius: var(--r-md); overflow-wrap: anywhere; }
+.message-bubble[data-own] { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent-line); }
+.message-bubble p { margin: 0; white-space: pre-wrap; }
+.message-bubble time { display: block; margin-top: var(--sp-2); font-size: var(--fs-2xs); color: var(--fg-muted); }
+.messages-compose { display: grid; gap: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-4); }
+.messages-compose textarea { width: 100%; resize: vertical; min-height: 80px; }
+.messages-compose-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+@media (max-width: 700px) { .messages-layout { grid-template-columns: 1fr; } .messages-conversation > .card__body { min-height: 380px; } .messages-people { max-height: 180px; overflow-y: auto; } }
+.profile-summary { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: center; }
+.profile-summary h2, .profile-summary p { margin: 0; }
+.profile-summary .btn { margin-inline-start: auto; }
+.crop-preview { display: block; width: min(220px, 100%); aspect-ratio: 1; border-radius: var(--r-md); background: var(--bg-inset); }
+.crop-controls { display: grid; gap: var(--sp-3); }
+.crop-controls label { display: grid; grid-template-columns: minmax(120px, 1fr) 2fr; align-items: center; gap: var(--sp-3); }
+.crop-controls input { width: 100%; }
+.profile-upload { width: fit-content; cursor: pointer; }
+.visually-hidden-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.visually-hidden-file:focus-visible + label, label:has(+ .visually-hidden-file:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.message-header-badge { position: absolute; inset-block-start: -4px; inset-inline-end: -6px; min-width: 18px; padding: 1px 4px; border-radius: 20px; background: var(--danger); color: white; font-size: 10px; font-weight: 700; }
+.message-folders { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: var(--sp-4); }
+.message-folders button { padding: 6px 8px; border-radius: var(--r-sm); color: var(--fg-muted); font-size: var(--fs-xs); }
+.message-folders button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.message-search { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.message-search .input { min-width: 0; width: 100%; }
+.messages-person-name { min-width: 0; flex: 1; text-align: start; font-weight: 600; }
+.messages-person-name small { display: block; font-size: var(--fs-2xs); font-weight: 400; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.message-toolbar { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); }
+.message-row { display: flex; gap: var(--sp-2); max-width: 92%; align-items: flex-start; }
+.message-row[data-own] { align-self: flex-end; flex-direction: row-reverse; }
+.message-row .message-bubble { max-width: 100%; min-width: 0; }
+.message-bubble strong { display: block; margin-bottom: 4px; }
+.message-actions { display: flex; gap: var(--sp-3); margin-top: var(--sp-2); flex-wrap: wrap; }
+.message-actions button { color: var(--accent); font-size: var(--fs-2xs); }
+.message-attachment { display: flex; gap: var(--sp-2); align-items: center; color: var(--accent); margin-top: var(--sp-2); overflow-wrap: anywhere; }
+.message-image { display: block; max-width: min(100%, 320px); max-height: 240px; object-fit: contain; border-radius: var(--r-sm); margin-top: var(--sp-2); }
+.attachment-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.attachment-controls label { cursor: pointer; }
+.social-admin-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); gap: var(--sp-4); }
+.social-admin-list { display: grid; gap: var(--sp-3); padding: 0; list-style: none; }
+.social-report { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-4); overflow-wrap: anywhere; }
+.social-report p { margin: var(--sp-2) 0; }
+.social-report-body { white-space: pre-wrap; }
+.social-report-head, .social-admin-user { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.social-admin-user > span:not(.avatar) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .social-admin-grid { grid-template-columns: 1fr; } .message-row { max-width: 100%; } .profile-summary .btn { margin-inline-start: 0; } }

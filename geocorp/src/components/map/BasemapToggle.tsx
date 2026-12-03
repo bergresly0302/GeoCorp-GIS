@@ -1,49 +1,18 @@
 import clsx from 'clsx'
 import { Icon } from '../ui/Icon'
 import { useT } from '../../lib/i18n'
-import { pickLayerForKind, setActiveRasterId } from '../../lib/rasterLayers'
-import { useRasterLayers } from './useRasterLayers'
+import { useLayerViews, type LayerView } from './useLayerViews'
 
-/**
- * Satellite ⇄ Terrain quick switch, overlaid on every map viewer.
- *
- * One shared choice for the whole app (the active raster layer id, device-local):
- * tapping a segment activates the best installed pack of that kind — the bundled
- * demo packs when present, otherwise an imported/downloaded MBTiles of that kind.
- * A kind with no installed pack stays disabled until one is imported (Manage
- * offline maps). Rendering the toggle does NOT force a choice — viewers keep
- * whatever basemap is active; the toggle simply drives it.
- */
+/** Switch the shared display view without enabling or changing any layer. */
 export function BasemapToggle({ className }: { className?: string }) {
   const t = useT()
-  const { layers, activeLayer } = useRasterLayers()
-  const satellite = pickLayerForKind(layers, 'satellite')
-  const terrain = pickLayerForKind(layers, 'terrain')
-  const kind = activeLayer?.kind === 'terrain' || activeLayer?.kind === 'satellite' ? activeLayer.kind : null
-
-  const pick = (target: 'satellite' | 'terrain') => {
-    const layer = target === 'satellite' ? satellite : terrain
-    if (layer) setActiveRasterId(layer.id)
-  }
-
-  const btn = (target: 'satellite' | 'terrain', icon: 'image' | 'layers', label: string, layer: typeof satellite) => (
-    <button
-      type="button"
-      className={clsx('basemap-toggle__btn', kind === target && 'basemap-toggle__btn--on')}
-      aria-pressed={kind === target}
-      disabled={!layer}
-      title={layer ? label : t('imagery.unavailable', 'No offline pack installed — import one from Offline maps')}
-      onClick={() => pick(target)}
-    >
-      <Icon name={icon} size={13} />
-      <span>{label}</span>
-    </button>
-  )
-
-  return (
-    <div className={clsx('basemap-toggle', className)} role="group" aria-label={t('imagery.toggleLabel', 'Basemap imagery')}>
-      {btn('satellite', 'image', t('imagery.satellite', 'Satellite'), satellite)}
-      {btn('terrain', 'layers', t('imagery.terrain', 'Terrain'), terrain)}
-    </div>
-  )
+  const { view, setView } = useLayerViews()
+  const btn = (target: LayerView, icon: 'image' | 'layers') => <button type="button"
+    className={clsx('basemap-toggle__btn', view === target && 'basemap-toggle__btn--on')}
+    aria-pressed={view === target} onClick={() => setView(target)}>
+    <Icon name={icon} size={13} /><span>{t(`imagery.${target}`)}</span>
+  </button>
+  return <div className={clsx('basemap-toggle', className)} role="group" aria-label={t('overlays.viewerView', 'Map view')}>
+    {btn('satellite', 'image')}{btn('terrain', 'layers')}
+  </div>
 }

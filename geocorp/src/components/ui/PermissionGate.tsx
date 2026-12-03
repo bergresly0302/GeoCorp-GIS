@@ -4,9 +4,9 @@ import { Button } from './primitives'
 import { Icon } from './Icon'
 import { useStore } from '../../lib/store'
 import type { PermissionCode } from '../../lib/permissions'
-import { describeRequirement } from '../../lib/permissions'
+import { PERMISSIONS } from '../../lib/permissions'
 import { useToast } from './primitives'
-import { useT } from '../../lib/i18n'
+import { useLabels, useT } from '../../lib/i18n'
 
 /* ------------------------------- Guards ---------------------------------- */
 /**
@@ -30,6 +30,9 @@ export function PermissionDenied({ codes, title }: { codes: PermissionCode[]; ti
   const { actor, roles, permissions } = useStore()
   const t = useT()
   const roleName = roles.find((r) => r.id === actor.roleId)?.name
+  const { role: roleLabel } = useLabels()
+  const labels = codes.map((code) => t(`permLabel.${code}`, PERMISSIONS.find((p) => p.code === code)?.label ?? code))
+  const requirement = labels.length ? labels.slice(1).reduce((first, second) => t('perm.or', { first, second }), labels[0]) : t('perm.thisScreen', 'this screen')
   return (
     <main className="page">
       <div className="perm-denied-wrap">
@@ -37,8 +40,8 @@ export function PermissionDenied({ codes, title }: { codes: PermissionCode[]; ti
           <span className="perm-denied__icon"><Icon name="shield" size={22} /></span>
           <h1 className="perm-denied__title">{title ?? t('gate.noAccess', 'You do not have access to this screen')}</h1>
           <p className="perm-denied__text">
-            {t('gate.needs', { code: describeRequirement(codes) }, 'This needs the {code} permission. Your role')}
-            {roleName ? <> — <strong>{roleName}</strong> —</> : null}{' '}
+            {t('gate.needs', { code: requirement }, 'This needs the {code} permission. Your role')}
+            {roleName ? <> — <strong>{roleLabel(actor.roleId, roleName)}</strong> —</> : null}{' '}
             {t('gate.grants', { n: permissions.size }, 'grants {n} of 34 codes and does not include it.')}
           </p>
 
@@ -60,7 +63,7 @@ export function PermissionDenied({ codes, title }: { codes: PermissionCode[]; ti
           </div>
 
           <p className="perm-denied__foot t-2xs t-subtle">
-            {t('gate.footnote', 'Administrators can grant this on Users & roles → Roles & permissions, or you can switch role from the account menu.')}
+            {t('gate.footnote', 'An administrator can review your permissions in Users & roles.')}
           </p>
         </section>
       </div>
@@ -73,21 +76,23 @@ export function PermissionDenied({ codes, title }: { codes: PermissionCode[]; ti
 export function useGuardedAction() {
   const toast = useToast()
   const { can } = useStore()
+  const t = useT()
   return (code: PermissionCode, action: () => void, reason?: string) => {
     if (can(code)) {
       action()
       return
     }
-    toast(reason ?? `Your role does not include ${code}`, 'warning')
+    toast(reason ?? t('perm.denied', { code: t(`permLabel.${code}`, code) }), 'warning')
   }
 }
 
 /** Renders a disabled control with an explanatory tooltip instead of hiding it. */
 export function Forbidden({ code, children, note }: { code: PermissionCode; children: ReactNode; note?: string }) {
   const { can } = useStore()
+  const t = useT()
   if (can(code)) return <>{children}</>
   return (
-    <span className="perm-hint" title={note ?? `Requires ${code}`} data-badge="no-access">
+    <span className="perm-hint" title={note ?? t('perm.required', { code: t(`permLabel.${code}`, code) })} data-badge="no-access">
       {children}
     </span>
   )

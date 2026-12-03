@@ -16,6 +16,8 @@ import { lngLatToWebMercator, type ControlPoint } from '../../lib/georef'
 import type { Category, Company, StatusDef } from '../../lib/types'
 import { useT } from '../../lib/i18n'
 import { categoryLabel } from '../../lib/categoryLabels'
+import type { VectorOverlay } from '../../lib/vectorOverlays'
+import type { LayerFocus } from '../../lib/layerExtent'
 
 type TopoObject = Parameters<typeof feature>[1]
 
@@ -41,12 +43,16 @@ interface Props {
   variant?: 'full' | 'preview'
   /** Recentre whenever this token changes (used by the synced list and Center). */
   focusToken?: number
+  layerFocus?: LayerFocus | null
   onDetails?: (id: string) => void
   onEdit?: (company: Company) => void
   canEdit?: boolean
   suppressPopup?: boolean
   /** Extra in-map controls rendered in the top-right stack, after the reset/target button. */
   controls?: React.ReactNode
+  overlays?: VectorOverlay[]
+  showBaseMap?: boolean
+  useCustomBasemap?: boolean
   /** Control points captured on the canvas (persisted by the caller). */
   controlPoints?: ControlPoint[]
   /** When true, a canvas click drops a control point instead of clearing selection. */
@@ -56,9 +62,9 @@ interface Props {
 
 export function WorldMap({
   companies, categories, statuses, selectedId, onSelect, labels,
-  showMarkers = true, height = 560, variant = 'full', focusToken = 0,
+  showMarkers = true, height = 560, variant = 'full', focusToken = 0, layerFocus = null,
   onDetails, onEdit, canEdit = true, suppressPopup = false,
-  controlPoints = [], captureMode = false, onCapture, controls,
+  controlPoints = [], captureMode = false, onCapture, controls, overlays, showBaseMap = true, useCustomBasemap = true,
 }: Props) {
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
@@ -75,6 +81,7 @@ export function WorldMap({
   const [customFc, setCustomFc] = useState<FeatureCollection<Geometry> | null>(null)
   const [customName, setCustomName] = useState<string | null>(null)
   useEffect(() => {
+    if (!useCustomBasemap) return
     let alive = true
     const load = () => {
       void getActiveBasemap().then((record) => {
@@ -94,21 +101,22 @@ export function WorldMap({
       alive = false
       window.removeEventListener(BASEMAP_EVENT, load)
     }
-  }, [])
+  }, [useCustomBasemap])
 
   /* One projection for basemap AND markers — set during render, before any memo
      that reads `project`, so both always agree on coordinates. */
+  const effectiveCustomFc = useCustomBasemap ? customFc : null
   const basemapProjection = useMemo(
-    () => (customFc ? fittedProjection(customFc) : projectionFor(BASE.width, BASE.height)),
-    [customFc],
+    () => (effectiveCustomFc ? fittedProjection(effectiveCustomFc) : projectionFor(BASE.width, BASE.height)),
+    [effectiveCustomFc],
   )
-  useMemo(() => setBaseProjection(customFc ? basemapProjection : null), [basemapProjection, customFc])
+  useMemo(() => setBaseProjection(effectiveCustomFc ? basemapProjection : null), [basemapProjection, effectiveCustomFc])
 
   /* ------------------------------ Basemap paths ----------------------------- */
   const { land, borders, graticule, labelCandidates } = useMemo(() => {
     const topo = world as unknown as { objects: { countries: TopoObject } }
     const bundled = feature(topo as never, topo.objects.countries as never) as unknown as FeatureCollection<Geometry & { properties?: { name?: string } }>
-    const fc = (customFc ?? bundled) as FeatureCollection<Geometry & { properties?: { name?: string } }>
+    const fc = (effectiveCustomFc ?? bundled) as FeatureCollection<Geometry & { properties?: { name?: string } }>
     const path = geoPath(basemapProjection)
     const labelCandidates: { name: string; x: number; y: number; w: number; h: number; area: number }[] = []
     for (const f of fc.features) {
@@ -129,7 +137,7 @@ export function WorldMap({
       graticule: path(geoGraticule10()) ?? '',
       labelCandidates,
     }
-  }, [customFc, basemapProjection])
+  }, [effectiveCustomFc, basemapProjection])
 
   /* Country labels: only those wide enough to read at the current zoom — an
      atlas-style hierarchy that scales from world view (only big countries) to
@@ -227,6 +235,17 @@ export function WorldMap({
     const next = fitView(placed)
     if (next) setView(next)
   }
+
+  const lastLayerFocus = useRef(0)
+  useEffect(() => {
+    if (!layerFocus || layerFocus.token === lastLayerFocus.current) return
+    lastLayerFocus.current = layerFocus.token
+    const [west, south, east, north] = layerFocus.bounds
+    const [x0, y0] = project(north, west)
+    const [x1, y1] = project(south, east)
+    const k = Math.max(MIN_K, Math.min(MAX_K, (BASE.width - 120) / Math.max(Math.abs(x1 - x0), 1), (BASE.height - 120) / Math.max(Math.abs(y1 - y0), 1)))
+    setView({ k, x: BASE.width / 2 - (x0 + x1) / 2 * k, y: BASE.height / 2 - (y0 + y1) / 2 * k })
+  }, [layerFocus])
 
   /* Centre on the selection when the parent asks (list click, Center button) */
   /* useRef(0): a mount-time focusToken must not be swallowed */
@@ -352,11 +371,30 @@ export function WorldMap({
         <rect width={BASE.width} height={BASE.height} fill="url(#map-glow)" />
 
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          <path d={graticule} fill="none" stroke="var(--line-subtle)" strokeWidth={0.5 / view.k} />
-          <path className="map-land" d={land} strokeWidth={0.7 / view.k} strokeLinejoin="round" />
-          <path className="map-borders" d={borders} strokeWidth={0.4 / view.k} />
+          {showBaseMap && <>
+            <path d={graticule} fill="none" stroke="var(--line-subtle)" strokeWidth={0.5 / view.k} />
+            <path className="map-land" d={land} strokeWidth={0.7 / view.k} strokeLinejoin="round" />
+          </>}
+          {overlays?.filter((overlay) => overlay.visible && overlay.opacity > 0).map((overlay) => {
+            const path = geoPath(basemapProjection).pointRadius(3 / view.k)
+            return <g key={overlay.id} opacity={overlay.opacity} pointerEvents="none" data-map-overlay={overlay.id}>
+              {overlay.data.features.map((item, index) => {
+                const d = path(item)
+                return d ? <path key={index} d={d} fill={overlay.color ?? '#ffd465'} fillOpacity={0.28} stroke={overlay.color ?? '#ffd465'} strokeWidth={1.5 / view.k} fillRule="evenodd" /> : null
+              })}
+            </g>
+          })}
+          {showBaseMap && <path className="map-borders" d={borders} strokeWidth={0.4 / view.k} />}
+          {overlays?.filter((overlay) => overlay.visible && overlay.opacity > 0 && overlay.labels).map((overlay) => {
+            const path = geoPath(basemapProjection)
+            return <g key={`labels:${overlay.id}`} opacity={overlay.opacity} pointerEvents="none">{overlay.data.features.map((item, index) => {
+              const name = typeof item.properties?.name === 'string' ? item.properties.name : null
+              const center = name ? path.centroid(item) : null
+              return name && center && center.every(Number.isFinite) ? <text key={index} x={center[0] + 4 / view.k} y={center[1] - 4 / view.k} fontSize={12 / view.k} fill="#fff" stroke="#192022" strokeWidth={3 / view.k} paintOrder="stroke">{name}</text> : null
+            })}</g>
+          })}
           <g className="map-country-labels" pointerEvents="none">
-            {countryLabels.map((l) => (
+            {showBaseMap && countryLabels.map((l) => (
               <text
                 key={l.name}
                 x={l.x}
@@ -509,7 +547,7 @@ export function WorldMap({
               <path d="M12 5.5 14.2 12 12 10.6 9.8 12 12 5.5Z" fill="currentColor" stroke="none" />
               <path d="M12 18.5 9.8 12 12 13.4l2.2-1.4-2.2 6.5Z" fill="currentColor" opacity="0.35" stroke="none" />
             </svg>
-            <span className="t-2xs">N</span>
+            <span className="t-2xs">{t('map.northShort')}</span>
           </div>
 
           <div className="map-scale" aria-hidden="true">
@@ -540,7 +578,7 @@ export function WorldMap({
             </span>
           </div>
 
-          {customName && (
+          {useCustomBasemap && showBaseMap && customName && (
             <div className="map-basemap-badge" role="note">
               <Icon name="layers" size={12} />
               <span className="t-xs">{t('map.customBasemap', 'Custom map: {name}').replace('{name}', customName)}</span>

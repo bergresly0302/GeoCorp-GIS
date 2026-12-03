@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Button, Modal, useToast } from './ui/primitives'
 import { Icon } from './ui/Icon'
 import { useStore } from '../lib/store'
@@ -19,7 +19,8 @@ const PALETTE = ['#2dd4bf', '#60a5fa', '#fbbf24', '#a78bfa', '#34d399', '#f87171
 export function ManageCategoriesDialog({ onClose }: { onClose: () => void }) {
   const t = useT()
   const toast = useToast()
-  const { categories, addCategory, updateCategory, removeCategory } = useStore()
+  const { categories, saveCategories } = useStore()
+  const [baseline] = useState(() => categories.map((category) => ({ ...category })))
 
   /* Local draft rows; committed in one pass on save, like the field options dialog. */
   const [rows, setRows] = useState<{ id: string; name: string; color: string; count: number; isNew?: boolean }[]>(
@@ -27,7 +28,6 @@ export function ManageCategoriesDialog({ onClose }: { onClose: () => void }) {
   )
   const [error, setError] = useState<string | null>(null)
 
-  const original = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories])
 
   const setRow = (i: number, patch: Partial<{ name: string; color: string }>) => {
     setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)))
@@ -62,18 +62,15 @@ export function ManageCategoriesDialog({ onClose }: { onClose: () => void }) {
         return
       }
     }
-    /* Commit renames in place (ids stay stable), then removals, then additions. */
-    for (const row of cleaned) {
-      if (!row.isNew && original.get(row.id) !== row.name) {
-        updateCategory(row.id, { name: row.name })
+    const next = cleaned.map((row) => {
+      const original = baseline.find((cat) => cat.id === row.id && !row.isNew)
+      return original ? { ...original, name: row.name, color: row.color } : {
+        id: `cat-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+        name: row.name, description: '', color: row.color, icon: 'building' as const, count: 0,
       }
-    }
-    for (const cat of categories) {
-      if (!kept.has(cat.id)) removeCategory(cat.id)
-    }
-    for (const row of cleaned) {
-      if (row.isNew) addCategory({ name: row.name, color: row.color, icon: 'building' })
-    }
+    })
+    const result = saveCategories(next, baseline)
+    if (!result.ok) { setError(t(`cat.saveError.${result.reason}`, 'Categories could not be saved. Your draft is still open.')); return }
     toast(t('options.saved', 'Options saved').replace('{field}', t('field.categoryId')))
     onClose()
   }

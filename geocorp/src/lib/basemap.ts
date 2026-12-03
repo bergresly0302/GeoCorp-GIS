@@ -9,6 +9,7 @@
  * removing maps needs no network access.
  */
 import { feature } from 'topojson-client'
+import { gpx, kml } from '@tmcw/togeojson'
 import type { FeatureCollection, Geometry } from 'geojson'
 
 export interface StoredBasemap {
@@ -20,6 +21,9 @@ export interface StoredBasemap {
   /** Bytes of the (normalised) payload. */
   size: number
   createdAt: string
+  /** Original imported file, retained for lossless export on this device. */
+  original?: Blob
+  originalName?: string
 }
 
 const DB_NAME = 'geocorp-maps'
@@ -27,7 +31,11 @@ const DB_STORE = 'basemaps'
 const LS_FALLBACK = 'geocorp.basemap.custom.v1'
 export const ACTIVE_KEY = 'geocorp.basemap.active.v1'
 export const BASEMAP_EVENT = 'geocorp:basemap'
-const MAX_BYTES = 20 * 1024 * 1024
+export const BASEMAP_REVISION_KEY = 'geocorp.basemap.revision.v1'
+const announceBasemap = () => {
+  try { localStorage.setItem(BASEMAP_REVISION_KEY, `${Date.now()}-${Math.random()}`) } catch { /* same-window updates still work */ }
+  window.dispatchEvent(new Event(BASEMAP_EVENT))
+}
 const LS_FALLBACK_BYTES = 3.5 * 1024 * 1024
 
 export const isIdbAvailable = () => {
@@ -38,19 +46,58 @@ type TopoLike = { type: 'Topology'; objects: Record<string, unknown> }
 
 /** Parse any supported map file into a GeoJSON FeatureCollection. */
 export function normalizeMapText(raw: string): FeatureCollection<Geometry> {
-  const parsed = JSON.parse(raw) as
+  let decoded: unknown
+  if (raw.trimStart().startsWith('<')) {
+    if (/<!DOCTYPE|<!ENTITY/i.test(raw)) throw new Error('XML document type declarations are not supported')
+    const doc = new DOMParser().parseFromString(raw, 'application/xml')
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('Invalid XML map file')
+    const root = doc.documentElement?.localName?.toLowerCase()
+    if (root === 'kml') decoded = kml(doc)
+    else if (root === 'gpx') decoded = gpx(doc)
+    else throw new Error('Unsupported XML map; expected KML or GPX')
+  } else decoded = JSON.parse(raw)
+  const parsed = decoded as
     | { type?: string; features?: unknown[]; objects?: Record<string, unknown>; geometry?: Geometry }
     | Geometry
     | { type: 'Feature'; geometry: Geometry | null; properties?: Record<string, unknown> }
     | { type: 'Topology' }
 
+  // GeoJSON without a legacy CRS is interpreted as WGS84. Web Mercator
+  // coordinates are reprojected explicitly; other CRSs are never guessed.
+  const crs = (parsed as { crs?: { type?: string; properties?: { name?: string } } }).crs
+  const name = crs?.type === 'name' ? crs.properties?.name : undefined
+  const wgs84 = !crs || (typeof name === 'string' && /(^EPSG:4326$|^urn:ogc:def:crs:EPSG(?::[^:]*)?:4326$|^urn:ogc:def:crs:OGC(?::[^:]*)?:CRS84$|^OGC:CRS84$)/i.test(name))
+  const mercator = typeof name === 'string' && /(^EPSG:(3857|900913)$|^urn:ogc:def:crs:EPSG(?::[^:]*)?:(3857|900913)$)/i.test(name)
+  if (!wgs84 && !mercator) throw new Error('Unsupported CRS. Reproject to WGS84 (EPSG:4326) or Web Mercator (EPSG:3857) before import')
+  const projectCoordinates = (input: unknown): unknown => {
+    if (!Array.isArray(input)) throw new Error('Invalid coordinates')
+    if (input.length >= 2 && typeof input[0] === 'number' && typeof input[1] === 'number') {
+      const [x, y] = input
+      const limit = Math.PI * 6378137
+      if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > limit + 1 || Math.abs(y) > limit + 1) throw new Error('Web Mercator coordinate outside the supported world')
+      return [x / 6378137 * 180 / Math.PI, (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * 180 / Math.PI, ...input.slice(2)]
+    }
+    return input.map(projectCoordinates)
+  }
+  const projectGeometry = (geometry: Geometry): Geometry => {
+    const { bbox: _bbox, ...rest } = geometry
+    return rest.type === 'GeometryCollection'
+      ? { ...rest, geometries: rest.geometries.map(projectGeometry) }
+      : { ...rest, coordinates: projectCoordinates(rest.coordinates) } as Geometry
+  }
   const asFc = (input: FeatureCollection<Geometry>): FeatureCollection<Geometry> => {
-    const features = input.features.filter((f) => f && f.geometry)
+    if (!Array.isArray(input.features)) throw new Error('Invalid feature collection')
+    const features = input.features.filter((f) => f && f.geometry).map((f) => {
+      if (!mercator) return f
+      const { bbox: _bbox, ...rest } = f
+      return { ...rest, geometry: projectGeometry(f.geometry) }
+    })
     if (!features.length) throw new Error('The file contains no drawable features')
-    return { ...input, features }
+    // Reprojection invalidates source-space bounding boxes, so discard them.
+    return { type: 'FeatureCollection', features }
   }
 
-  /* TopoJSON: convert the largest object (usually countries/land). */
+  /* Decode every named TopoJSON object, not just the largest layer. */
   if ((parsed as TopoLike).type === 'Topology') {
     const topo = parsed as unknown as TopoLike
     const entries = Object.entries(topo.objects ?? {})
@@ -68,7 +115,7 @@ export function normalizeMapText(raw: string): FeatureCollection<Geometry> {
       .filter((v): v is { key: string; fc: FeatureCollection<Geometry>; count: number } => Boolean(v))
       .sort((a, b) => b.count - a.count)
     if (!converted.length) throw new Error('TopoJSON objects could not be decoded')
-    return asFc(converted[0].fc)
+    return asFc({ type: 'FeatureCollection', features: converted.flatMap((item) => item.fc.features) })
   }
 
   const t = (parsed as { type?: string }).type
@@ -122,18 +169,18 @@ const idbAll = (): Promise<StoredBasemap[]> =>
 
 const idbPut = (record: StoredBasemap): Promise<void> =>
   idb((db) => new Promise((resolve, reject) => {
-    const store = db.transaction(DB_STORE, 'readwrite').objectStore(DB_STORE)
-    const req = store.put(record)
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(new Error('write failed'))
+    const tx = db.transaction(DB_STORE, 'readwrite')
+    tx.objectStore(DB_STORE).put(record)
+    tx.oncomplete = () => resolve()
+    tx.onabort = tx.onerror = () => reject(new Error('write failed'))
   }))
 
 const idbDelete = (id: string): Promise<void> =>
   idb((db) => new Promise((resolve, reject) => {
-    const store = db.transaction(DB_STORE, 'readwrite').objectStore(DB_STORE)
-    const req = store.delete(id)
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(new Error('delete failed'))
+    const tx = db.transaction(DB_STORE, 'readwrite')
+    tx.objectStore(DB_STORE).delete(id)
+    tx.oncomplete = () => resolve()
+    tx.onerror = tx.onabort = () => reject(new Error('delete failed'))
   }))
 
 const lsRead = (): StoredBasemap[] => {
@@ -149,46 +196,56 @@ const lsWrite = (list: StoredBasemap[]) => {
 }
 
 export async function loadBasemaps(): Promise<StoredBasemap[]> {
+  const fallback = lsRead()
   try {
-    return await idbAll()
+    const stored = await idbAll()
+    const ids = new Set(stored.map((item) => item.id))
+    return [...stored, ...fallback.filter((item) => !ids.has(item.id))].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   } catch {
-    return lsRead()
+    return fallback
   }
 }
 
-export async function saveBasemap(name: string, rawText: string): Promise<StoredBasemap> {
-  if (rawText.length > MAX_BYTES) {
-    throw new Error('The file exceeds the 20 MB limit')
-  }
+export async function saveBasemap(name: string, rawText: string, original?: File): Promise<StoredBasemap> {
   const fc = normalizeMapText(rawText)
   const text = JSON.stringify(fc)
   const record: StoredBasemap = {
-    id: `bm-${Date.now()}`,
+    id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
     name: name.trim() || 'My map',
     text,
     features: fc.features.length,
     size: text.length,
     createdAt: new Date().toISOString(),
+    original,
+    originalName: original?.name,
   }
   try {
     await idbPut(record)
   } catch {
+    // localStorage cannot faithfully persist a Blob. Never report success after
+    // silently losing an original file (including when quota is exceeded).
+    if (original) throw new Error('Could not save the map and original file; check device storage and quota')
     /* localStorage fallback only for small maps */
     if (text.length > LS_FALLBACK_BYTES) throw new Error('The map is too large for browser storage')
     lsWrite([...lsRead().filter((r) => r.id !== record.id), record])
   }
-  window.dispatchEvent(new Event(BASEMAP_EVENT))
+  announceBasemap()
   return record
 }
 
 export async function removeBasemap(id: string): Promise<void> {
+  const fallback = lsRead()
+  const inFallback = fallback.some((record) => record.id === id)
   try {
     await idbDelete(id)
-  } catch {
-    lsWrite(lsRead().filter((r) => r.id !== id))
+  } catch (error) {
+    if (!inFallback) throw error
   }
+  // A layer saved in fallback storage remains discoverable even after IndexedDB
+  // becomes available again, and must be removed from both locations.
+  if (inFallback) lsWrite(fallback.filter((record) => record.id !== id))
   if (getActiveBasemapId() === id) setActiveBasemapId(null)
-  window.dispatchEvent(new Event(BASEMAP_EVENT))
+  announceBasemap()
 }
 
 export const getActiveBasemapId = (): string | null => {
@@ -204,7 +261,7 @@ export const setActiveBasemapId = (id: string | null): void => {
     if (id) localStorage.setItem(ACTIVE_KEY, id)
     else localStorage.removeItem(ACTIVE_KEY)
   } catch { /* session keeps it in memory via the event */ }
-  window.dispatchEvent(new Event(BASEMAP_EVENT))
+  announceBasemap()
 }
 
 export async function getActiveBasemap(): Promise<StoredBasemap | null> {

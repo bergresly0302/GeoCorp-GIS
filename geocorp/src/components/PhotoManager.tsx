@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react'
 import { Icon } from './ui/Icon'
 import { ALL_SAMPLE_PHOTOS, CATEGORY_PHOTOS, SHARED_PHOTOS } from '../lib/samplePhotos'
-import { MAX_PHOTO_BYTES, MAX_PHOTOS, fileToAttachment } from '../lib/photoStore'
+import { MAX_PHOTO_BYTES, PHOTO_ACCEPT, fileToAttachment } from '../lib/photoStore'
+import { rememberMedia } from '../lib/mediaStore'
 import { placeholderFor } from '../lib/placeholder'
 import type { AttachedFile } from '../lib/types'
 import { useGuardedAction } from './ui/PermissionGate'
 import { useT } from '../lib/i18n'
+import type { PermissionCode } from '../lib/permissions'
 
 /**
  * Multi-image manager for a company.
@@ -20,7 +22,8 @@ import { useT } from '../lib/i18n'
  * The order of the list *is* the gallery order, so reordering here changes what
  * Previous / Next step through on the map.
  */
-export function PhotoManager({ photos, onChange, name, onPromote, logoId, primaryId, onSetPrimary }: {
+export function PhotoManager({ photos, onChange, name, onPromote, logoId, primaryId, onSetPrimary, permission = 'companies.edit' }: {
+  permission?: Extract<PermissionCode, 'companies.create' | 'companies.edit'>
   photos: AttachedFile[]
   onChange: (next: AttachedFile[]) => void
   /** Company name used in the camera-roll alt text. */
@@ -54,29 +57,28 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
     const result = await fileToAttachment(file, index)
     setBusy(false)
     if ('error' in result) {
-      setError(`${file.name} (${result.error})`)
+      setError(`${file.name} (${t(result.errorKey, result.error)})`)
       return
     }
     setError(null)
+    await rememberMedia(result.photo)
     onChange(photos.map((p, i) => (i === index ? { ...result.photo, caption: p.caption } : p)))
   }
 
-  const addFiles = async (files: FileList | null) => {
-    if (!files?.length) return
+  const addFiles = async (files: File[]) => {
+    if (!files.length || busy) return
     setBusy(true)
     setError(null)
     const next = [...photos]
     const rejected: string[] = []
     for (const file of Array.from(files)) {
-      if (next.length >= MAX_PHOTOS) {
-        rejected.push(`${file.name} (limit ${MAX_PHOTOS})`)
-        continue
-      }
       const result = await fileToAttachment(file, next.length)
       if ('error' in result) {
-        rejected.push(`${file.name} (${result.error})`)
+        rejected.push(`${file.name} (${t(result.errorKey, result.error)})`)
         continue
       }
+      // Bytes go to the media store first, so the registry write stays small.
+      await rememberMedia(result.photo)
       next.push(result.photo)
     }
     onChange(next)
@@ -85,22 +87,17 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
   }
 
   const addSample = (src: string, fileName: string, caption: string, takenAt: string) => {
-    if (photos.length >= MAX_PHOTOS) {
-      setError(t('photos.limit', { max: MAX_PHOTOS }))
-      return
+    const photo: AttachedFile = {
+      id: `p-${Date.now()}-${photos.length}`,
+      name: fileName,
+      src,
+      kind: 'photo',
+      caption,
+      takenAt,
+      size: 'Bundled',
     }
-    onChange([
-      ...photos,
-      {
-        id: `p-${Date.now()}-${photos.length}`,
-        name: fileName,
-        src,
-        kind: 'photo',
-        caption,
-        takenAt,
-        size: 'Bundled',
-      },
-    ])
+    void rememberMedia(photo)
+    onChange([...photos, photo])
     setError(null)
   }
 
@@ -131,11 +128,12 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       onDrop={(e) => {
         e.preventDefault()
         setDragging(false)
-        void addFiles(e.dataTransfer.files)
+        const files = Array.from(e.dataTransfer.files)
+        guard(permission, () => { void addFiles(files) })
       }}
     >
       <div className="photo-manager__bar">
-        <button type="button" className="btn btn--secondary btn--sm" onClick={() => guard('companies.edit', () => fileRef.current?.click())} disabled={busy}>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => guard(permission, () => fileRef.current?.click())} disabled={busy}>
           <Icon name="upload" size={14} />
           {busy ? t('photos.reading') : t('photos.upload')}
         </button>
@@ -149,19 +147,20 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
           {library ? t('photos.hideSamples') : t('photos.samples')}
         </button>
         <span className="t-2xs t-subtle" style={{ marginLeft: 'auto' }}>
-          {t('photos.count', { n: photos.length, max: MAX_PHOTOS })}
+          {t('photos.count', { n: photos.length })}
         </span>
       </div>
 
       <input
         ref={fileRef}
         type="file"
-        accept="image/*"
+        accept={PHOTO_ACCEPT}
         multiple
         hidden
         aria-label={t('photos.uploadPhotos')}
         onChange={(e) => {
-          void addFiles(e.target.files)
+          const files = Array.from(e.target.files ?? [])
+          guard(permission, () => { void addFiles(files) })
           e.target.value = ''
         }}
       />
@@ -169,11 +168,12 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       <input
         ref={replaceRef}
         type="file"
-        accept="image/*"
+        accept={PHOTO_ACCEPT}
         hidden
         aria-label={t('photos.replace', 'Replace')}
         onChange={(e) => {
-          void replaceAt(e.target.files?.[0])
+          const file = e.target.files?.[0]
+          guard(permission, () => { void replaceAt(file) })
           e.target.value = ''
         }}
       />
@@ -194,8 +194,8 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
                   key={p.src}
                   type="button"
                   className="photo-library__item"
-                  onClick={() => addSample(p.src, p.name, p.caption, p.takenAt)}
-                  title={`Add ${p.caption}`}
+                  onClick={() => guard(permission, () => addSample(p.src, p.name, p.caption, p.takenAt))}
+                  title={t('photos.addNamed', { name: p.caption ?? p.name })}
                 >
                   <img src={p.src} alt={p.caption} loading="lazy" />
                   <span>{p.caption}</span>
@@ -212,8 +212,8 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
                     key={p.src}
                     type="button"
                     className="photo-library__item"
-                    onClick={() => addSample(p.src, `${category}-${p.name}`, p.caption, p.takenAt)}
-                    title={`Add ${p.caption}`}
+                    onClick={() => guard(permission, () => addSample(p.src, `${category}-${p.name}`, p.caption, p.takenAt))}
+                    title={t('photos.addNamed', { name: p.caption ?? p.name })}
                   >
                     <img src={p.src} alt={p.caption} loading="lazy" />
                     <span>{p.caption}</span>
@@ -232,7 +232,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
         <button
           type="button"
           className="photo-manager__empty photo-manager__drop"
-          onClick={() => guard('companies.edit', () => fileRef.current?.click())}
+          onClick={() => guard(permission, () => fileRef.current?.click())}
         >
           <Icon name="upload" size={20} />
           <span className="t-sm" style={{ fontWeight: 560, color: 'var(--fg)' }}>{t('photos.dropTitle', 'Drop images here or click to upload')}</span>
@@ -260,24 +260,24 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
                   value={p.caption ?? ''}
                   placeholder={t('photos.caption')}
                   aria-label={t('photos.caption')}
-                  onChange={(e) => rename(p.id, e.target.value)}
+                  onChange={(e) => { const value = e.target.value; guard(permission, () => rename(p.id, value)) }}
                 />
                 <span className="t-2xs t-subtle">
                   {p.name}{p.size ? ` · ${p.size}` : ''}{effectivePrimaryId === p.id ? ` · ${t('photos.primary', 'primary image')}` : ''}{i === 0 ? ` · ${t('photos.cover')}` : ''}{logoId === p.src ? ` · ${t('photos.logo')}` : ''}
                 </span>
               </div>
               <div className="photo-manager__actions">
-                <button type="button" className="icon-btn" onClick={() => guard('companies.edit', () => move(i, -1))} disabled={i === 0} aria-label={t('photos.moveEarlier', { n: i + 1 })}>
+                <button type="button" className="icon-btn" onClick={() => guard(permission, () => move(i, -1))} disabled={i === 0} aria-label={t('photos.moveEarlier', { n: i + 1 })}>
                   <Icon name="chevronUp" size={14} />
                 </button>
-                <button type="button" className="icon-btn" onClick={() => guard('companies.edit', () => move(i, 1))} disabled={i === photos.length - 1} aria-label={t('photos.moveLater', { n: i + 1 })}>
+                <button type="button" className="icon-btn" onClick={() => guard(permission, () => move(i, 1))} disabled={i === photos.length - 1} aria-label={t('photos.moveLater', { n: i + 1 })}>
                   <Icon name="chevronDown" size={14} />
                 </button>
                 {onSetPrimary && (
                   <button
                     type="button"
                     className="icon-btn"
-                    onClick={() => guard('companies.edit', () => onSetPrimary(effectivePrimaryId === p.id && primaryId ? null : p.id))}
+                    onClick={() => guard(permission, () => onSetPrimary(effectivePrimaryId === p.id && primaryId ? null : p.id))}
                     aria-pressed={effectivePrimaryId === p.id}
                     aria-label={t('photos.setPrimary', 'Set as primary (main) image')}
                     title={effectivePrimaryId === p.id ? t('photos.unsetPrimary', 'Unset primary image') : t('photos.setPrimary', 'Set as primary (main) image')}
@@ -290,7 +290,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
                   <button
                     type="button"
                     className="icon-btn"
-                    onClick={() => guard('companies.edit', () => onPromote(p))}
+                    onClick={() => guard(permission, () => onPromote(p))}
                     aria-label={t('photos.promote', { n: i + 1 })}
                     title={logoId === p.src ? t('photos.promoted') : t('photos.raise')}
                     data-active={logoId === p.src || undefined}
@@ -301,13 +301,13 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
                 <button
                   type="button"
                   className="icon-btn"
-                  onClick={() => guard('companies.edit', () => { replaceIndex.current = i; replaceRef.current?.click() })}
+                  onClick={() => guard(permission, () => { replaceIndex.current = i; replaceRef.current?.click() })}
                   aria-label={t('photos.replaceOne', { n: i + 1 })}
                   title={t('photos.replace', 'Replace')}
                 >
                   <Icon name="refresh" size={14} />
                 </button>
-                <button type="button" className="icon-btn" onClick={() => guard('companies.edit', () => remove(p.id))} aria-label={t('photos.remove', { n: i + 1 })} title={t('action.delete', 'Delete')}>
+                <button type="button" className="icon-btn" onClick={() => guard(permission, () => remove(p.id))} aria-label={t('photos.remove', { n: i + 1 })} title={t('action.delete', 'Delete')}>
                   <Icon name="trash" size={14} />
                 </button>
               </div>
@@ -317,7 +317,7 @@ export function PhotoManager({ photos, onChange, name, onPromote, logoId, primar
       )}
 
       <p className="t-2xs t-subtle">
-        {t('photos.stored', { size: `${Math.round(MAX_PHOTO_BYTES / 1024 / 1024)} MB`, max: MAX_PHOTOS })}
+        {t('photos.stored', { size: `${MAX_PHOTO_BYTES / 1024 / 1024} MiB` })}
       </p>
     </div>
   )

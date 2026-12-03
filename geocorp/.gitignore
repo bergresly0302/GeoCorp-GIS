@@ -2,3 +2,12 @@ node_modules
 dist
 *.tsbuildinfo
 .DS_Store
+
+__pycache__/
+*.pyc
+
+# User profile data and SQLite journal files must not be committed.
+geocorp-profile.sqlite3*
+
+# Managed local project volume contains user data.
+volume/

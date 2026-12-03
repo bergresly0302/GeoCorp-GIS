@@ -106,9 +106,9 @@ ul[role="list"], ol[role="list"] { list-style: none; padding: 0; }
 .hide-md { display: inline-flex; }
 
 /* ------------------------------ Density mode ------------------------------ */
-.app-shell[data-density='compact'] .table td { padding-block: 6px; }
+.app-shell[data-density='compact'] .table td { padding-block: var(--ui-table-row, 6px); }
 .app-shell[data-density='compact'] .table th { padding-block: 7px; }
-.app-shell[data-density='compact'] .card__body { padding: var(--sp-4); }
+.app-shell[data-density='compact'] .card__body:not(.card__body--flush) { padding: var(--ui-card-padding, var(--sp-4)); }
 .app-shell[data-density='compact'] .card__head { padding: var(--sp-3) var(--sp-4); }
 .app-shell[data-density='compact'] .page { gap: var(--sp-4); }
 .app-shell[data-density='compact'] .stat { padding: var(--sp-4); }

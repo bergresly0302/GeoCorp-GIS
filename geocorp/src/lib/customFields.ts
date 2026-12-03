@@ -88,8 +88,70 @@ export interface CustomFieldDef {
   /** Built-ins can be renamed/reordered/hidden but never deleted. */
   builtin?: boolean
   hidden?: boolean
+  /** Optional Add Company presentation overrides; empty/absent uses the localized default. */
+  formLabel?: string
+  formPlaceholder?: string
+  formHelp?: string
+  formWidth?: 'auto' | 'standard' | 'full'
+  /** Height of long-text controls in the company form (2–8 rows). */
+  formRows?: number
+  /** User-created Add Company section; absent means ungrouped. */
+  formSectionId?: string
   /** Never included in an export (secrets). */
   private?: boolean
+}
+
+/** Section titles are explicitly editable in both interface languages. */
+export interface CompanyFormSection {
+  id: string
+  titleEn: string
+  titleAr: string
+}
+
+/** Fields with missing/deleted section IDs remain visible in the ungrouped area. */
+export function groupCompanyFormFields(fields: CustomFieldDef[], sections: CompanyFormSection[]) {
+  const ids = new Set(sections.map((s) => s.id))
+  return [
+    { section: null, fields: fields.filter((d) => !d.formSectionId || !ids.has(d.formSectionId)) },
+    ...sections.map((section) => ({ section, fields: fields.filter((d) => d.formSectionId === section.id) })),
+  ]
+}
+
+export function companySectionTitle(section: CompanyFormSection, lang: string): string {
+  return lang === 'ar' ? section.titleAr.trim() || section.titleEn.trim() : section.titleEn.trim() || section.titleAr.trim()
+}
+
+/** Presentation rules shared by the real form and its designer preview. */
+export function formFieldWide(def: CustomFieldDef): boolean {
+  return def.formWidth === 'full' || (def.formWidth !== 'standard' &&
+    (def.type === 'long_text' || def.type === 'multiselect' || def.type === 'tags' || def.key === 'lng'))
+}
+
+/** Move a field to the position of another while preserving all other definitions. */
+export function moveFormField(fields: CustomFieldDef[], id: string, targetId: string): CustomFieldDef[] {
+  const from = fields.findIndex((d) => d.id === id)
+  const to = fields.findIndex((d) => d.id === targetId)
+  if (from < 0 || to < 0 || from === to) return fields
+  const next = [...fields]
+  const [field] = next.splice(from, 1)
+  next.splice(to, 0, field)
+  return next
+}
+
+/** Apply only presentation properties; never replace schema, choices or field membership. */
+export function mergeFieldDesign(current: CustomFieldDef[], draft: CustomFieldDef[]): CustomFieldDef[] {
+  const byId = new Map(current.map((field) => [field.id, field]))
+  const ordered = draft.flatMap((item) => {
+    const existing = byId.get(item.id)
+    if (!existing) return []
+    byId.delete(item.id)
+    return [{ ...existing, hidden: existing.key === 'name' ? false : item.hidden,
+      required: existing.key === 'name' ? true : item.required,
+      formLabel: item.formLabel, formPlaceholder: item.formPlaceholder,
+      formHelp: item.formHelp, formWidth: item.formWidth, formSectionId: item.formSectionId,
+      formRows: typeof item.formRows === 'number' && Number.isInteger(item.formRows) && item.formRows >= 2 && item.formRows <= 8 ? item.formRows : undefined }]
+  })
+  return [...ordered, ...byId.values()]
 }
 
 /**
@@ -127,16 +189,16 @@ export const CORE_FIELDS: CustomFieldDef[] = [
   // Access
   { id: 'cf-ipAddress', key: 'ipAddress', label: 'IP address', type: 'ip', target: 'ipAddress', builtin: true, placeholder: 'e.g. 192.0.2.1' },
   { id: 'cf-username', key: 'username', label: 'Username', type: 'short_text', target: 'username', builtin: true, placeholder: 'Enter username' },
-  { id: 'cf-password', key: 'password', label: 'Password', type: 'password', target: 'password', help: 'This preview does not store or transmit passwords.', private: true, builtin: true, placeholder: 'Enter password' },
+  { id: 'cf-password', key: 'password', label: 'Password', type: 'password', target: 'password', help: 'Stored unencrypted on this device. Export only with care.', private: true, builtin: true, placeholder: 'Enter password' },
 
   // Classification
   { id: 'cf-importance', key: 'importance', label: 'Importance', type: 'select', target: 'importance', options: ['Low', 'Medium', 'High', 'Critical'], builtin: true, placeholder: 'Select importance' },
   { id: 'cf-type', key: 'type', label: 'Type', type: 'select', target: 'type', options: ['Customer', 'Partner', 'Supplier'], builtin: true, placeholder: 'Select type' },
   {
     id: 'cf-status', key: 'statusId', label: 'Status', type: 'select', target: 'statusId', builtin: true, placeholder: 'Select status',
-    options: ['Active', 'Inactive', 'Pending'],
-    /* The record stores the status id, the user sees the label. */
-    optionValues: { Active: 'active', Inactive: 'inactive', Pending: 'pending' },
+    options: ['Active', 'Under Review', 'In Preparation', 'Inactive', 'Needs Review'],
+    /* Stable ids retain compatibility with previously saved records. */
+    optionValues: { Active: 'active', 'Under Review': 'pending', 'In Preparation': 'onboarding', Inactive: 'inactive', 'Needs Review': 'flagged' },
   },
   { id: 'cf-note', key: 'note', label: 'Note', type: 'long_text', target: 'note', builtin: true, placeholder: 'Add a note or reminder' },
   /* The internal description is a built-in custom field, so it travels through
@@ -238,6 +300,13 @@ export const OPTIONAL_BUILTINS: CustomFieldDef[] = [
 
 export const SEED_FIELD_DEFS: CustomFieldDef[] = [...CORE_FIELDS, ...OPTIONAL_BUILTINS]
 
+/** Localize unchanged seed labels; preserve explicit user renames and custom labels. */
+export function displayFieldLabel(def: CustomFieldDef, translate: (key: string, fallback: string) => string, formOverride = false): string {
+  if (formOverride && def.formLabel) return def.formLabel
+  const seed = SEED_FIELD_DEFS.find((item) => item.id === def.id && item.key === def.key)
+  return seed && seed.label === def.label ? translate(`field.${def.key}`, def.label) : def.label
+}
+
 /* ------------------------------- Utilities -------------------------------- */
 export const slugify = (label: string): string =>
   label
@@ -262,6 +331,8 @@ export interface FieldDraft {
   options: string[]
   required: boolean
   help: string
+  formWidth?: CustomFieldDef['formWidth']
+  formSectionId?: string
   /** Existing definition when editing rather than creating. */
   id?: string
 }
@@ -291,6 +362,9 @@ export function makeField(draft: FieldDraft, existing: CustomFieldDef[]): Custom
     target: 'custom',
     options: fieldTypeMeta(draft.type).choice ? draft.options.map((o) => o.trim()).filter(Boolean) : undefined,
     required: draft.required,
+    private: draft.type === 'password' ? true : undefined,
+    formWidth: draft.formWidth,
+    formSectionId: draft.formSectionId,
     help: draft.help.trim() || undefined,
   }
 }
@@ -378,7 +452,7 @@ export function validateValue(
   t: (key: string, fallback: string) => string = (_k, fallback) => fallback,
   label?: string,
 ): string | null {
-  const empty = value === null || value === undefined || value === ''
+  const empty = value === null || value === undefined || value === '' || (typeof value === 'string' && value.trim() === '')
     || (Array.isArray(value) && value.length === 0)
     || (typeof value === 'object' && !Array.isArray(value) && !(value as AttachedFile).src)
   if (empty) {

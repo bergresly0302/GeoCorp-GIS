@@ -1,3 +1,4 @@
+import { useT } from '../../lib/i18n'
 import { useId } from 'react'
 
 /** Dependency-free SVG charts sized by their container. */
@@ -99,11 +100,12 @@ export function Donut({
 }
 
 export function HealthRing({ score, size = 40 }: { score: number; size?: number }) {
+  const t = useT()
   const r = (size - 5) / 2
   const c = 2 * Math.PI * r
   const tone = score >= 80 ? 'var(--success)' : score >= 60 ? 'var(--warning)' : 'var(--danger)'
   return (
-    <div style={{ position: 'relative', width: size, height: size, flex: '0 0 auto' }} title={`Data health ${score}/100`}>
+    <div style={{ position: 'relative', width: size, height: size, flex: '0 0 auto' }} title={t('charts.healthTitle', { score })}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)' }} aria-hidden="true">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--bg-active)" strokeWidth={3.5} />
         <circle

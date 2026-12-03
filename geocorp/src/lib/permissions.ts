@@ -179,7 +179,7 @@ export const ROUTE_PERMISSIONS: Record<string, PermissionCode[]> = {
   '/audit': ['audit.view', 'settings.audit.view'],
   '/reports': ['audit.view', 'settings.audit.view'],
   '/archive': ['companies.view'],
-  '/settings': ['settings.view', 'settings.organization.manage', 'settings.map.manage', 'settings.sync.manage'],
+  '/settings': ['settings.view', 'settings.organization.manage', 'settings.map.manage', 'settings.sync.manage', 'fields.edit'],
 }
 
 /* ------------------------------ Evaluation ------------------------------- */
@@ -203,8 +203,9 @@ export function roleById(id: string): RoleDef {
 }
 
 export function permissionsFor(actor: Actor, roles: RoleDef[] = SEEDED_ROLES): Set<PermissionCode> {
-  const role = roles.find((r) => r.id === actor.roleId) ?? roleById(actor.roleId)
-  const set = new Set<PermissionCode>(role.permissions)
+  const role = roles.find((r) => r.id === actor.roleId)
+  // Unknown or removed roles must never inherit administrator permissions.
+  const set = new Set<PermissionCode>(role?.permissions ?? [])
   actor.allow?.forEach((c) => set.add(c))
   actor.deny?.forEach((c) => set.delete(c))
   return set

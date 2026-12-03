@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
 import { Button, EmptyState, Skeleton } from './components/ui/primitives'
@@ -22,27 +22,21 @@ const Archive = lazy(() => import('./pages/Users').then((m) => ({ default: m.Arc
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const OfflineMaps = lazy(() => import('./pages/Misc').then((m) => ({ default: m.OfflineMaps })))
 const Backup = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Backup })))
+const SocialAdmin = lazy(() => import('./pages/SocialAdmin').then((m) => ({ default: m.SocialAdmin })))
+const Profile = lazy(() => import('./pages/Profile').then((m) => ({ default: m.Profile })))
+const Messages = lazy(() => import('./pages/Messages').then((m) => ({ default: m.Messages })))
 const Notifications = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Notifications })))
 const Help = lazy(() => import('./pages/Misc').then((m) => ({ default: m.Help })))
 import { Login } from './pages/Login'
-import { getSession } from './lib/auth'
-import { ensureImageryDefault } from './lib/rasterLayers'
+import { getSession, subscribeSession } from './lib/auth'
 import { ROUTE_PERMISSIONS, type PermissionCode } from './lib/permissions'
 import { useT } from './lib/i18n'
-
-const ROUTE_TITLES: Record<string, string> = {
-  '/map': 'Interactive map', '/companies': 'Companies', '/categories': 'Categories',
-  '/forms': 'Forms', '/form-builder': 'Form builder', '/map-data': 'Offline maps',
-  '/import-export': 'Import / export', '/sync': 'Sync centre', '/users': 'Users & roles', '/reports': 'Reports',
-  '/backup': 'Backup & restore', '/audit': 'Audit history', '/archive': 'Archive',
-  '/settings': 'Settings',
-}
 
 /** Wraps a route in its G-2 permission check. */
 function guard(path: string, node: React.ReactNode) {
   const codes = (ROUTE_PERMISSIONS[path] ?? []) as PermissionCode[]
   return (
-    <PermissionGate codes={codes} title={`No access to ${ROUTE_TITLES[path] ?? 'this screen'}`}>
+    <PermissionGate codes={codes}>
       {node}
     </PermissionGate>
   )
@@ -88,7 +82,6 @@ function useShortcuts() {
 
 /** First run: default every map viewer to the bundled satellite imagery (once). */
 function useImageryDefault() {
-  useEffect(() => { void ensureImageryDefault() }, [])
 }
 
 function NotFound() {
@@ -108,11 +101,18 @@ function NotFound() {
   )
 }
 
+function AdministratorOnly() {
+  const t = useT()
+  return <main className="page"><EmptyState icon="shield" title={t('users.adminOnly', 'Only administrators can manage user accounts.')} text={t('users.adminOnlyHelp', 'Contact an administrator to manage another account.')} /></main>
+}
+
 export function App() {
   useShortcuts()
   useImageryDefault()
   const { pathname } = useLocation()
   const session = getSession()
+  const [, refreshSession] = useState(0)
+  useEffect(() => subscribeSession(() => refreshSession((n) => n + 1)), [])
   /* Re-evaluated on every navigation: signing in/out flips the gate at once. */
   void pathname
   return (
@@ -143,11 +143,14 @@ export function App() {
         <Route path="map-data" element={guard('/map-data', <OfflineMaps />)} />
         <Route path="import-export" element={guard('/import-export', <ImportExport />)} />
         <Route path="sync" element={guard('/sync', <Sync />)} />
-        <Route path="users" element={guard('/users', <Users />)} />
+        <Route path="users" element={session?.roleId === 'admin' ? guard('/users', <Users />) : <PermissionGate codes={['settings.users.manage']}><AdministratorOnly /></PermissionGate>} />
         <Route path="backup" element={guard('/backup', <Backup />)} />
         <Route path="audit" element={guard('/audit', <AuditHistory />)} />
         <Route path="reports" element={guard('/reports', <Reports />)} />
         <Route path="archive" element={guard('/archive', <Archive />)} />
+        <Route path="social-admin" element={session?.roleId === 'admin' ? <SocialAdmin /> : <AdministratorOnly />} />
+        <Route path="profile" element={<Profile />} />
+        <Route path="messages" element={<Messages />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="settings" element={guard('/settings', <Settings />)} />
         <Route path="help" element={<Help />} />

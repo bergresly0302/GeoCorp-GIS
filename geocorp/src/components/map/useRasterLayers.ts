@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  RASTER_EVENT, bundledLayers, getActiveRasterId, listLayers, setActiveRasterId, type RasterLayer,
+  RASTER_EVENT, RASTER_REVISION_KEY, bundledLayers, getActiveRasterId, listLayers, setActiveRasterId, type RasterLayer,
 } from '../../lib/rasterLayers'
 
 /**
@@ -19,25 +19,30 @@ export function useRasterLayers() {
 
   useEffect(() => {
     let alive = true
+    let request = 0
     const sync = () => {
+      const sequence = ++request
       void listLayers()
         .then((ls) => {
-          if (!alive) return
+          if (!alive || sequence !== request) return
           setLayers(ls)
           const active = getActiveRasterId()
           if (active && !ls.some((l) => l.id === active)) setActiveRasterId(null)
           else setActiveId(active)
         })
-        .catch(() => { if (alive) setLayers(bundledLayers()) })
+        .catch(() => { /* retain the last known list on read failure */ })
     }
+    const onStorage = (event: StorageEvent) => { if (event.key === RASTER_REVISION_KEY || event.key === null) sync() }
     sync()
     window.addEventListener(RASTER_EVENT, sync)
+    window.addEventListener('storage', onStorage)
     return () => {
       alive = false
       window.removeEventListener(RASTER_EVENT, sync)
+      window.removeEventListener('storage', onStorage)
     }
   }, [])
 
   const activeLayer = layers.find((l) => l.id === activeId) ?? null
-  return { layers, activeLayer }
+  return { layers, activeLayer, activeId }
 }

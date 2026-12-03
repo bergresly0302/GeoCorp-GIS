@@ -14,6 +14,7 @@ import clsx from 'clsx'
 import { createPortal } from 'react-dom'
 import { Icon, type IconName } from './Icon'
 import { useT } from '../../lib/i18n'
+import { useDialogFocus } from './useDialogFocus'
 
 /* --------------------------------- Button --------------------------------- */
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'outline' | 'danger'
@@ -127,7 +128,7 @@ export function Card({
       {(title || actions) && (
         <header className="card__head">
           {title && <h2 className="card__title">{title}</h2>}
-          {actions && <div className="row">{actions}</div>}
+          {actions && <div className="card__actions">{actions}</div>}
         </header>
       )}
       <div className={clsx('card__body', flush && 'card__body--flush', bodyClassName)}>{children}</div>
@@ -325,11 +326,23 @@ export function Tabs<T extends string>({
           type="button"
           className="tab"
           aria-selected={value === it.value}
+          tabIndex={value === it.value ? 0 : -1}
+          onKeyDown={(event) => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+            const index = items.findIndex((item) => item.value === it.value)
+            const rtl = getComputedStyle(event.currentTarget).direction === 'rtl'
+            const step = (event.key === 'ArrowRight' ? 1 : -1) * (rtl ? -1 : 1)
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + step + items.length) % items.length
+            event.preventDefault()
+            onChange(items[next].value)
+            const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+            buttons?.[next]?.focus()
+          }}
           onClick={() => onChange(it.value)}
         >
           {it.label}
           {typeof it.count === 'number' && (
-            <span className="t-num" style={{ marginLeft: 6, color: 'var(--fg-subtle)' }}>
+            <span className="t-num" style={{ marginInlineStart: 6, color: 'var(--fg-subtle)' }}>
               {it.count}
             </span>
           )}
@@ -369,10 +382,6 @@ export function Skeleton({ w = '100%', h = 12, style }: { w?: number | string; h
 }
 
 /* ---------------------------------- Modal --------------------------------- */
-/* Open modals in the order they appeared, so Escape closes only the topmost
-   one instead of every nested dialog at once. */
-const modalStack: object[] = []
-
 export function Modal({
   open,
   onClose,
@@ -381,6 +390,7 @@ export function Modal({
   children,
   footer,
   size = 'md',
+  closeOnBackdrop = true,
 }: {
   open: boolean
   onClose: () => void
@@ -389,52 +399,21 @@ export function Modal({
   children?: ReactNode
   footer?: ReactNode
   size?: 'md' | 'lg' | 'xl'
+  /** Whether a click outside the dialog closes it. */
+  closeOnBackdrop?: boolean
 }) {
   const t = useT()
   const ref = useRef<HTMLDivElement>(null)
-  const onCloseRef = useRef(onClose)
-  onCloseRef.current = onClose
-  const stackToken = useRef({})
-
-  useEffect(() => {
-    if (!open) return
-    modalStack.push(stackToken.current)
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === stackToken.current) onCloseRef.current()
-      if (e.key === 'Tab' && ref.current) {
-        const nodes = ref.current.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-        )
-        if (!nodes.length) return
-        const first = nodes[0]
-        const last = nodes[nodes.length - 1]
-        if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault()
-          first.focus()
-        } else if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault()
-          last.focus()
-        }
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      const i = modalStack.indexOf(stackToken.current)
-      if (i >= 0) modalStack.splice(i, 1)
-      document.body.style.overflow = prev
-    }
-  }, [open])
+  useDialogFocus(ref, open, onClose)
 
   if (!open) return null
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="overlay" onMouseDown={(e) => closeOnBackdrop && e.target === e.currentTarget && onClose()}>
       <div
         ref={ref}
         className={clsx('modal', size === 'lg' && 'modal--lg', size === 'xl' && 'modal--xl')}
         role="dialog"
+        tabIndex={-1}
         aria-modal="true"
         aria-label={title}
       >
@@ -478,7 +457,18 @@ export function Menu({
     }
     /* Keyboard support for role="menu": Escape closes, arrows/Home/End move focus. */
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setOpen(false); return }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setOpen(false)
+        hostRef.current?.querySelector<HTMLElement>('button, a[href]')?.focus()
+        return
+      }
+      if (e.key === 'Tab' && menuRef.current?.contains(document.activeElement)) {
+        hostRef.current?.querySelector<HTMLElement>('button, a[href]')?.focus()
+        setOpen(false)
+        return
+      }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
       const menuEl = menuRef.current
       const items = menuEl
@@ -495,10 +485,10 @@ export function Menu({
       items[next].focus()
     }
     document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey, true)
     return () => {
       document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey, true)
     }
   }, [open])
 

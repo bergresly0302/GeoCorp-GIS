@@ -16,7 +16,8 @@ export function Categories() {
   const navigate = useNavigate()
   const toast = useToast()
   const guard = useGuardedAction()
-  const { categories, companies, addCategory, updateCategory, removeCategory } = useStore()
+  const { categories, companies, saveCategories } = useStore()
+  const [baseline, setBaseline] = useState<Category[]>([])
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Category | null>(null)
   const [confirm, setConfirm] = useState<Category | null>(null)
@@ -26,24 +27,25 @@ export function Categories() {
 
   const openNew = () => {
     setEditing(null)
+    setBaseline(categories.map((category) => ({ ...category })))
     setDraft({ name: '', description: '', color: palette[list.length % palette.length], icon: 'building' })
     setModalOpen(true)
   }
   const openEdit = (c: Category) => {
     setEditing(c)
+    setBaseline(categories.map((category) => ({ ...category })))
     setDraft({ name: c.name, description: c.description, color: c.color, icon: c.icon })
     setModalOpen(true)
   }
 
   const save = () => {
     if (!draft.name.trim()) { toast(t('cat.nameRequired'), 'error'); return }
-    if (editing) {
-      updateCategory(editing.id, { name: draft.name.trim(), description: draft.description, color: draft.color, icon: draft.icon })
-      toast(t('cat.updated', { name: draft.name }))
-    } else {
-      addCategory({ name: draft.name.trim(), description: draft.description, color: draft.color, icon: draft.icon })
-      toast(t('cat.created', { name: draft.name }))
-    }
+    const next = editing ? baseline.map((cat) => cat.id === editing.id ? { ...cat, ...draft, name: draft.name.trim() } : cat) : [
+      ...baseline, { ...draft, name: draft.name.trim(), id: `cat-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`, count: 0 },
+    ]
+    const result = saveCategories(next, baseline)
+    if (!result.ok) { toast(t(`cat.saveError.${result.reason}`, 'Categories could not be saved. Your draft is still open.'), 'error'); return }
+    toast(editing ? t('cat.updated', { name: draft.name }) : t('cat.created', { name: draft.name }))
     setModalOpen(false)
   }
 
@@ -61,7 +63,7 @@ export function Categories() {
           <div className="stack-3">
             <div className="row-between"><span className="t-xs t-subtle">{t('cat.count')}</span><span className="t-sm t-num" style={{ fontWeight: 600 }}>{list.length}</span></div>
             <div className="row-between"><span className="t-xs t-subtle">{t('cat.classified')}</span><span className="t-sm t-num" style={{ fontWeight: 600 }}>{companies.filter((c) => !c.archived).length}</span></div>
-            <div className="row-between"><span className="t-xs t-subtle">{t('dash.unclassified')}</span><Badge tone="success">0</Badge></div>
+            <div className="row-between"><span className="t-xs t-subtle">{t('dash.unclassified')}</span><Badge tone="success">{companies.filter((c) => !c.archived && !list.some((category) => category.id === c.categoryId)).length}</Badge></div>
             <div className="divider" />
             <p className="t-xs t-subtle" style={{ lineHeight: 1.6 }}>
               {t('cat.shared')}
@@ -121,7 +123,7 @@ export function Categories() {
                 <div className="row" style={{ gap: 2 }}>
                   <IconButton name="eye" label={`View ${c.name} records`} size={14} onClick={() => navigate(`/companies?cat=${c.id}`)} />
                   <IconButton name="edit" label={t('action.edit')} size={14} onClick={() => openEdit(c)} />
-                  <IconButton name="trash" label={t('action.delete')} size={14} onClick={() => setConfirm(c)} />
+                  <IconButton name="trash" label={t('action.delete')} size={14} onClick={() => { setBaseline(categories.map((category) => ({ ...category }))); setConfirm(c) }} />
                 </div>
               </div>
             </Card>
@@ -157,12 +159,12 @@ export function Categories() {
                   data-active={draft.color === p}
                   style={{ background: p }}
                   onClick={() => setDraft({ ...draft, color: p })}
-                  aria-label={`Select colour ${p}`}
+                  aria-label={t('cat.selectColor', { color: p })}
                 />
               ))}
             </div>
           </Field>
-          <Field label="Icon">
+          <Field label={t('cat.icon')}>
             <div className="icon-choice-row">
               {iconChoices.map((i) => (
                 <button
@@ -170,7 +172,7 @@ export function Categories() {
                   className="icon-choice"
                   data-active={draft.icon === i}
                   onClick={() => setDraft({ ...draft, icon: i })}
-                  aria-label={`Use ${i} icon`}
+                  aria-label={t('cat.selectIcon', { icon: i })}
                 >
                   <Icon name={i} size={16} />
                 </button>
@@ -189,9 +191,9 @@ export function Categories() {
         confirmLabel={t('cat.delete')}
         onConfirm={() => {
           if (confirm) {
-            const ok = removeCategory(confirm.id)
-            if (ok) toast(t('cat.deleted', { name: confirm.name }), 'warning')
-            else toast(t('cat.inUse', { n: confirm.count }), 'error')
+            const result = saveCategories(baseline.filter((category) => category.id !== confirm.id), baseline)
+            if (result.ok) toast(t('cat.deleted', { name: confirm.name }), 'warning')
+            else toast(t(`cat.saveError.${result.reason}`, 'Categories could not be saved.'), 'error')
           }
           setConfirm(null)
         }}

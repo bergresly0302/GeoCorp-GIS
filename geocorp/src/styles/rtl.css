@@ -34,7 +34,9 @@
 [dir='rtl'] .app-shell { direction: rtl; }
 [dir='rtl'] .main-col { direction: rtl; }
 
-[dir='rtl'] .sidebar { border-inline-end: 0; border-inline-start: 1px solid var(--line); }
+[dir='rtl'] .sidebar { border-inline-start: 0; border-inline-end: 1px solid var(--line-subtle); }
+[dir='rtl'] .drawer { animation-name: slide-in-rtl; }
+@keyframes slide-in-rtl { from { transform: translateX(12px); opacity: 0.6; } }
 
 /* The active-marker bar sits at the reading edge: right edge in RTL. */
 [dir='rtl'] .nav-item[data-active="true"],

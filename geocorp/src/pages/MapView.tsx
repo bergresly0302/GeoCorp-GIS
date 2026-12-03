@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import { classificationOptions } from '../lib/classification'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Badge, Button, Card, EmptyState, IconButton, Menu, PageHeader, useDebounced, useToast,
+  Badge, Button, Card, EmptyState, IconButton, PageHeader, useDebounced, useToast,
 } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { WorldMap } from '../components/map/WorldMap'
 import { TileMap } from '../components/map/TileMap'
-import { setActiveRasterId } from '../lib/rasterLayers'
-import { useRasterLayers } from '../components/map/useRasterLayers'
+import { getRasterExtent } from '../lib/rasterLayers'
+import { vectorBounds, type LayerFocus } from '../lib/layerExtent'
+import { useSelectedLayer } from '../components/map/useSelectedLayer'
+import { useManagedLayers } from '../components/map/useManagedLayers'
 import { BasemapToggle } from '../components/map/BasemapToggle'
 import { DetailsPanel } from '../components/map/DetailsPanel'
 import { CompanyForm } from '../components/CompanyForm'
@@ -17,7 +20,6 @@ import { useT } from '../lib/i18n'
 import { categoryLabel } from '../lib/categoryLabels'
 import { money, relative } from '../lib/format'
 import { statuses } from '../lib/seed'
-import type { Company } from '../lib/types'
 import { useGuardedAction } from '../components/ui/PermissionGate'
 import { ErrorBoundary } from '../components/ui/ErrorBoundary'
 import { GcpPanel } from '../components/map/GcpPanel'
@@ -37,7 +39,7 @@ export function MapView() {
   const toast = useToast()
   const t = useT()
   const guard = useGuardedAction()
-  const { companies, categories, archiveCompany } = useStore()
+  const { companies, categories, fieldDefs } = useStore()
   const [params] = useSearchParams()
 
   const [selectedId, setSelectedId] = useState<string | null>(params.get('focus'))
@@ -53,8 +55,47 @@ export function MapView() {
   const [status, setStatus] = useState('all')
   const [focusToken, setFocusToken] = useState(0)
   const [formOpen, setFormOpen] = useState(false)
-  const [editing, setEditing] = useState<Company | null>(null)
   const [gcpOpen, setGcpOpen] = useState(false)
+  const managed = useManagedLayers()
+  const { drawingStack, displayedRasters, displayedVectors, worldBaseVisible, referenceRaster } = managed
+  const [layerFocus, setLayerFocus] = useState<LayerFocus | null>(null)
+  const lastLayerRequest = useRef('')
+  const layerRequestSequence = useRef(0)
+  const selectedLayerRequest = useSelectedLayer()
+  const linkedKind = params.get('layerKind')
+  const linkedId = params.get('layerId')
+  const selectedEntry = selectedLayerRequest ? managed.views.layers[`${selectedLayerRequest.kind}:${selectedLayerRequest.id}`] : undefined
+  const selectedRequest = !params.get('focus') && !(linkedKind && linkedId) && selectedEntry?.enabled && selectedEntry.view === managed.views.view ? selectedLayerRequest : null
+  const focusKind = linkedKind ?? selectedRequest?.kind ?? null
+  const focusId = linkedId ?? selectedRequest?.id ?? null
+  useEffect(() => {
+    if ((focusKind !== 'raster' && focusKind !== 'vector') || !focusId) {
+      if (lastLayerRequest.current) { layerRequestSequence.current++; lastLayerRequest.current = '' }
+      return
+    }
+    const key = `${focusKind}:${focusId}:${selectedRequest?.token ?? 'link'}`
+    if (lastLayerRequest.current && lastLayerRequest.current !== key) { layerRequestSequence.current++; lastLayerRequest.current = '' }
+    const raster = focusKind === 'raster' ? managed.raster.overlays.find((item) => item.layer.id === focusId) : undefined
+    const vector = focusKind === 'vector' ? managed.vector.overlays.find((item) => item.id === focusId) : undefined
+    if (!raster && !vector) return // Imported layers load asynchronously.
+    if (lastLayerRequest.current === key) return
+    lastLayerRequest.current = key
+    const sequence = ++layerRequestSequence.current
+    void (async () => {
+      try {
+        // Explicit Use this map actions use metadata only: deriving bounds by
+        // scanning an unindexed, very large archive could stall the viewer.
+        const bounds = raster?.layer.bounds
+        const metadataBounds = bounds && bounds.every(Number.isFinite) && bounds[0] >= -180 && bounds[2] <= 180 && bounds[0] < bounds[2] && bounds[1] >= -85.05112878 && bounds[3] <= 85.05112878 && bounds[1] < bounds[3] ? bounds : null
+        const extent = raster ? (selectedRequest ? metadataBounds ? { bounds: metadataBounds, minZoom: raster.layer.minZoom, maxZoom: raster.layer.maxZoom } : null : await getRasterExtent(raster.layer)) : vector ? { bounds: vectorBounds(vector.data) } : null
+        if (!extent?.bounds) throw new Error('No drawable extent')
+        if (sequence === layerRequestSequence.current) setLayerFocus({ ...extent, bounds: extent.bounds, token: sequence })
+      } catch {
+        if (sequence === layerRequestSequence.current) toast(selectedRequest ? t('overlays.selectedExtentMissing', 'The layer is active, but its coverage is unknown. Pan and zoom to its location manually.') : t('overlays.extentError', 'Could not determine this layer’s coverage. Check that its data is available and valid.'), 'warning')
+      }
+    })()
+  }, [focusKind, focusId, selectedRequest, managed.raster.overlays, managed.vector.overlays, t, toast])
+  useEffect(() => () => { layerRequestSequence.current++; lastLayerRequest.current = '' }, [])
   const [gcps, setGcps] = useState<ControlPoint[]>(() => loadControlPoints())
   const [gcpCrs, setGcpCrs] = useState<string>(() => loadControlPointCrs())
   const [captureMode, setCaptureMode] = useState(false)
@@ -86,17 +127,16 @@ export function MapView() {
     gcpReprojectAll(crs)
   }
 
-  const { layers: rasterLayers, activeLayer } = useRasterLayers()
 
   const selected = companies.find((c) => c.id === selectedId) ?? null
 
   const importanceOptions = useMemo(
-    () => [...new Set(companies.map((c) => c.importance).filter(Boolean))].sort(),
-    [companies],
+    () => classificationOptions('importance', companies, fieldDefs),
+    [companies, fieldDefs],
   )
   const typeOptions = useMemo(
-    () => [...new Set(companies.map((c) => c.type).filter(Boolean))].sort(),
-    [companies],
+    () => classificationOptions('type', companies, fieldDefs),
+    [companies, fieldDefs],
   )
   const clearAllFilters = () => { setSearch(''); setCategory('all'); setImportance('all'); setType('all'); setStatus('all') }
 
@@ -123,11 +163,6 @@ export function MapView() {
     setFocusToken((t) => t + 1)
   }
 
-  const openEdit = (company: Company) => {
-    setEditing(company)
-    setFormOpen(true)
-  }
-
   /* Keep the details panel in step with markers removed from the map */
   useEffect(() => {
     if (selectedId && !companies.some((c) => c.id === selectedId && !c.archived)) {
@@ -136,8 +171,7 @@ export function MapView() {
     }
   }, [companies, selectedId])
 
-  /* In-map display controls, rendered inside the engines' top-right control stack
-     right after the reset-view target button: Satellite ⇄ Terrain, Markers, Labels. */
+  const mayCoverLayers = drawingStack.some((entry, index) => index > 0 && entry.kind === 'raster' && entry.item.visible && entry.item.opacity > 0 && drawingStack.slice(0, index).some((below) => below.item.visible && below.item.opacity > 0))
   const viewerControls = (
     <div className="map-hud" role="toolbar" aria-label={t('map.displayControls', 'Map display controls')}>
       <BasemapToggle />
@@ -178,7 +212,7 @@ export function MapView() {
             <Badge tone="neutral">{t('map.onMap', { n: located.length })}</Badge>
             {unlocated.length > 0 && <Badge tone="warning">{t('map.unlocatedCount', { n: unlocated.length })}</Badge>}
             <Button variant="secondary" icon="download" onClick={() => guard('data.export', () => toast(t('map.exportImage')))}>{t('map.exportImage')}</Button>
-            <Button variant="primary" icon="plus" onClick={() => guard('companies.create', () => { setEditing(null); setFormOpen(true) })}>{t('action.addCompany')}</Button>
+            <Button variant="primary" icon="plus" onClick={() => guard('companies.create', () => { setFormOpen(true) })}>{t('action.addCompany')}</Button>
           </>
         }
       />
@@ -213,7 +247,7 @@ export function MapView() {
               aria-label={t('io.attrImportance', 'Importance')}
             >
               <option value="all">{t('filter.allImportance', 'All importance')}</option>
-              {importanceOptions.map((v) => <option key={v} value={v}>{v}</option>)}
+              {importanceOptions.map((v) => <option key={v} value={v}>{t(`importance.${v}`, v)}</option>)}
             </select>
             <select
               className="select select--sm"
@@ -222,7 +256,7 @@ export function MapView() {
               aria-label={t('io.attrType', 'Type')}
             >
               <option value="all">{t('filter.allType', 'All types')}</option>
-              {typeOptions.map((v) => <option key={v} value={v}>{v}</option>)}
+              {typeOptions.map((v) => <option key={v} value={v}>{t(`type.${v}`, v)}</option>)}
             </select>
             <select
               className="select select--sm"
@@ -234,42 +268,6 @@ export function MapView() {
               {statuses.map((s) => <option key={s.id} value={s.id}>{t(`status.${s.id}`, s.name)}</option>)}
             </select>
             <div className="map-toolbar__row">
-              <Menu
-                trigger={(p) => (
-                  <button className="map-toggle" data-on={Boolean(activeLayer)} {...p} title={t('raster.layers', 'Map layers')}>
-                    <Icon name="layers" size={13} />
-                    <span style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {activeLayer ? activeLayer.name : t('raster.vector', 'Vector — Natural Earth')}
-                    </span>
-                    <Icon name="chevronDown" size={12} />
-                  </button>
-                )}
-              >
-                {(close) => (
-                  <>
-                    <button className="menu__item" onClick={() => { close(); setActiveRasterId(null) }}>
-                      <Icon name="globe" size={14} />
-                      <span style={{ flex: 1, textAlign: 'start' }}>{t('raster.vector', 'Vector — Natural Earth')}</span>
-                      {!activeLayer && <Icon name="check" size={13} />}
-                    </button>
-                    {rasterLayers.map((l) => (
-                      <button key={l.id} className="menu__item" onClick={() => { close(); setActiveRasterId(l.id) }}>
-                        <Icon name={l.kind === 'terrain' ? 'layers' : 'image'} size={14} />
-                        <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
-                          <span className="t-sm" style={{ display: 'block', fontWeight: 540 }}>{l.name}</span>
-                          <span className="t-2xs t-subtle">{t('raster.kind.' + l.kind, l.kind)} · z{l.minZoom}–{l.maxZoom}</span>
-                        </span>
-                        {activeLayer?.id === l.id && <Icon name="check" size={13} />}
-                      </button>
-                    ))}
-                    <div className="menu__sep" />
-                    <button className="menu__item" onClick={() => { close(); navigate('/map-data') }}>
-                      <Icon name="settings" size={14} />
-                      <span style={{ flex: 1, textAlign: 'start' }}>{t('raster.manage', 'Manage offline maps…')}</span>
-                    </button>
-                  </>
-                )}
-              </Menu>
               <button
                 className="map-toggle"
                 data-on={gcpOpen}
@@ -344,10 +342,16 @@ export function MapView() {
         <div className="map-stage" data-details={detailsOpen && Boolean(selected)}>
           {/* The map is contained on its own: if a record breaks rendering, the
               toolbar, list and details panel stay usable around it. */}
-          <ErrorBoundary scope="The map" onReset={() => setSelectedId(null)}>
-          {activeLayer ? (
+          <ErrorBoundary scope="boundary.map" onReset={() => setSelectedId(null)}>
+          {referenceRaster ? (
             <TileMap
-              layer={activeLayer}
+              layer={referenceRaster}
+              anchorIsBase={false}
+              preserveViewOnLayerChange
+              layerFocus={layerFocus}
+              overlays={displayedVectors}
+              rasterOverlays={displayedRasters}
+              drawingStack={drawingStack}
               companies={filtered}
               categories={categories}
               statuses={statuses}
@@ -359,7 +363,7 @@ export function MapView() {
               focusToken={focusToken}
               suppressPopup={detailsOpen}
               onDetails={(id) => focusCompany(id)}
-              onEdit={openEdit}
+              canEdit={false}
               controlPoints={gcps}
               captureMode={captureMode && gcpOpen}
               onCapture={addGcp}
@@ -367,6 +371,10 @@ export function MapView() {
             />
           ) : (
           <WorldMap
+            layerFocus={layerFocus}
+            overlays={displayedVectors}
+            showBaseMap={worldBaseVisible}
+            useCustomBasemap={false}
             companies={filtered}
             categories={categories}
             statuses={statuses}
@@ -381,7 +389,7 @@ export function MapView() {
             /* The details panel supersedes the popup; showing both overlaps them */
             suppressPopup={detailsOpen}
             onDetails={(id) => focusCompany(id)}
-            onEdit={openEdit}
+            canEdit={false}
             controlPoints={gcps}
             captureMode={captureMode && gcpOpen}
             onCapture={addGcp}
@@ -389,7 +397,17 @@ export function MapView() {
           />
           )}
           </ErrorBoundary>
+          {drawingStack.length === 0 && <div className="map-background-notice" role="status" data-testid="empty-layer-view">
+            <Icon name="layers" size={16} aria-hidden="true" />
+            <span>{t('overlays.noLayersInView', 'No enabled layers are assigned to this view. Choose layers in Offline maps.')}</span>
+            <Button size="sm" variant="secondary" onClick={() => navigate('/map-data')}>{t('map.manageLayers', 'Manage layers')}</Button>
+          </div>}
 
+          {mayCoverLayers && <div className="map-background-notice" role="status" data-testid="layer-covered-warning">
+            <Icon name="warning" size={16} aria-hidden="true" />
+            <span>{t('overlays.layersMayBeCovered', 'A raster layer may cover other enabled layers in this view. Turn it off in Offline maps if needed.')}</span>
+            <Button size="sm" variant="secondary" onClick={() => navigate('/map-data')}>{t('map.manageLayers', 'Manage layers')}</Button>
+          </div>}
 
           {/* ------------------ Control points workbench ------------------- */}
           {gcpOpen && (
@@ -409,14 +427,13 @@ export function MapView() {
 
           {/* ------------------------- Details panel ------------------------- */}
           {detailsOpen && selected && (
-            <ErrorBoundary scope="The details panel" onReset={() => setDetailsOpen(false)}>
+            <ErrorBoundary scope="boundary.details" onReset={() => setDetailsOpen(false)}>
             <DetailsPanel
               company={selected}
               category={categories.find((c) => c.id === selected.categoryId)}
               status={statuses.find((s) => s.id === selected.statusId)}
               onClose={() => setDetailsOpen(false)}
               onCenter={() => setFocusToken((t) => t + 1)}
-              onEdit={() => openEdit(selected)}
             />
             </ErrorBoundary>
           )}
@@ -437,7 +454,6 @@ export function MapView() {
             </div>
             <div className="row" style={{ gap: 'var(--sp-2)' }}>
               <Button size="sm" variant="secondary" icon="expand" onClick={() => setDetailsOpen(true)}>{t('action.open')}</Button>
-              <Button size="sm" variant="ghost" icon="archive" onClick={() => { archiveCompany(selected.id); toast(t('details.archived', { name: selected.name })) }}>{t('action.archive')}</Button>
             </div>
           </div>
         </Card>
@@ -445,8 +461,8 @@ export function MapView() {
 
       <CompanyForm
         open={formOpen}
-        company={editing}
-        onClose={() => { setFormOpen(false); setEditing(null) }}
+        company={null}
+        onClose={() => setFormOpen(false)}
         onSaved={(saved) => {
           setSelectedId(saved.id)
           setDetailsOpen(true)

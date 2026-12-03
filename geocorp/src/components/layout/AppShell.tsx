@@ -27,7 +27,7 @@ export function AppShell() {
         {/* Route content is contained: a screen that throws still leaves the
             navigation, header and account controls usable. The boundary resets
             when the route changes so one broken screen cannot poison the next. */}
-        <ErrorBoundary key={pathname} scope="This screen">
+        <ErrorBoundary key={pathname} scope="boundary.screen">
           <div id="main-content" tabIndex={-1} style={{ outline: 'none' }}>
             <Outlet />
           </div>

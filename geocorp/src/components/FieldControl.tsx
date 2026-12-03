@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
 import { Icon } from './ui/Icon'
 import { placeholderFor } from '../lib/placeholder'
-import { fileToAttachment } from '../lib/photoStore'
+import { fileToAttachment, PHOTO_ACCEPT } from '../lib/photoStore'
 import type { AttachedFile } from '../lib/types'
+import { statuses } from '../lib/seed'
 import { optionPairs, withOption, type CustomFieldDef, type FieldValue } from '../lib/customFields'
 
 /**
@@ -27,6 +28,7 @@ export function FieldControl({
   onRemoveOption,
   onManageOptions,
   compact,
+  useFormOverrides = false,
   t,
 }: {
   def: CustomFieldDef
@@ -41,6 +43,8 @@ export function FieldControl({
   onManageOptions?: () => void
   /** Denser rendering for the details panel. */
   compact?: boolean
+  /** Apply Add Company-specific presentation overrides. */
+  useFormOverrides?: boolean
   /** Translation resolver, so control chrome follows the interface language. */
   t?: (key: string, fallback: string) => string
 }) {
@@ -50,7 +54,7 @@ export function FieldControl({
   const id = idPrefix ? `${idPrefix}-${def.id}` : def.id
   const text = value === null || value === undefined ? '' : Array.isArray(value) ? value.join(', ') : String(value)
   /* A definition placeholder (the spec's wording) wins over the type default. */
-  const placeholder = def.placeholder ? tr(`ph.${def.key}`, def.placeholder) : placeholderForField(def)
+  const placeholder = (useFormOverrides && def.formPlaceholder) || (def.placeholder ? tr(`ph.${def.key}`, def.placeholder) : placeholderForField(def))
 
   /* --------------------- Text with an editable option list ------------------ */
   if (def.type === 'suggest') {
@@ -89,6 +93,14 @@ export function FieldControl({
   if (def.type === 'select' || def.type === 'radio' || def.type === 'multiselect') {
     const options = def.options ?? []
     const pairs = optionPairs(def)
+    if (def.builtin && def.key === 'statusId') {
+      for (const status of statuses) if (!pairs.some((pair) => pair.value === status.id)) pairs.push({ value: status.id, label: status.name })
+    }
+    const choiceLabel = (label: string, stored: string) => {
+      if (def.builtin && def.key === 'statusId') { const status = statuses.find((item) => item.id === stored); if (status) return tr(`status.${stored}`, status.name) }
+      if (def.builtin && (def.key === 'importance' || def.key === 'type')) return tr(`${def.key}.${stored}`, label)
+      return label
+    }
     if (def.type === 'select') {
       return (
         <div className="stack-2">
@@ -101,7 +113,7 @@ export function FieldControl({
               onChange={(e) => onChange(e.target.value)}
             >
               <option value="">{placeholder ?? (def.required ? tr('field.selectOption', 'Select an option…') : tr('field.notSet', 'Not set'))}</option>
-              {pairs.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {pairs.map((o) => <option key={o.value} value={o.value}>{choiceLabel(o.label, o.value)}</option>)}
               {/* A value that is no longer in the option list must stay visible. */}
               {text && !pairs.some((p) => p.value === text) && <option value={text}>{text}</option>}
             </select>
@@ -140,7 +152,7 @@ export function FieldControl({
                 onClick={() => toggle(stored)}
               >
                 {def.type !== 'radio' && <Icon name={active ? 'check' : 'plus'} size={12} />}
-                {option}
+                {choiceLabel(option, stored)}
               </button>
             )
           })}
@@ -191,7 +203,7 @@ export function FieldControl({
       <textarea
         id={id}
         className="textarea"
-        rows={compact ? 2 : 3}
+        rows={compact ? 2 : useFormOverrides && Number.isInteger(def.formRows) && def.formRows! >= 2 && def.formRows! <= 8 ? def.formRows : 3}
         value={text}
         aria-invalid={Boolean(error) || undefined}
         placeholder={placeholder ?? (def.help ? undefined : tr('field.addPlaceholder', 'Add a value'))}
@@ -344,7 +356,7 @@ function AddOptionField({
         type="button"
         className={inline ? 'choice-pill choice-pill--add' : 'btn btn--ghost btn--sm option-add-btn'}
         onClick={() => setOpen(true)}
-        aria-label={`Add an option to ${label}`}
+        aria-label={t('options.addTo', 'Add an option to {field}').replace('{field}', label)}
       >
         <Icon name="plus" size={12} />
         {t('action.addOption', 'Add option')}
@@ -358,7 +370,7 @@ function AddOptionField({
         value={draft}
         autoFocus
         placeholder={t('field.newOption', 'New option')}
-        aria-label={`New option for ${label}`}
+        aria-label={t('options.newFor', 'New option for {field}').replace('{field}', label)}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
@@ -404,8 +416,8 @@ function OptionChips({
           {o}
           <button
             type="button"
-            aria-label={`Remove option ${o}`}
-            title={`Remove ${o}`}
+            aria-label={t('options.removeNamed', 'Remove option {option}').replace('{option}', o)}
+            title={t('options.removeNamed', 'Remove option {option}').replace('{option}', o)}
             onClick={() => onRemove(o)}
           >
             <Icon name="x" size={10} />
@@ -429,13 +441,15 @@ function LogoControl({
   const logo = (value && typeof value === 'object' && !Array.isArray(value) ? value : null) as AttachedFile | null
   const fileRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
 
   const upload = async (file: File | undefined) => {
     if (!file) return
     setBusy(true)
+    setUploadError(null)
     const result = await fileToAttachment(file, 0)
     setBusy(false)
-    if ('error' in result) return
+    if ('error' in result) { setUploadError(`${file.name}: ${t(result.errorKey, result.error)}`); return }
     onChange({ ...result.photo, caption: t('field.logo', 'Company logo') })
   }
 
@@ -463,10 +477,12 @@ function LogoControl({
           {!compact && <span className="t-2xs t-subtle">{t('photos.promoteHint', 'or promote a photo below')}</span>}
         </div>
       </div>
+      {uploadError && <p className="photo-manager__error" role="alert">{uploadError}</p>}
       <input
         ref={fileRef}
         type="file"
-        accept="image/*"
+        accept={PHOTO_ACCEPT}
+        aria-label={t('photos.uploadLogo', 'Upload logo')}
         hidden
         onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = '' }}
       />

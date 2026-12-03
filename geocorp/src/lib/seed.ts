@@ -12,10 +12,10 @@ export const categories: Category[] = [
 
 export const statuses: StatusDef[] = [
   { id: 'active', name: 'Active', tone: 'success' },
-  { id: 'pending', name: 'Pending review', tone: 'warning' },
-  { id: 'onboarding', name: 'Onboarding', tone: 'info' },
+  { id: 'pending', name: 'Under Review', tone: 'warning' },
+  { id: 'onboarding', name: 'In Preparation', tone: 'info' },
   { id: 'inactive', name: 'Inactive', tone: 'neutral' },
-  { id: 'flagged', name: 'Needs attention', tone: 'danger' },
+  { id: 'flagged', name: 'Needs Review', tone: 'danger' },
 ]
 
 /** Bundled imagery per category — see `samplePhotos.ts`. */

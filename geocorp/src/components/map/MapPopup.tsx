@@ -6,6 +6,7 @@ import type { Company, Category, StatusDef } from '../../lib/types'
 import { formatCoord } from '../../lib/normalize'
 import { ErrorBoundary } from '../ui/ErrorBoundary'
 import { useT } from '../../lib/i18n'
+import { categoryLabel } from '../../lib/categoryLabels'
 
 /**
  * Persistent, marker-anchored popup.
@@ -86,7 +87,7 @@ export function MapPopup({
     : company.description
 
   return (
-    <ErrorBoundary scope="This company's summary" compact onReset={onClose}>
+    <ErrorBoundary scope="boundary.summary" compact onReset={onClose}>
     <div
       ref={ref}
       className="map-popup"
@@ -94,7 +95,7 @@ export function MapPopup({
       data-clamped={clamped || undefined}
       style={style}
       role="dialog"
-      aria-label={`${company.name} summary`}
+      aria-label={t('map.summary', { name: company.name })}
       tabIndex={-1}
       onClick={(e) => e.stopPropagation()}
     >
@@ -109,7 +110,7 @@ export function MapPopup({
         <div style={{ minWidth: 0 }}>
           <div className="map-popup__name">{company.name}</div>
           <div className="row" style={{ gap: 5, marginTop: 4, flexWrap: 'wrap' }}>
-            <span className="badge badge--accent" style={{ fontSize: 10 }}>{category?.name}</span>
+            <span className="badge badge--accent" style={{ fontSize: 10 }}>{categoryLabel(t, category)}</span>
             {status && <span className="badge badge--neutral" style={{ fontSize: 10 }}>{t('status.' + status.id, status.name)}</span>}
           </div>
         </div>
@@ -122,15 +123,15 @@ export function MapPopup({
 
         <dl className="map-popup__facts">
           <div>
-            <dt><Icon name="pin" size={11} /> Address</dt>
+            <dt><Icon name="pin" size={11} /> {t('common.address')}</dt>
             <dd>{[company.address, company.city, company.country].filter(Boolean).join(', ')}</dd>
           </div>
           <div>
-            <dt><Icon name="phone" size={11} /> Telephone</dt>
+            <dt><Icon name="phone" size={11} /> {t('common.phone')}</dt>
             <dd>{company.phone || '—'}</dd>
           </div>
           <div>
-            <dt><Icon name="mail" size={11} /> Email</dt>
+            <dt><Icon name="mail" size={11} /> {t('common.email')}</dt>
             <dd><a href={`mailto:${company.email}`}>{company.email || '—'}</a></dd>
           </div>
           <div>

@@ -1,29 +1,29 @@
 import { useMemo, useState } from 'react'
 import { Icon } from '../ui/Icon'
-import { Badge, Button, IconButton, ConfirmDialog, useToast } from '../ui/primitives'
+import { Badge, Button, IconButton, useToast } from '../ui/primitives'
 import { PhotoGallery } from './PhotoGallery'
 import { useStore } from '../../lib/store'
 import {
+  displayFieldLabel,
   fieldTypeMeta,
   formatFieldValue,
   groupFields,
   readField,
-  type CustomFieldDef,
 } from '../../lib/customFields'
-import { FieldControl } from '../FieldControl'
 import { money, num, relative } from '../../lib/format'
 import type { Company, Category, StatusDef } from '../../lib/types'
 import { formatCoord } from '../../lib/normalize'
-import { PhotoManager } from '../PhotoManager'
 import { useT } from '../../lib/i18n'
+import { categoryLabel } from '../../lib/categoryLabels'
+import { documentBytes, safeDocumentName } from '../../lib/documents'
+import { downloadBlob } from '../../lib/dataExchange'
 
 /**
  * Right-hand company details panel.
  *
  * The custom-field block is generated from the active form definition: it walks
- * the form's sections in order and renders only fields that have a value on this
- * record. Adding a field in the builder therefore appears here with no code
- * change.
+ * the visible field definitions and renders their values without editing controls.
+ * Adding a field therefore appears here with no code change.
  */
 export function DetailsPanel({
   company,
@@ -31,38 +31,22 @@ export function DetailsPanel({
   status,
   onClose,
   onCenter,
-  onEdit,
 }: {
   company: Company
   category?: Category
   status?: StatusDef
   onClose: () => void
   onCenter: () => void
-  onEdit: () => void
 }) {
   const toast = useToast()
   const t = useT()
-  const { archiveCompany, online, can, updateCompany, fieldDefs, addOption, removeOption } = useStore()
+  const { online, fieldDefs } = useStore()
   const [tab, setTab] = useState<'overview' | 'media' | 'record'>('overview')
-  const [confirmArchive, setConfirmArchive] = useState(false)
 
   /* The definition list is the source of truth: every visible field is shown,
      grouped by the same headings the create panel uses. */
   /* Same seven sections, same order, as the create panel. */
   const fieldGroups = useMemo(() => groupFields(fieldDefs, (d) => !d.hidden && d.key !== 'photos'), [fieldDefs])
-
-  /* Editing is only offered where the record can be changed. */
-  const editable = can('companies.edit')
-
-  const saveField = (def: CustomFieldDef, value: unknown) => {
-    if (def.target === 'custom') {
-      updateCompany(company.id, { customFields: { ...company.customFields, [def.key]: value as never } })
-      return
-    }
-    updateCompany(company.id, { [def.key]: value } as Partial<Company>)
-  }
-
-  const renderValue = (def: CustomFieldDef, value: unknown) => formatFieldValue(def, value as never)
 
   return (
     <aside className="details-panel" aria-label={company.name}>
@@ -71,32 +55,15 @@ export function DetailsPanel({
           {company.name.charAt(0).toUpperCase()}
         </span>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <span className="badge badge--accent" style={{ fontSize: 10 }}>{category?.name}</span>
+          <span className="badge badge--accent" style={{ fontSize: 10 }}>{categoryLabel(t, category)}</span>
           <h2 className="details-panel__title">{company.name}</h2>
         </div>
         <IconButton name="x" label={t('details.close')} onClick={onClose} />
       </header>
 
       <div className="details-panel__actions">
-        <Button
-          size="sm"
-          variant="primary"
-          icon={can('companies.edit') ? 'edit' : 'shield'}
-          onClick={() => (can('companies.edit') ? onEdit() : toast(t('perm.denied', { code: 'companies.edit' }), 'warning'))}
-          title={can('companies.edit') ? undefined : t('perm.denied', { code: 'companies.edit' })}
-        >
-          {t('details.edit')}
-        </Button>
         <Button size="sm" variant="secondary" icon="center" onClick={onCenter}>{t('details.center')}</Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          icon="archive"
-          onClick={() => (can('companies.archive') ? setConfirmArchive(true) : toast(t('perm.denied', { code: 'companies.archive' }), 'warning'))}
-          title={can('companies.archive') ? undefined : t('perm.denied', { code: 'companies.archive' })}
-        >
-          {t('details.archive')}
-        </Button>
+        <span className="t-xs t-muted">{t('details.readOnly', 'Read-only on the map')}</span>
       </div>
 
       <div className="details-panel__tabs" role="tablist" aria-label={t('details.overview')}>
@@ -144,10 +111,10 @@ export function DetailsPanel({
                   icon="copy"
                   onClick={() => {
                     void navigator.clipboard?.writeText(`${company.lat}, ${company.lng}`)
-                    toast('Coordinates copied to clipboard')
+                    toast(t('details.coordsCopied'))
                   }}
                 >
-                  Copy
+                  {t('action.copy')}
                 </Button>
               </div>
             </section>
@@ -161,41 +128,14 @@ export function DetailsPanel({
                 <div className="dp-field-group">
                   {group.fields.map((def) => {
                     const value = readField(company, def)
-                    const choice = fieldTypeMeta(def.type).choice
-                    /* Choice fields are editable in place: that is how the user
-                       adds an option while looking at a real record. */
-                    if (choice && editable && def.type !== 'multiselect') {
-                      return (
-                        <div key={def.id} className="dp-field dp-field--edit">
-                          <span className="dp-field__label">
-                            {t(`field.${def.key}`, def.label)}
-                            <span className="dp-field__type">{t(`fieldType.${def.type}`, fieldTypeMeta(def.type).label)}</span>
-                          </span>
-                          <FieldControl
-                            def={def}
-                            value={value}
-                            compact
-                            idPrefix="dp"
-                            onChange={(next) => saveField(def, next)}
-                            onAddOption={(option) => {
-                              addOption(def.id, option)
-                              saveField(def, option)
-                              toast(`Option “${option}” added to ${def.label}`)
-                            }}
-                            onRemoveOption={(option) => removeOption(def.id, option)}
-                            t={(key, fallback) => t(key, fallback)}
-                          />
-                        </div>
-                      )
-                    }
                     if (def.type === 'logo') {
                       const logo = value as { src?: string } | null
                       return (
                         <div key={def.id} className="dp-field">
-                          <span className="dp-field__label">{t(`field.${def.key}`, def.label)}</span>
+                          <span className="dp-field__label">{displayFieldLabel(def, (key, fallback) => t(key, fallback), true)}</span>
                           <span className="dp-field__value">
                             {logo?.src ? (
-                              <img src={logo.src} alt={`${company.name} logo`} className="dp-logo" />
+                              <img src={logo.src} alt={t('details.logoAlt', { name: company.name })} className="dp-logo" />
                             ) : '—'}
                           </span>
                         </div>
@@ -204,10 +144,10 @@ export function DetailsPanel({
                     return (
                       <div key={def.id} className="dp-field">
                         <span className="dp-field__label">
-                          {t(`field.${def.key}`, def.label)}
+                          {displayFieldLabel(def, (key, fallback) => t(key, fallback), true)}
                           <span className="dp-field__type">{t(`fieldType.${def.type}`, fieldTypeMeta(def.type).label)}</span>
                         </span>
-                        <span className="dp-field__value">{renderValue(def, value)}</span>
+                        <span className="dp-field__value">{formatFieldValue(def, value)}</span>
                       </div>
                     )
                   })}
@@ -226,18 +166,6 @@ export function DetailsPanel({
                 <span className="t-2xs t-subtle t-num">{company.photos.length} {t('common.images')}</span>
               </div>
               <PhotoGallery photos={company.photos} name={company.name} compact />
-              {can('companies.edit') ? (
-                /* Multi-image editing shares the same component as the create form. */
-                <PhotoManager
-                  photos={company.photos}
-                  onChange={(next) => updateCompany(company.id, { photos: next })}
-                  name={company.name}
-                />
-              ) : (
-                <p className="t-2xs t-subtle" style={{ marginTop: 'var(--sp-2)' }}>
-                  {t('details.permissionNote', { code: 'companies.edit' })}
-                </p>
-              )}
             </section>
 
             <section className="dp-section">
@@ -248,13 +176,18 @@ export function DetailsPanel({
                     <span className="doc-row__icon"><Icon name="file" size={14} /></span>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div className="t-sm t-truncate" style={{ fontWeight: 540 }}>{d.name}</div>
-                      <div className="t-2xs t-subtle">{d.size ?? 'Document'}</div>
+                      <div className="t-2xs t-subtle">{d.size ?? t('common.documents')}</div>
                     </div>
                     <IconButton
                       name="download"
                       label={t('details.download', { name: d.name })}
                       size={14}
-                      onClick={() => toast(`${d.name} download started`)}
+                      disabled={!documentBytes(d.src)}
+                      onClick={() => {
+                        const bytes = documentBytes(d.src)
+                        if (!bytes) return
+                        downloadBlob(new Blob([Uint8Array.from(bytes).buffer], { type: 'application/octet-stream' }), safeDocumentName(d.name))
+                      }}
                     />
                   </div>
                 ))}
@@ -286,27 +219,13 @@ export function DetailsPanel({
             </div>
             {!online && (
               <p className="dp-offline">
-                <Icon name="cloudOff" size={12} /> t('details.offlineQueue')
+                <Icon name="cloudOff" size={12} /> {t('details.localOnly', 'Changes are stored locally; automatic sync is not available.')}
               </p>
             )}
           </section>
         )}
       </div>
 
-      <ConfirmDialog
-        open={confirmArchive}
-        title={t('details.archiveTitle', { name: company.name })}
-        body={t('details.archiveBody')}
-        confirmLabel={t('details.archiveConfirm')}
-        onConfirm={() => {
-          if (!can('companies.archive')) { setConfirmArchive(false); toast(t('perm.denied', { code: 'companies.archive' }), 'warning'); return }
-          archiveCompany(company.id)
-          setConfirmArchive(false)
-          toast(t('details.archived', { name: company.name }))
-          onClose()
-        }}
-        onCancel={() => setConfirmArchive(false)}
-      />
     </aside>
   )
 }
