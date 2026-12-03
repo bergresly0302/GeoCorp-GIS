@@ -30,7 +30,7 @@ const button = (text: string) => Array.from(document.querySelectorAll('button'))
 const click = async (text: string) => { const b = button(text); assert.ok(b, `missing button: ${text}`); await act(async () => { b.click(); await new Promise((resolve) => setTimeout(resolve, 10)) }) }
 await click('Offline & storage')
 assert.ok(document.body.textContent?.includes('5.0 MiB / 20.0 MiB'), 'storage values come from the browser')
-assert.ok(document.body.textContent?.includes('no remote sync'))
+assert.ok(document.body.textContent?.includes('Other devices cannot see them'), 'browser-only mode states honestly that sync covers this browser only')
 assert.ok(!document.body.textContent?.includes('176 MB'), 'sample storage breakdown is removed')
 await click('Request persistent browser storage')
 assert.ok(document.body.textContent?.includes('The browser did not grant persistent storage.'))

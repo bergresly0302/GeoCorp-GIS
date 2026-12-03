@@ -1,25 +1,80 @@
 #!/usr/bin/env python3
-"""Experimental loopback-only project volume host for the built GeoCorp app."""
+"""Project volume host for the built GeoCorp app.
+
+Loopback-only by default. `--lan` additionally serves other devices on the
+local network (opt-in; see README) so they share and synchronize one volume.
+"""
 import argparse
 import base64
 import json
 import mimetypes
+import os
 import pathlib
 import re
 import sqlite3
 import secrets
+import socket
 import sys
+import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from profile_store import open_project_profile, ProfileError, ProfileConflict, MAX_PROFILE_BYTES
+from profile_store import open_project_profile, ProfileError, ProfileConflict, KeyConflict, MAX_PROFILE_BYTES
 from geocorp_sidecar import inspect_map, get_tile
 
 PROJECT = pathlib.Path(__file__).resolve().parent.parent
 DIST = PROJECT / 'dist'
+
+
+TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{20,512}$')
+
+
+def persistent_token(volume_dir):
+    """Access key for this project volume, kept next to its data (never committed).
+
+    A stable key lets pages that are already open reconnect by themselves when
+    the program is restarted; a fresh key per start would lock them out until
+    reloaded. It protects against other web pages, not against local users who
+    can already read the volume folder.
+    """
+    path = pathlib.Path(volume_dir) / 'host-token'
+    try:
+        value = path.read_text(encoding='ascii').strip()
+        if TOKEN_RE.match(value): return value
+    except (OSError, UnicodeError):
+        pass
+    value = secrets.token_urlsafe(32)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='ascii') as handle: handle.write(value)
+    except OSError:
+        pass  # read-only folder: this run still works, open pages must reload after a restart
+    return value
 BOOTSTRAP = pathlib.Path(__file__).with_name('profile_bootstrap.js')
 MAX_REQUEST = 128 * 1024 * 1024
+PRESENCE_SECONDS = 12
+MAX_CLIENTS = 64
+CLIENT_ID_RE = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
+IPV4_HOST_RE = re.compile(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$')
+
+
+def lan_addresses():
+    """Best-effort IPv4 addresses other devices can use to reach this host."""
+    found = set()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(('192.0.2.1', 9))  # no packet is sent for UDP connect
+            found.add(probe.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.add(info[4][0])
+    except OSError:
+        pass
+    return sorted(a for a in found if not a.startswith('127.'))
 
 
 def migrate_snapshot(store, source):
@@ -41,8 +96,20 @@ def migrate_snapshot(store, source):
         raise ProfileError('Snapshot verification failed; do not remove the source file')
 
 
-def make_handler(store, token, map_path=None, map_layer=None):
+def make_handler(store, token, map_path=None, map_layer=None, lan=False):
     profile_id = store.identity()
+    presence = {}
+    presence_lock = threading.Lock()
+
+    def touch_presence(client_id, label):
+        now = time.time()
+        with presence_lock:
+            for stale in [cid for cid, (seen, _) in presence.items() if now - seen > PRESENCE_SECONDS]:
+                del presence[stale]
+            if client_id and (client_id in presence or len(presence) < MAX_CLIENTS):
+                presence[client_id] = (now, label)
+            return [{'id': cid, 'label': lbl, 'lastSeen': int(seen * 1000)} for cid, (seen, lbl) in sorted(presence.items(), key=lambda item: -item[1][0])]
+
     if map_path is not None:
         stat = map_path.stat()
         map_fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
@@ -51,6 +118,13 @@ def make_handler(store, token, map_path=None, map_layer=None):
     class Handler(BaseHTTPRequestHandler):
         def allowed(self, mutation=False):
             host = f'127.0.0.1:{self.server.server_port}'
+            if lan:
+                # LAN mode accepts IPv4-literal Host headers only (never a DNS name),
+                # which keeps DNS-rebinding pages from reaching the volume.
+                requested = self.headers.get('Host', '')
+                match = IPV4_HOST_RE.match(requested)
+                if match and int(match.group(5)) == self.server.server_port and all(int(part) <= 255 for part in match.groups()[:4]):
+                    host = requested
             origin = self.headers.get('Origin')
             site = self.headers.get('Sec-Fetch-Site', '')
             return (self.headers.get('Host') == host and
@@ -90,10 +164,28 @@ def make_handler(store, token, map_path=None, map_layer=None):
             if path == '/api/profile/records':
                 if not self.auth(): return self.send_error(403)
                 try:
-                    revision, entries = store.read()
-                    return self.reply(200, {'revision': revision, 'entries': entries, 'profileId': profile_id})
+                    revision, entries, key_revisions = store.read_with_revisions()
+                    return self.reply(200, {'revision': revision, 'entries': entries, 'keyRevisions': key_revisions, 'profileId': profile_id})
                 except ProfileError:
                     return self.reply(503, {'error': 'profile unavailable'})
+            if path == '/api/profile/changes':
+                # Change feed polled by every open tab/device; also records presence.
+                if not self.auth(): return self.send_error(403)
+                query = parse_qs(urlsplit(self.path).query)
+                try:
+                    since = int(query.get('since', [''])[0])
+                    if since < 0: raise ValueError
+                except ValueError:
+                    return self.send_error(400)
+                client_id = self.headers.get('X-GeoCorp-Client', '')
+                if client_id and not CLIENT_ID_RE.match(client_id): return self.send_error(400)
+                label = self.headers.get('X-GeoCorp-Client-Label', '')[:80]
+                try:
+                    revision, changes, key_revisions = store.changes_since(since)
+                except ProfileError:
+                    return self.reply(503, {'error': 'profile unavailable'})
+                return self.reply(200, {'revision': revision, 'changes': changes, 'keyRevisions': key_revisions,
+                                        'profileId': profile_id, 'clients': touch_presence(client_id, label), 'serverTime': int(time.time() * 1000)})
             if path.startswith('/api/profile/media/'):
                 if not self.auth(): return self.send_error(403)
                 media_id = unquote(path[len('/api/profile/media/'):])
@@ -169,10 +261,17 @@ def make_handler(store, token, map_path=None, map_layer=None):
                 length = int(self.headers.get('Content-Length', ''))
                 if length <= 0 or length > MAX_REQUEST: return self.send_error(413)
                 payload = json.loads(self.rfile.read(length).decode('utf-8'))
-                if not isinstance(payload, dict) or set(payload) != {'revision', 'key', 'value'}: return self.send_error(400)
+                if not isinstance(payload, dict) or set(payload) not in ({'revision', 'key', 'value'}, {'base', 'key', 'value'}): return self.send_error(400)
                 if payload['value'] is not None and not isinstance(payload['value'], str): return self.send_error(400)
+                if 'base' in payload:
+                    # Key-level write: only a newer write to the same key conflicts.
+                    revision, key_revision = store.change_key(payload['key'], payload['base'], payload['value'])
+                    return self.reply(200, {'revision': revision, 'keyRevision': key_revision})
                 revision = store.change(payload['revision'], payload['key'], payload['value'])
                 return self.reply(200, {'revision': revision})
+            except KeyConflict as conflict:
+                return self.reply(409, {'error': 'entry changed elsewhere', 'key': conflict.key, 'value': conflict.value,
+                                        'keyRevision': conflict.key_revision, 'revision': conflict.revision})
             except ProfileConflict:
                 return self.reply(409, {'error': 'profile changed elsewhere'})
             except (ProfileError, ValueError, UnicodeError, OSError):
@@ -206,6 +305,7 @@ def main():
     parser.add_argument('--map', help='Optional indexed raster MBTiles file to serve read-only')
     parser.add_argument('--import-records', metavar='SNAPSHOT', help='Import a manual record snapshot into a new empty volume before starting')
     parser.add_argument('--token', help='Session token to embed in served pages (generated when omitted; used by the dev orchestrator)')
+    parser.add_argument('--lan', action='store_true', help='Also serve other devices on this local network (trusted networks only; anyone who can open the page can read and change the volume)')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535: parser.error('Invalid port')
     if args.token is not None and (not args.token or len(args.token) > 512): parser.error('Invalid token')
@@ -218,13 +318,20 @@ def main():
         map_path = pathlib.Path(args.map).expanduser().resolve(strict=True) if args.map else None
         if map_path is not None and not map_path.is_file(): raise ProfileError('Map is not a regular file')
         map_layer = inspect_map(map_path) if map_path is not None else None
-        token = args.token if args.token is not None else secrets.token_urlsafe(32)
-        server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(store, token, map_path, map_layer))
+        token = args.token if args.token is not None else persistent_token(pathlib.Path(store.path).parent)
+        server = ThreadingHTTPServer(('0.0.0.0' if args.lan else '127.0.0.1', args.port), make_handler(store, token, map_path, map_layer, lan=args.lan))
     except (OSError, ProfileError, ValueError, sqlite3.Error) as exc:
         print(f'Cannot start project volume: {exc}', file=sys.stderr)
         return 1
     print(f'Project volume: {store.path}', flush=True)
     print(f'Open http://127.0.0.1:{args.port}/ in your browser. Keep this window open. Press Ctrl+C to stop.', flush=True)
+    if args.lan:
+        addresses = lan_addresses()
+        print('LAN sharing ON: devices on this network can open and change this volume (no passwords protect it).', flush=True)
+        for address in addresses:
+            print(f'  Other devices: http://{address}:{args.port}/', flush=True)
+        if not addresses:
+            print('  No LAN address found; use this computer\'s IPv4 address with the port above.', flush=True)
     if args.open:
         try: webbrowser.open(f'http://127.0.0.1:{args.port}/')
         except Exception: print('Could not open a browser automatically; open the address above.', flush=True)

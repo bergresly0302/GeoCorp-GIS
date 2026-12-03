@@ -46,6 +46,9 @@ import { currentLang, translate } from './i18n'
 import { DEFAULT_INTERFACE_DESIGN, normalizeInterfaceDesign, type InterfaceDesign } from './interfaceDesign'
 import { appendLocalAudit, type LocalAuditAction, type LocalAuditEvent } from './localAudit'
 import { parseFormVersions, validForm, type FormVersionSnapshot, type FormVersionResult } from './formVersions'
+import { canonicalCompany, mergeJsonList, mergeJsonObject, mergeRegistry } from './syncMerge'
+import { dismissSyncConflict, readSyncConflicts, recordSyncConflicts, useSyncConflicts } from './syncConflicts'
+import { getSyncStatus, syncNow as pullFromVolume, useSyncStatus } from './syncEngine'
 
 const tx = (key: string, fallback: string, vars?: Record<string, string | number>) =>
   translate(currentLang(), key, vars, fallback)
@@ -116,8 +119,10 @@ const defaultPrefs: Prefs = {
 }
 
 function readPrefs(): Prefs {
+  try { return parsePrefs(localStorage.getItem(PREFS_KEY)) ?? defaultPrefs } catch { return defaultPrefs }
+}
+function parsePrefs(raw: string | null): Prefs | null {
   try {
-    const raw = localStorage.getItem(PREFS_KEY)
     if (!raw) return defaultPrefs
     const parsed = JSON.parse(raw) as Partial<Prefs>
     /* Deep-merge the nested preference blocks so older stored prefs pick up new keys. */
@@ -129,7 +134,7 @@ function readPrefs(): Prefs {
       interfaceDesign: normalizeInterfaceDesign(parsed.interfaceDesign),
     }
   } catch {
-    return defaultPrefs
+    return null
   }
 }
 
@@ -145,6 +150,14 @@ const FIELD_KEY = 'geocorp.fields.v1'
  * user adds in the Add Company panel must be there after a reload, and must
  * follow the same storage rules as the records themselves.
  */
+function parseFieldDefs(raw: string | null): CustomFieldDef[] | null {
+  try {
+    if (!raw) return null
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed) || !parsed.length || parsed.some((d) => !d || typeof d.id !== 'string' || typeof d.key !== 'string')) return null
+    return parsed as CustomFieldDef[]
+  } catch { return null }
+}
 function readFields(): CustomFieldDef[] {
   try {
     const raw = localStorage.getItem(FIELD_KEY)
@@ -203,9 +216,18 @@ function readCategories(): Category[] {
   }
 }
 
-function readData(): { companies: Company[]; form: FormDef; formVersions: unknown } | null {
+type RegistryData = { companies: Company[]; form: FormDef; formVersions: unknown }
+/** Collision-resistant record ids: records created on different devices must never share an id. */
+export const newCompanyId = () => `c-${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`}`
+function readData(): RegistryData | null {
   try {
-    const raw = localStorage.getItem(DATA_KEY)
+    return parseRegistryValue(localStorage.getItem(DATA_KEY))
+  } catch {
+    return null
+  }
+}
+function parseRegistryValue(raw: string | null): RegistryData | null {
+  try {
     if (!raw) return null
     const parsed = JSON.parse(raw) as { companies?: Company[]; form?: FormDef; formVersions?: unknown }
     if (!Array.isArray(parsed.companies) || !validForm(parsed.form)) return null
@@ -280,11 +302,13 @@ interface Store {
   interfaceDesign: InterfaceDesign
   applyInterfaceDesign: (design: InterfaceDesign) => { ok: true } | { ok: false; reason: 'denied' | 'stale' | 'storage' }
 
-  /* connectivity */
+  /* connectivity & synchronization */
+  /** Browser network state (informational; the app itself works offline). */
   online: boolean
-  setOnline: (v: boolean) => void
   syncing: boolean
   lastSyncAt: string | null
+  /** Resolve a set-aside version from a simultaneous edit: restore it or dismiss it. */
+  resolveSyncConflict: (id: string, choice: 'restore' | 'dismiss') => boolean
   registrySaveStatus: 'saved' | 'failed' | 'conflict'
   retryRegistrySave: () => void
 
@@ -335,7 +359,8 @@ interface Store {
   canAny: (codes: PermissionCode[]) => boolean
   permissions: Set<PermissionCode>
 
-  syncNow: () => void
+  /** Pull the latest changes from other tabs/devices and retry unsaved changes. */
+  syncNow: () => Promise<void>
 
   /* notifications */
   notifications: NotificationItem[]
@@ -464,8 +489,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [registryRetry, setRegistryRetry] = useState(0)
   const retryRegistrySave = useCallback(() => setRegistryRetry((value) => value + 1), [])
   const [online, setOnlineState] = useState(() => navigator.onLine)
-  const syncing = false
-  const lastSyncAt: string | null = null
+  const syncStatus = useSyncStatus()
+  const [syncing, setSyncing] = useState(false)
+  const lastSyncAt: string | null = syncStatus.lastSyncAt
+  const syncConflicts = useSyncConflicts()
   /* Categories register themselves with the normalize registry inside readCategories,
      and MUST run before the records are normalised below. */
   const [categoryList, setCategoryList] = useState<Category[]>(readCategories)
@@ -520,47 +547,64 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const companiesRef = useRef<Company[]>(companies)
   const lastPersistedCompanies = useRef<Company[]>(companies)
   useEffect(() => { companiesRef.current = companies }, [companies])
+  /* State applied from another tab or device. The persist effect recognises it
+     and does not write it back (no echo, no duplicate history entries). */
+  const adopted = useRef<{ companies: Company[]; form: FormDef; formVersions: unknown } | null>(null)
+  const markAdopted = (next: Company[], nextForm: FormDef, nextVersions: unknown) => {
+    adopted.current = { companies: next, form: nextForm, formVersions: nextVersions }
+  }
+  /* Resolve `geocorp-media://` references (on load, and after records arrive
+     from another tab/device) into displayable bytes. */
+  const hydrateReferences = useCallback(() => {
+    const referenceIds = new Set<string>()
+    for (const company of companiesRef.current) {
+      for (const photo of company.logo ? [...company.photos, company.logo] : company.photos) {
+        const id = mediaRefId(photo.src)
+        if (id) referenceIds.add(id)
+      }
+    }
+    if (!referenceIds.size) return
+    void Promise.all([...referenceIds].map(async (id) => [id, await getMedia(id)] as const))
+      .then((pairs) => {
+        const resolved = new Map(pairs.filter((pair): pair is [string, string] => Boolean(pair[1])))
+        if (!resolved.size) return
+        const swap = (photo: AttachedFile) => {
+          const id = mediaRefId(photo.src)
+          return id && resolved.has(id) ? { ...photo, src: resolved.get(id)! } : photo
+        }
+        let changed = false
+        const next = companiesRef.current.map((company) => {
+          const photos = company.photos.map(swap)
+          const logo = company.logo ? swap(company.logo) : company.logo
+          if (logo === company.logo && photos.every((photo, index) => photo === company.photos[index])) return company
+          changed = true
+          return { ...company, photos, logo }
+        })
+        if (!changed) return
+        for (const id of resolved.keys()) trackMedia(id)
+        // Storage already holds these references; hydration must not look like edits.
+        const wasPersisted = lastPersistedCompanies.current === companiesRef.current
+        if (wasPersisted) lastPersistedCompanies.current = next
+        companiesRef.current = next
+        if (wasPersisted) markAdopted(next, formRef.current, formVersionsRef.current)
+        setCompanies(next)
+      })
+      .catch(() => { /* references remain until a later load can resolve them */ })
+  }, [])
   /* Resolve photo references once per mount and migrate legacy inline images
      into the media store in the background, so the next save is small. */
   const mediaHydrated = useRef(false)
   useEffect(() => {
     if (mediaHydrated.current || dataBlocked.current) return
     mediaHydrated.current = true
-    const referenceIds = new Set<string>()
     const inline: Pick<AttachedFile, 'id' | 'src'>[] = []
     for (const company of companiesRef.current) {
       for (const photo of company.logo ? [...company.photos, company.logo] : company.photos) {
-        const id = mediaRefId(photo.src)
-        if (id) referenceIds.add(id)
-        else if (photo.src.startsWith('data:')) inline.push(photo)
+        if (photo.src.startsWith('data:')) inline.push(photo)
       }
     }
     let cancelled = false
-    if (referenceIds.size) {
-      void Promise.all([...referenceIds].map(async (id) => [id, await getMedia(id)] as const))
-        .then((pairs) => {
-          const resolved = new Map(pairs.filter((pair): pair is [string, string] => Boolean(pair[1])))
-          if (cancelled || !resolved.size) return
-          const next = companiesRef.current.map((company) => {
-            const photos = company.photos.map((photo) => {
-              const id = mediaRefId(photo.src)
-              return id && resolved.has(id) ? { ...photo, src: resolved.get(id)! } : photo
-            })
-            let logo = company.logo
-            if (logo) {
-              const id = mediaRefId(logo.src)
-              if (id && resolved.has(id)) logo = { ...logo, src: resolved.get(id)! }
-            }
-            return { ...company, photos, logo }
-          })
-          for (const id of resolved.keys()) trackMedia(id)
-          // Storage already holds these references; hydration must not look like edits.
-          lastPersistedCompanies.current = next
-          companiesRef.current = next
-          setCompanies(next)
-        })
-        .catch(() => { /* references remain until a later load can resolve them */ })
-    }
+    hydrateReferences()
     /* Legacy registries keep bytes inline: move them into the media store and
        force one save so the registry text shrinks. Failed puts leave the bytes
        inline exactly as before. */
@@ -573,7 +617,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         .catch(() => { /* inline fallback remains */ })
     }
     return () => { cancelled = true }
-  }, [])
+  }, [hydrateReferences])
   const [actor, setActor] = useState<Actor>(readActor)
   useEffect(() => subscribeSession(() => setActor(readActor())), [])
   const actorRef = useRef(actor)
@@ -602,7 +646,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // should appear in the notification centre.
     return []
   })
+  const adoptedNotifications = useRef<NotificationItem[] | null>(null)
+  function adoptNotifications(raw: string | null) {
+    try {
+      const parsed: unknown = raw ? JSON.parse(raw) : []
+      if (!Array.isArray(parsed) || !parsed.every((item) => item && typeof item.id === 'string')) return
+      adoptedNotifications.current = parsed as NotificationItem[]
+      setNotifications(parsed as NotificationItem[])
+    } catch { /* unreadable foreign value: keep ours */ }
+  }
   useEffect(() => {
+    if (adoptedNotifications.current === notifications) { adoptedNotifications.current = null; return }
     try {
       localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(notifications))
     } catch {
@@ -647,43 +701,187 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     el.dataset.uiButtons = prefs.interfaceDesign.buttonSize
     el.dataset.uiCards = prefs.interfaceDesign.cardSpacing
     el.dataset.uiTables = prefs.interfaceDesign.tableSpacing
+    if (adoptedPrefs.current === prefs) { adoptedPrefs.current = null; return }
     try {
+      let next = prefs
+      const stored = localStorage.getItem(PREFS_KEY)
+      if (!prefsBlocked.current && stored !== prefsToken.current) {
+        // Changed in another tab/device: keep both sides' individual settings.
+        const merged = mergeJsonObject(prefsToken.current ?? null, JSON.stringify(prefs), stored)
+        const parsed = merged ? parsePrefs(merged) : null
+        if (parsed) { prefsToken.current = stored; next = parsed }
+      }
       if (prefsBlocked.current || localStorage.getItem(PREFS_KEY) !== prefsToken.current) {
         prefsBlocked.current = true
         toast(tx('settings.prefsStale', 'Preferences changed elsewhere or cannot be read. Reload before editing; no overwrite was made.'), 'warning')
         return
       }
-      const serialized = JSON.stringify(prefs)
+      const serialized = JSON.stringify(next)
       localStorage.setItem(PREFS_KEY, serialized)
       prefsToken.current = serialized
+      if (next !== prefs) { adoptedPrefs.current = next; prefsRef.current = next; setPrefs(next) }
     } catch {
       toast(tx('settings.prefsStorage', 'Preferences could not be saved on this device.'), 'error')
     }
   }, [prefs, resolvedTheme, toast])
+  const adoptedPrefs = useRef<Prefs | null>(null)
+  function adoptPrefs(raw: string | null) {
+    if (raw === null || raw === prefsToken.current) return
+    const parsed = parsePrefs(raw)
+    if (!parsed) return
+    prefsToken.current = raw
+    prefsBlocked.current = false
+    prefsRef.current = parsed
+    adoptedPrefs.current = parsed
+    setPrefs(parsed)
+  }
+
+  /* ------------------------------ synchronization ---------------------------- */
+  const registrySaveStatusRef = useRef(registrySaveStatus)
+  registrySaveStatusRef.current = registrySaveStatus
+  /** Reuse in-memory objects for unchanged records (keeps decoded photos, avoids re-renders). */
+  function preferExisting(list: Company[]): Company[] {
+    const mine = new Map(companiesRef.current.map((company) => [company.id, company]))
+    return list.map((company) => {
+      const existing = mine.get(company.id)
+      return existing && canonicalCompany(existing) === canonicalCompany(company) ? existing : company
+    })
+  }
+  /** Three-way merge of this tab's unsaved registry with a newer stored one. */
+  function reconcileRegistry(theirsRaw: string | null, oursRaw: string): RegistryData | null {
+    const theirs = parseRegistryValue(theirsRaw)
+    const result = theirs ? mergeRegistry(dataToken.current ?? null, oursRaw, theirsRaw) : undefined
+    const merged = result ? parseRegistryValue(result.value) : null
+    if (!theirs || !result || !merged) return null
+    recordSyncConflicts(result.conflicts.map((conflict) => ({
+      recordId: conflict.id,
+      name: conflict.kept.name || conflict.discarded.name || conflict.id,
+      keptUpdatedAt: conflict.kept.updatedAt,
+      discarded: conflict.discarded,
+      discardedUpdatedAt: conflict.discarded.updatedAt,
+      discardedFrom: conflict.keptSide === 'ours' ? 'other-device' as const : 'this-device' as const,
+    })))
+    // From now on this tab builds on the stored value; history records only our part.
+    dataToken.current = theirsRaw
+    lastPersistedCompanies.current = theirs.companies
+    return { ...merged, companies: preferExisting(merged.companies) }
+  }
+  function adoptCategories(raw: string | null): boolean {
+    try {
+      if (raw === null || raw === categoryToken.current) return raw === categoryToken.current
+      const parsed: unknown = JSON.parse(raw)
+      if (!validCategories(parsed)) return false
+      for (const item of parsed) {
+        registerCategoryId(item.id)
+        const seed = TAXONOMY_CATEGORIES.find((cat) => cat.id === item.id)
+        if (!seed || seed.name !== item.name || (seed.description ?? '') !== (item.description ?? '')) markCategoryCustomized(item.id)
+        else unmarkCategoryCustomized(item.id)
+      }
+      categoryToken.current = raw
+      categoriesBlocked.current = false
+      categoryListRef.current = parsed
+      setCategoryList(parsed)
+      return true
+    } catch { return false }
+  }
+  /** Apply records saved by another tab/device, merging with any unsaved local change. */
+  function adoptRegistry(raw: string | null) {
+    if (raw === dataToken.current || categoriesBlocked.current) return
+    const theirs = parseRegistryValue(raw)
+    if (!theirs) {
+      if (raw !== null) { dataBlocked.current = true; setRegistrySaveStatus('conflict') }
+      return
+    }
+    const oursRaw = serializeRegistry(companiesRef.current, formRef.current, formVersionsRef.current)
+    const pendingLocal = !dataBlocked.current && oursRaw !== dataToken.current
+    let next: RegistryData
+    if (!pendingLocal) {
+      next = { ...theirs, companies: preferExisting(theirs.companies) }
+      dataToken.current = raw
+      lastPersistedCompanies.current = next.companies
+      markAdopted(next.companies, theirs.form, theirs.formVersions)
+      setRegistrySaveStatus('saved')
+    } else {
+      const merged = reconcileRegistry(raw, oursRaw)
+      if (!merged) { dataBlocked.current = true; setRegistrySaveStatus('conflict'); return }
+      next = merged // not marked: the persist effect saves the merged result
+    }
+    dataBlocked.current = false
+    companiesRef.current = next.companies
+    formRef.current = next.form
+    formVersionsRef.current = next.formVersions
+    setCompanies(next.companies)
+    setForm(next.form)
+    setFormVersionsRaw(next.formVersions)
+    hydrateReferences()
+  }
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      const key = event.key
+      if (key === null) return
+      let raw: string | null
+      try { raw = localStorage.getItem(key) } catch { return }
+      if (key === DATA_KEY) adoptRegistry(raw)
+      else if (key === CAT_KEY) adoptCategories(raw)
+      else if (key === FIELD_KEY) adoptFields(raw)
+      else if (key === PREFS_KEY) adoptPrefs(raw)
+      else if (key === NOTIFICATIONS_KEY) adoptNotifications(raw)
+      else if (key === ROLES_KEY) setRoles(readRoles())
+    }
+    // The volume came back after being unreachable: save what could not be saved.
+    const onRecovered = () => { if (registrySaveStatusRef.current === 'failed') setRegistryRetry((value) => value + 1) }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('geocorp:volume-recovered', onRecovered)
+    return () => { window.removeEventListener('storage', onStorage); window.removeEventListener('geocorp:volume-recovered', onRecovered) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
+    const applied = adopted.current
+    if (applied && applied.companies === companies && applied.form === form && applied.formVersions === formVersionsRaw) {
+      // Arrived from another tab/device and is already stored: nothing to write.
+      adopted.current = null
+      lastPersistedCompanies.current = companies
+      if (!dataBlocked.current) setRegistrySaveStatus('saved')
+      return
+    }
     try {
       // Record a change only after the local registry write succeeds. Events contain
       // no field values or credentials. Historical activity before installation is unknown.
+      if (!dataBlocked.current && !categoriesBlocked.current && localStorage.getItem(CAT_KEY) !== categoryToken.current) adoptCategories(localStorage.getItem(CAT_KEY))
+      let toWrite = { companies, form, formVersions: formVersionsRaw }
+      if (!dataBlocked.current && !categoriesBlocked.current && localStorage.getItem(DATA_KEY) !== dataToken.current) {
+        // Another tab or device saved in the meantime: merge instead of refusing.
+        const merged = reconcileRegistry(localStorage.getItem(DATA_KEY), serializeRegistry(companies, form, formVersionsRaw))
+        if (merged) toWrite = merged
+      }
       if (dataBlocked.current || categoriesBlocked.current || localStorage.getItem(CAT_KEY) !== categoryToken.current || localStorage.getItem(DATA_KEY) !== dataToken.current) {
         dataBlocked.current = true
         setRegistrySaveStatus('conflict')
         toast(tx('forms.registryStale', 'Local registry changed elsewhere or is unreadable. Reload before editing; no overwrite was made.'), 'warning')
         return
       }
-      const serialized = serializeRegistry(companies, form, formVersionsRaw)
+      const serialized = serializeRegistry(toWrite.companies, toWrite.form, toWrite.formVersions)
       localStorage.setItem(DATA_KEY, serialized)
       dataToken.current = serialized
       setRegistrySaveStatus('saved')
+      if (toWrite.companies !== companies || toWrite.form !== form || toWrite.formVersions !== formVersionsRaw) {
+        // The merged result is what is stored now; show it without writing again.
+        companiesRef.current = toWrite.companies
+        formRef.current = toWrite.form
+        formVersionsRef.current = toWrite.formVersions
+        markAdopted(toWrite.companies, toWrite.form, toWrite.formVersions)
+        setCompanies(toWrite.companies); setForm(toWrite.form); setFormVersionsRaw(toWrite.formVersions)
+      }
       const old = new Map(lastPersistedCompanies.current.map((c) => [c.id, c]))
-      const current = new Map(companies.map((c) => [c.id, c]))
+      const current = new Map(toWrite.companies.map((c) => [c.id, c]))
       const events: LocalAuditEvent[] = []
       const add = (company: Company, action: LocalAuditAction) => events.push({
         id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
         at: new Date().toISOString(), actor: actorRef.current.name, action,
         companyId: company.id, companyName: company.name,
       })
-      for (const company of companies) {
+      for (const company of toWrite.companies) {
         const previous = old.get(company.id)
         if (!previous) add(company, 'created')
         else if (JSON.stringify(previous) !== JSON.stringify(company)) {
@@ -691,9 +889,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
       for (const previous of lastPersistedCompanies.current) if (!current.has(previous.id)) add(previous, 'removed')
-      lastPersistedCompanies.current = companies
-      // Photos no record references any more are removed from the media store.
-      releaseUnusedMedia(referencedMediaIds(companies))
+      lastPersistedCompanies.current = toWrite.companies
+      // Photos no record (or set-aside conflict copy) references are removed from the media store.
+      releaseUnusedMedia(referencedMediaIds([...toWrite.companies, ...readSyncConflicts().map((conflict) => conflict.discarded)]))
       if (!appendLocalAudit(events)) toast(tx('audit.localSaveFailed', 'Local history could not be saved. Registry changes may not appear in the history.'), 'warning')
     } catch {
       // The current UI may contain edits not yet committed; keep a persistent warning.
@@ -701,16 +899,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [companies, form, formVersionsRaw, toast, registryRetry])
 
+  const adoptedFields = useRef<CustomFieldDef[] | null>(null)
+  function adoptFields(raw: string | null) {
+    if (raw === fieldToken.current) return
+    const parsed = parseFieldDefs(raw)
+    if (!parsed) return
+    fieldToken.current = raw
+    fieldsBlocked.current = false
+    fieldDefsRef.current = parsed
+    adoptedFields.current = parsed
+    setFieldDefs(parsed)
+  }
   useEffect(() => {
+    if (adoptedFields.current === fieldDefs) { adoptedFields.current = null; return }
     try {
+      let next = fieldDefs
+      const stored = localStorage.getItem(FIELD_KEY)
+      if (!fieldsBlocked.current && stored !== fieldToken.current) {
+        // Changed in another tab/device: merge field by field instead of refusing.
+        const merged = mergeJsonList(fieldToken.current ?? null, JSON.stringify(fieldDefs), stored)
+        const parsed = merged ? parseFieldDefs(merged) : null
+        if (parsed) { fieldToken.current = stored; next = parsed }
+      }
       if (fieldsBlocked.current || localStorage.getItem(FIELD_KEY) !== fieldToken.current) {
         fieldsBlocked.current = true
         toast(tx('fields.storageStale', 'Field definitions changed elsewhere or cannot be read. Reload before editing; no overwrite was made.'), 'warning')
         return
       }
-      const serialized = JSON.stringify(fieldDefs)
+      const serialized = JSON.stringify(next)
       localStorage.setItem(FIELD_KEY, serialized)
       fieldToken.current = serialized
+      if (next !== fieldDefs) { adoptedFields.current = next; fieldDefsRef.current = next; setFieldDefs(next) }
     } catch {
       toast(tx('fields.storageFailed', 'Field definitions could not be saved on this device.'), 'error')
     }
@@ -749,13 +968,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [],
   )
 
-  const setOnline = useCallback(
-    (v: boolean) => {
-      setOnlineState(v)
-      toast(v ? tx('settings.localOnlineMode', 'Online mode selected. This demo does not synchronize data.') : tx('settings.localOfflineMode', 'Offline mode selected. Saves remain local and can fail.'), 'info')
-    },
-    [toast],
-  )
 
   const knownCategoryIds = useMemo(() => new Set(categoryList.map((c) => c.id)), [categoryList])
 
@@ -879,7 +1091,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const createCompany = useCallback((input: Partial<Company>, opts?: { silent?: boolean }) => {
     const actorSnapshot = actorRef.current
-    const id = `c-${Math.floor(Math.random() * 9000) + 1000}`
+    const id = newCompanyId()
     const company = makeCompany(input, actorSnapshot, id)
     setCompanies((prev) => [company, ...prev])
     /* Alert administrators that a record was added — includes who and when.
@@ -920,7 +1132,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (index < 0) return { ok: false, reason: 'stale' }
           candidate = { ...next[index], ...op.input, id: op.id, updatedAt: new Date().toISOString(), syncState: 'pending' }
         } else {
-          const id = `c-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+          const id = newCompanyId()
           if (next.some((company) => company.id === id)) return { ok: false, reason: 'invalid' }
           candidate = makeCompany(op.input, acting, id)
         }
@@ -965,7 +1177,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if ((input.categoryId !== undefined && !knownCategoryIds.has(input.categoryId)) || (input.statusId !== undefined && !STATUS_IDS.has(input.statusId))) return { ok: false, reason: 'invalid' }
       result = { ...existing, ...input, id: existing.id, updatedAt: new Date().toISOString(), syncState: 'pending' }
     } else {
-      const id = `c-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+      const id = newCompanyId()
       result = makeCompany(input, acting, id)
     }
     const next = existing ? current.map((item) => item.id === existing.id ? result : item) : [result, ...current]
@@ -1063,7 +1275,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!src) return prev
       const copy: Company = {
         ...src,
-        id: `c-${Math.floor(Math.random() * 9000) + 1000}`,
+        id: newCompanyId(),
         name: `${src.name} (copy)`,
         createdBy: actorRef.current.name,
         createdAt: new Date().toISOString(),
@@ -1207,17 +1419,50 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return { ok: true }
   }, [])
 
-  const syncNow = useCallback(() => {
-    // No remote service exists in the local demo. Never mark records as synced
-    // without sending them: doing so would falsely claim remote durability.
-    toast(tx('sync.noBackend', 'Synchronization is unavailable in this local demo. No changes were sent or marked as synchronized.'), 'warning')
+  const syncingRef = useRef(false)
+  const syncNow = useCallback(async () => {
+    if (syncingRef.current) return
+    syncingRef.current = true
+    setSyncing(true)
+    try {
+      if (registrySaveStatusRef.current === 'failed') setRegistryRetry((value) => value + 1)
+      const changed = await pullFromVolume()
+      const status = getSyncStatus()
+      if (status.mode === 'browser') {
+        toast(tx('sync.browserOnlyNow', 'This browser keeps its open tabs in sync automatically. To sync between devices, start the project volume (npm run dev or Start-GeoCorp-Volume).'), 'info')
+      } else if (status.state === 'offline' || status.state === 'failed') {
+        toast(tx('sync.offlineNow', 'The project volume is unreachable. Changes are not being saved; GeoCorp keeps retrying automatically.'), 'error')
+      } else {
+        toast(changed ? tx('sync.pulledChanges', 'Up to date — changes from other devices were applied.') : tx('sync.upToDate', 'Up to date. Every change is saved to the project volume.'), 'success')
+      }
+    } finally {
+      syncingRef.current = false
+      setSyncing(false)
+    }
   }, [toast])
 
-  const pendingCount = useMemo(
-    () => companies.filter((c) => c.syncState === 'pending' || c.syncState === 'syncing').length,
-    [companies],
-  )
-  const conflictCount = useMemo(() => companies.filter((c) => c.syncState === 'conflict').length, [companies])
+  /* Changes not yet saved anywhere (only when an automatic save failed). */
+  const pendingCount = useMemo(() => {
+    if (registrySaveStatus === 'saved') return 0
+    const saved = new Map(lastPersistedCompanies.current.map((company) => [company.id, company]))
+    return Math.max(1, companies.filter((company) => saved.get(company.id) !== company).length)
+  }, [companies, registrySaveStatus])
+  const conflictCount = syncConflicts.length
+
+  const resolveSyncConflict = useCallback((id: string, choice: 'restore' | 'dismiss') => {
+    const conflict = readSyncConflicts().find((item) => item.id === id)
+    if (!conflict) return false
+    if (choice === 'restore') {
+      if (!getSession() || !permissionsFor(readActor(), rolesRef.current).has('companies.edit')) return false
+      const current = companiesRef.current.find((company) => company.id === conflict.recordId)
+      const restored = normalizeCompany({ ...conflict.discarded, id: conflict.recordId, updatedAt: new Date().toISOString(), syncState: 'pending' }, conflict.recordId)
+      // Keep the version being replaced, so restoring is itself reversible.
+      if (current) recordSyncConflicts([{ recordId: current.id, name: current.name, keptUpdatedAt: restored.updatedAt, discarded: current, discardedUpdatedAt: current.updatedAt, discardedFrom: 'this-device' }])
+      setCompanies((prev) => prev.some((company) => company.id === restored.id) ? prev.map((company) => company.id === restored.id ? restored : company) : [restored, ...prev])
+      setTimeout(hydrateReferences, 0)
+    }
+    return dismissSyncConflict(id)
+  }, [hydrateReferences])
 
   /* ----------------------------- access control ---------------------------- */
   const permissions = useMemo(() => permissionsFor(actor, roles), [actor, roles])
@@ -1248,9 +1493,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       interfaceDesign: prefs.interfaceDesign,
       applyInterfaceDesign,
       online,
-      setOnline,
       syncing,
       lastSyncAt,
+      resolveSyncConflict,
       registrySaveStatus,
       retryRegistrySave,
       companies,
@@ -1301,7 +1546,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       can: (code: PermissionCode) => permissions.has(code),
       canAny: (codes: PermissionCode[]) => canAny(actor, codes, roles),
     }),
-    [prefs, resolvedTheme, online, setOnline, syncing, lastSyncAt, registrySaveStatus, retryRegistrySave, companies, updateCompany, commitCompanyImport, saveCompanyForm, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
+    [prefs, resolvedTheme, online, syncing, lastSyncAt, resolveSyncConflict, registrySaveStatus, retryRegistrySave, companies, updateCompany, commitCompanyImport, saveCompanyForm, saveCompanyDocuments, addPhoto, removePhoto, createCompany, restoreCompanies,
       archiveCompany, restoreCompany, commitArchiveAction, duplicateCompany, categoryList, saveCategories, pendingCount, conflictCount, form, formVersions, publishForm, restoreFormVersion, fieldDefs,
       addField, updateField, removeField, reorderField, addOption, removeOption, setFieldHidden, applyFieldDesign, applyFieldDraft,
       setTheme, toggleTheme, setSidebarCollapsed, setDensity, setFormLayout, setAppearance, applyInterfaceDesign, notifications, markAllRead, clearNotification, pushNotification, pendingUsers, reviewAccount, syncNow,

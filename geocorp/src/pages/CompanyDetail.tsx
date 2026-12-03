@@ -14,6 +14,7 @@ import { useManagedLayers } from '../components/map/useManagedLayers'
 import { PhotoGallery } from '../components/map/PhotoGallery'
 import { CompanyForm } from '../components/CompanyForm'
 import { useStore } from '../lib/store'
+import { useRecordSaveState } from '../components/SyncSummary'
 import { coord, dateTime, money, num, relative } from '../lib/format'
 import { statuses } from '../lib/seed'
 import { useGuardedAction } from '../components/ui/PermissionGate'
@@ -38,6 +39,7 @@ export function CompanyDetail() {
   const company = companies.find((c) => c.id === id)
   const [tab, setTab] = useState<Tab>('overview')
   const [confirmArchive, setConfirmArchive] = useState(false)
+  const saveState = useRecordSaveState()
   const [editOpen, setEditOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
   const documentInput = useRef<HTMLInputElement>(null)
@@ -153,11 +155,7 @@ export function CompanyDetail() {
             <div className="row" style={{ gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
               <h1 className="t-h1" style={{ margin: 0 }}>{company.name}</h1>
               <Badge tone={(st?.tone ?? 'neutral') as 'success'} dot>{t('status.' + (st?.id ?? ''), st?.name ?? '')}</Badge>
-              {company.syncState !== 'synced' && (
-                <Badge tone={company.syncState === 'conflict' ? 'danger' : 'warning'}>
-                  {t(company.syncState === 'conflict' ? 'detail.conflict' : 'detail.pendingSync', company.syncState === 'conflict' ? 'Conflict' : 'Pending sync')}
-                </Badge>
-              )}
+              {saveState.attention && <Badge tone={saveState.tone}>{saveState.label}</Badge>}
             </div>
             <div className="row t-sm t-muted" style={{ gap: 'var(--sp-4)', marginTop: 6, flexWrap: 'wrap' }}>
               <span className="row" style={{ gap: 5 }}><Icon name="pin" size={13} />{company.city}, {company.country}</span>
@@ -444,7 +442,7 @@ export function CompanyDetail() {
               {detailRow(t('detail.recordId'), <span className="t-num">{company.id}</span>)}
               {detailRow(t('detail.created'), dateTime(company.createdAt))}
               {detailRow(t('detail.lastModified'), dateTime(company.updatedAt))}
-              {detailRow(t('field.syncState'), <Badge tone={company.syncState === 'synced' ? 'success' : company.syncState === 'conflict' ? 'danger' : 'warning'}>{t('sync.state.' + company.syncState, company.syncState)}</Badge>)}
+              {detailRow(t('field.syncState'), <Badge tone={saveState.tone}>{saveState.label}</Badge>)}
               {detailRow(t('detail.owner'), 'Elena Petrova')}
             </div>
           </Card>

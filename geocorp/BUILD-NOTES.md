@@ -1184,3 +1184,22 @@ New controls in the Appearance section (all persisted per-device in prefs, appli
 
 ### Notes for the user
 - Preview tabs cache the bundle — hard-refresh (Ctrl/Cmd+Shift+R) so the new popover code is live before re-testing.
+
+## Stage V — Real synchronization through the project volume, safe merges, honest status
+
+**Requirement D23 (device/session sync).** Product decision taken: no cloud. Devices and tabs synchronize through the project volume they can reach (this computer, or the local network with `--lan`).
+
+- **Server** (`sidecar/profile_store.py`, `geocorp_profile_host.py`): per-key revisions (`key_revisions`), `GET /api/profile/changes?since=` change feed with presence (clients seen within 12 s), key-level conditional writes (409 returns the current value), `--lan` (IPv4-literal Host only), and a per-volume access key in `volume/host-token`, so open pages reconnect after a restart.
+- **Bootstrap** (`sidecar/profile_bootstrap.js`): polls the feed (1.5 s visible / 5 s hidden, with backoff), applies remote changes as `storage` events, and runs registered three-way mergers on 409. An unreachable volume shows a red banner, and writes throw instead of pretending to save. On recovery it fires `geocorp:volume-recovered`. A new access key means reload is required, so it never retries forever. Exposes `window.__GEOCORP_SYNC__`.
+- **App**:
+  - `syncMerge.ts` holds the pure merges. Companies merge per record; on a same-record conflict the newest edit is kept and the other is set aside. Lists merge per id, settings per key, and logs as a union.
+  - `syncConflicts.ts` stores the set-aside versions.
+  - `syncEngine.ts` provides status and mergers. In browser-only mode it tracks tabs via BroadcastChannel.
+  - `store.tsx` adopts remote registry, categories, fields, prefs, notifications and roles live, merging with any unsaved local change. It retries failed saves on recovery and provides a real `syncNow`, counts and `resolveSyncConflict` (restore is reversible). Company ids are now UUID-based.
+- **UI**: the header pill shows real state and opens the Sync centre. The Sync centre (rewritten) shows status, connected tabs and devices, and set-aside versions with a field diff and Restore / Keep current / Keep all (guarded and confirmed). Dashboard and Settings show the real summary instead of the fake offline toggle. Record pages, the map popup and the details panel show the real save state instead of the stale "Pending sync" flag. Browser-only mode says plainly that it syncs tabs of this browser only. All strings are EN + AR.
+- **Behaviour change**: a save from an older copy is merged instead of blocked as a "conflict". Unreadable stored data is still never overwritten. `test-autosave`, `test-form-versions`, `test-settings-fixes` and `test-profile-browser` were updated to assert the new guarantees.
+- **Tests added**:
+  - `test:sync-merge` (merge rules);
+  - `test:profile-sync` (Python feed and revisions);
+  - `test:sync-browser` (two Chromium contexts, desktop + phone: presence, live delivery, a same-record conflict set aside → restored → dismissed, no duplicates, an edit during an outage saved on recovery, reload-required on a new key).
+- `Start-GeoCorp-Volume.cmd` now forwards arguments (`--lan`).

@@ -10,16 +10,21 @@ import { endSession } from '../../lib/auth'
 import { OwnAvatar, ProfilePhotoDialog } from '../ProfilePhoto'
 import { useUnreadMessages } from '../../lib/useUnreadMessages'
 import { ChangeOwnPasswordDialog } from '../ChangeOwnPasswordDialog'
+import { otherClients, useSyncStatus } from '../../lib/syncEngine'
+import { describeSync } from '../SyncSummary'
 
 export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const navigate = useNavigate()
   const {
-    online, setOnline, syncing, lastSyncAt, pendingCount, conflictCount,
+    online, syncing, lastSyncAt, pendingCount, conflictCount,
     theme, toggleTheme, notifications, markAllRead,
-    actor, roles, permissions,
+    actor, roles, permissions, syncNow,
   } = useStore()
-  const { syncNow } = useStore() as unknown as { syncNow: () => void }
   const { t, lang, setLang } = useI18n()
+  const syncStatus = useSyncStatus()
+  const syncView = describeSync(syncStatus, t)
+  const syncPeers = otherClients(syncStatus)
+  const pillState = syncing ? 'syncing' : syncView.tone === 'danger' ? 'offline' : syncView.tone === 'success' ? 'online' : 'local'
   const [query, setQuery] = useState('')
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [photoOpen, setPhotoOpen] = useState(false)
@@ -79,14 +84,16 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
       <span className="spacer" />
 
       <button
+        type="button"
         className="status-pill hide-sm"
-        data-state={syncing ? 'syncing' : online ? 'online' : 'offline'}
-        onClick={() => setOnline(!online)}
-        title={t('header.toggleConnectivity')}
-        aria-label={t('header.connection', { state: syncing ? t('header.syncing') : online ? t('header.online') : t('header.offline') })}
+        data-state={pillState}
+        onClick={() => navigate('/sync')}
+        title={syncView.detail}
+        aria-label={t('header.syncStatus', { state: syncing ? t('header.syncing') : syncView.label })}
       >
         <span className="status-pill__dot" />
-        {syncing ? t('header.syncing') : online ? t('header.online') : t('header.offline')}
+        {syncing ? t('header.syncing') : syncView.label}
+        {syncPeers > 0 && <span className="t-num" aria-hidden="true">· {syncPeers + 1}</span>}
       </button>
 
       <span className="t-xs t-subtle hide-sm" style={{ whiteSpace: 'nowrap' }}>
@@ -98,7 +105,7 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         variant="secondary"
         icon="sync"
         loading={syncing}
-        onClick={syncNow}
+        onClick={() => { void syncNow() }}
         title={t('header.syncNow')}
       >
         <span className="hide-sm">{t('header.syncNow')}</span>
@@ -157,19 +164,12 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
                 {t('header.markAllRead')}
               </button>
             </div>
-            {pendingCount > 0 ? (
-              <div className="menu__item" style={{ color: 'var(--warning)', cursor: 'default' }}>
-                <Icon name="sync" size={14} />
-                {t('header.onlineHint')} · {pendingCount}
-              </div>
-            ) : (
-              <div className="menu__item" style={{ color: 'var(--success)', cursor: 'default' }}>
-                <Icon name="check" size={14} />
-                {t('header.onlineHint')}
-              </div>
-            )}
+            <button type="button" className="menu__item" style={{ color: pendingCount > 0 || syncView.tone === 'danger' ? 'var(--warning)' : 'var(--success)' }} onClick={() => { close(); navigate('/sync') }}>
+              <Icon name={pendingCount > 0 || syncView.tone === 'danger' ? 'sync' : 'check'} size={14} />
+              {syncView.label}{pendingCount > 0 ? ` · ${t('header.unsavedCount', { n: pendingCount })}` : ''}{conflictCount > 0 ? ` · ${t('header.reviewCount', { n: conflictCount })}` : ''}
+            </button>
             {!online && (
-              <div className="menu__item" style={{ cursor: 'default' }}>
+              <div className="menu__note">
                 <Icon name="cloudOff" size={14} />
                 {t('header.offlineHint')}
               </div>
@@ -277,9 +277,9 @@ export function Header({ onOpenDrawer }: { onOpenDrawer: () => void }) {
       {/* The conflict badge is folded into the notifications button below 1180 px,
           so the header never pushes past the viewport. */}
       {conflictCount > 0 && (
-        <span className="hide-md">
-          <Badge tone="danger" dot>{t('header.alerts')}</Badge>
-        </span>
+        <button type="button" className="hide-md header-review" onClick={() => navigate('/sync')} aria-label={t('header.reviewCount', { n: conflictCount })}>
+          <Badge tone="warning" dot>{t('header.reviewCount', { n: conflictCount })}</Badge>
+        </button>
       )}
     </header>
   )

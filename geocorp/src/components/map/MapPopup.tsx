@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../ui/Icon'
 import { Badge, Button } from '../ui/primitives'
+import { useRecordSaveState } from '../SyncSummary'
 import { PhotoGallery } from './PhotoGallery'
 import type { Company, Category, StatusDef } from '../../lib/types'
 import { formatCoord } from '../../lib/normalize'
@@ -41,6 +42,7 @@ export function MapPopup({
   onCenter: () => void
 }) {
   const t = useT()
+  const saveState = useRecordSaveState()
   const ref = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 302, h: 430 })
 
@@ -152,11 +154,7 @@ export function MapPopup({
           <Button size="sm" variant="ghost" icon="edit" onClick={onEdit}>{t('action.edit')}</Button>
         )}
         <span className="spacer" />
-        {company.syncState !== 'synced' && (
-          <Badge tone={company.syncState === 'conflict' ? 'danger' : 'warning'} className="hide-sm">
-            {company.syncState === 'conflict' ? t('details.conflict') : t('details.pendingSync')}
-          </Badge>
-        )}
+        {saveState.attention && <Badge tone={saveState.tone} className="hide-sm">{saveState.label}</Badge>}
       </footer>
     </div>
     </ErrorBoundary>

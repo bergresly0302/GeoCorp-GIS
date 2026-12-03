@@ -44,7 +44,10 @@
     "test:media-store": "node scripts/test-media-store.mjs",
     "test:volume-survival": "node scripts/test-volume-survival.mjs",
     "dev:browser": "vite",
-    "test:volume-dev": "node scripts/test-volume-dev.mjs"
+    "test:volume-dev": "node scripts/test-volume-dev.mjs",
+    "test:sync-merge": "node scripts/test-sync-merge.mjs",
+    "test:profile-sync": "python3 scripts/test-profile-sync.py",
+    "test:sync-browser": "node scripts/test-sync-browser.mjs"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "2.0.10",

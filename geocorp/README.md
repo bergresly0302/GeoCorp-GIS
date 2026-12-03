@@ -1,7 +1,7 @@
 # GeoCorp GIS — application build
 
 A local, offline-capable company mapping and management **demo**, informed by the consolidated specification
-(`../spec/GeoCorp_GIS_Consolidated_Master_Specification.md`). It does not implement the entire specification or provide production security, remote synchronization, or a complete backup system. See [REVIEW.md](REVIEW.md) before real-world use.
+(`../spec/GeoCorp_GIS_Consolidated_Master_Specification.md`). It does not implement the entire specification or provide production security, cloud/internet synchronization, or a complete backup system. Tabs and devices that open the same local project volume do synchronize (see [Synchronization](#synchronization-between-tabs-and-devices)). See [REVIEW.md](REVIEW.md) before real-world use.
 
 Bilingual (English / Arabic, RTL support). React 18 · TypeScript · Vite 6 · react-router-dom 7 · d3-geo + topojson-client.
 The design system, icon set, basemap and service worker are bundled; optional map services and the local profile host use network requests.
@@ -24,6 +24,9 @@ npm run typecheck  # tsc --noEmit
 npm run test:i18n  # dictionary parity, interpolation and literal-key checks
 npm run test:volume-dev    # npm run dev full stack: volume host + Vite proxy, auto-save and mirror
 npm run test:volume-survival # registry survives a full browsing-data clear (Ctrl+Shift+Delete)
+npm run test:sync-merge    # three-way merge rules used by synchronization
+npm run test:profile-sync  # volume change feed, per-key revisions and presence (Python)
+npm run test:sync-browser  # two devices on one volume: live sync, conflict review/restore, outage recovery
 npm run test:offline-sample # two-layer sample integrity and tile lookup
 npm run test:paired-download # paired download, byte preservation and lifecycle
 npm run test:vector-overlays # overlay ordering, projection and zoom checks
@@ -33,6 +36,60 @@ npm run test:built-offline # simulate offline access to the last production buil
 npm run test:form-design # company form presentation/merge checks
 npm run test:interface-design # interface configuration and navigation checks
 ```
+
+## Synchronization between tabs and devices
+
+GeoCorp has no cloud service. Synchronization happens **through the project volume**:
+one computer runs the GeoCorp program (`npm run dev` or `Start-GeoCorp-Volume.cmd`) and
+every tab or device that opens that program's address shares the same records.
+
+| Setup | What is kept in sync |
+| --- | --- |
+| Project volume, same computer | All tabs and browsers on this computer. Changes arrive within about 2 seconds. |
+| Project volume with LAN access | Phones, tablets and computers on the same local network. |
+| Browser-only (`npm run dev:browser`, or no Python) | Only the tabs of **this browser**. Other devices see nothing, and clearing browser data deletes everything. The app always says so. |
+
+**What gets synchronized:** companies, form definition and form history, categories,
+custom fields, preferences, role permissions, notifications, local accounts, local activity
+history and the list of set-aside versions. Photos and documents are stored in the volume's
+media table and load on demand on every device.
+
+**Simultaneous edits.** Every value carries a per-key revision on the volume. When a
+tab saves over a value that changed since it last read it, the volume replies with the
+newer value and the tab merges:
+
+- different companies, or a company added on each side → both kept;
+- deleted on one side, edited on the other → the edit is kept;
+- the **same** company edited on both sides → the newest edit is kept, and the other
+  version is **set aside** in *Sync centre → Versions set aside*. There you can compare
+  field by field, **Restore this version** (the replaced one is set aside in turn, so this is
+  reversible) or **Keep current**.
+- settings and lists merge per setting / per item.
+
+Unreadable stored data is never merged or overwritten; the app stops saving that value and
+says so.
+
+**When the volume is unreachable** (program stopped, laptop asleep, Wi-Fi lost) a red
+banner says changes are not being saved, the header shows *Volume unreachable*, and edits
+are reported as not saved. Keep the page open: it keeps retrying, and unsaved changes are saved
+automatically when the volume is back. The access key is stored in `volume/host-token`
+so open pages reconnect after the program restarts. If the key changes (the file was
+deleted), the page says a reload is needed instead of retrying forever.
+
+### LAN access (other devices)
+
+> **Warning — trusted networks only.** There are no real passwords protecting the
+> volume (local accounts are a demo, see REVIEW.md). Anyone on the network who can
+> open the address can read and change every record. Never use this on public or
+> shared Wi-Fi.
+
+- `Start-GeoCorp-Volume.cmd --lan` (Windows; from a terminal or a shortcut whose target ends in `--lan`) or `python3 sidecar/geocorp_profile_host.py --lan` serves
+  the volume on all interfaces and prints the addresses other devices should open
+  (e.g. `http://192.168.1.20:43122/`). Only IPv4-address URLs are accepted, which blocks
+  DNS-rebinding pages. Your firewall may ask for permission.
+- `npm run dev` already binds Vite to all interfaces (`0.0.0.0:5173`), so devices on
+  your network can open `http://<this-computer-ip>:5173/` and share the volume through
+  the dev proxy. To keep development private, use `npm run dev -- --host 127.0.0.1`.
 
 ## Screens (spec Part E)
 
@@ -47,7 +104,7 @@ npm run test:interface-design # interface configuration and navigation checks
 | `/form-builder` | Form builder | E-8 | 30 field types in 8 groups, sections, reordering, inspector, device preview, publish + revert; library scrolls independently |
 | `/map-data` | Offline maps | E-9 | Install/remove map packages with live progress |
 | `/import-export` | Import & export | E-10 | 4-stage import pipeline, column mapping, row-level validation, GeoJSON/CSV/XLSX/PDF export |
-| `/sync` | Sync centre | E-11 | Demonstration queue and simulated connectivity only; no remote synchronization |
+| `/sync` | Sync centre | E-11 | Real save/sync status, connected tabs and devices, versions set aside by simultaneous edits (compare, restore, keep current), Sync now |
 | `/users` | Users & roles | E-12 | Invites, role changes, suspend/remove, 5-role permission matrix |
 | `/backup` | Backup & restore | E-13 | Partial manual snapshots and browser-copy exports; not a complete backup/restore |
 | `/audit` | Audit history | E-14 | Best-effort local history, capped and not tamper-resistant |
@@ -571,9 +628,9 @@ need a code explain themselves instead of sitting there dead.
 
 ## Known scope boundaries
 
-Seeded data stands in for the synchronization API; there is no sync backend in this build. The optional read-only map sidecar does not provide synchronization.
-Everything that would hit the network is simulated in `store.tsx` (sync,
-connectivity, storage quota) and is clearly labelled as such in the UI.
+There is no cloud or internet synchronization: devices synchronize only through a project
+volume that they can reach on this computer or the local network. The optional read-only
+map sidecar does not provide synchronization.
 
 
 ## Local audit fixes and direct raster access
@@ -593,10 +650,9 @@ check is best-effort in browser mode. In project-volume mode each record write i
 transactional and revision-checked. Neither is a substitute for backup. Other legacy editing and import paths do not all use this
 confirmed-save path.
 
-New and edited records are marked pending; the local demo does not connect to a sync
-server and Sync now no longer marks them synchronized. The queue/conflict examples on
-the sync page are not a real remote queue. Role permission changes and notifications
-are stored locally; they do not provide secure organization-wide authorization.
+Records show their real save state (*Saved · synchronized*, *Saved in this browser*,
+*Not saved*), not a simulated queue. Role permission changes and notifications
+synchronize through the volume, but they do not provide secure organization-wide authorization.
 Company passwords are excluded from default exports and filenames, but can still be
 selected explicitly and are then exposed in plain text. Existing image-naming settings are retained, but password tokens from the old settings are removed on migration. Complete backup/restore and secure multi-device security remain unavailable. Local activity history is not a secure, complete or authoritative audit trail.
 

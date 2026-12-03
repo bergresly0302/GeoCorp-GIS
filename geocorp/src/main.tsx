@@ -7,6 +7,7 @@ import { StoreProvider } from './lib/store'
 import { I18nProvider } from './lib/i18n'
 import { ErrorBoundary } from './components/ui/ErrorBoundary'
 import './styles/index.css'
+import { installSyncMergers } from './lib/syncEngine'
 
 /* The service worker is production-only so local development never serves stale bundles. */
 declare global { interface Window { __GEOCORP_PROFILE_MODE__?: boolean; __GEOCORP_PROFILE_ID__?: string; __GEOCORP_PROFILE_BOOT_FAILED__?: boolean; __GEOCORP_VOLUME_FAILED__?: boolean } }
@@ -18,6 +19,9 @@ if (import.meta.env.PROD && !window.__GEOCORP_PROFILE_MODE__ && 'serviceWorker' 
     })
   })
 }
+
+// Merge simultaneous edits from other tabs/devices instead of rejecting them.
+installSyncMergers()
 
 createRoot(document.getElementById('root')!).render(
   window.__GEOCORP_PROFILE_BOOT_FAILED__ ? null : <React.StrictMode>

@@ -3,6 +3,7 @@ import { Icon } from '../ui/Icon'
 import { Badge, Button, IconButton, useToast } from '../ui/primitives'
 import { PhotoGallery } from './PhotoGallery'
 import { useStore } from '../../lib/store'
+import { useRecordSaveState } from '../SyncSummary'
 import {
   displayFieldLabel,
   fieldTypeMeta,
@@ -40,6 +41,7 @@ export function DetailsPanel({
 }) {
   const toast = useToast()
   const t = useT()
+  const saveState = useRecordSaveState()
   const { online, fieldDefs } = useStore()
   const [tab, setTab] = useState<'overview' | 'media' | 'record'>('overview')
 
@@ -205,7 +207,7 @@ export function DetailsPanel({
                 [t('details.recordId'), company.id],
                 [t('field.formVersion'), `v${company.formVersion}`],
                 [t('field.recordVersion'), `v${company.recordVersion}`],
-                [t('field.syncState'), company.syncState === 'synced' ? t('header.syncedAgo', { when: '' }).trim() || t('header.online') : company.syncState === 'conflict' ? t('dash.conflicts') : t('dash.pendingSync')],
+                [t('field.syncState'), saveState.label],
                 [t('details.lastModified'), relative(company.updatedAt)],
                 [t('field.healthScore'), `${company.healthScore}/100`],
                 [t('field.employees'), num(company.employees)],

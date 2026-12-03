@@ -38,11 +38,57 @@ await act(async () => retry.click())
 assert.equal(store!.registrySaveStatus, 'saved')
 assert.equal(JSON.parse(localStorage.getItem('geocorp.records.v1')!).companies.find((c: { id: string }) => c.id === first.id).note, 'pending note')
 assert.equal(document.querySelector('.registry-save-warning'), null)
-const changed = JSON.parse(localStorage.getItem('geocorp.records.v1')!); changed.companies[0].note = 'other tab'; localStorage.setItem('geocorp.records.v1', JSON.stringify(changed))
+// Another tab edits a DIFFERENT record while this tab edits one: both changes survive.
+const second = store!.companies[1]
+const external = JSON.parse(localStorage.getItem('geocorp.records.v1')!)
+external.companies.find((c: { id: string }) => c.id === second.id).note = 'other tab, other record'
+localStorage.setItem('geocorp.records.v1', JSON.stringify(external))
+await act(async () => store!.updateCompany(first.id, { note: 'merged edit' }))
+assert.equal(store!.registrySaveStatus, 'saved')
+const mergedStored = JSON.parse(localStorage.getItem('geocorp.records.v1')!)
+const storedNote = (id: string) => mergedStored.companies.find((c: { id: string }) => c.id === id).note
+assert.equal(storedNote(first.id), 'merged edit')
+assert.equal(storedNote(second.id), 'other tab, other record', 'a concurrent edit of another record is kept, not overwritten')
+assert.equal(store!.companies.find((c) => c.id === second.id)!.note, 'other tab, other record', 'the merged result is shown here too')
+assert.equal(store!.conflictCount, 0)
+
+// Both tabs edit the SAME record: the newest edit is kept and the other is set aside, never lost.
+const same = JSON.parse(localStorage.getItem('geocorp.records.v1')!)
+same.companies.find((c: { id: string }) => c.id === first.id).note = 'other tab'
+same.companies.find((c: { id: string }) => c.id === first.id).updatedAt = '2001-01-01T00:00:00.000Z'
+localStorage.setItem('geocorp.records.v1', JSON.stringify(same))
+await act(async () => store!.updateCompany(first.id, { note: 'newest edit' }))
+await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+assert.equal(store!.registrySaveStatus, 'saved')
+assert.equal(JSON.parse(localStorage.getItem('geocorp.records.v1')!).companies.find((c: { id: string }) => c.id === first.id).note, 'newest edit')
+const setAside = JSON.parse(localStorage.getItem('geocorp.syncConflicts.v1') ?? '[]')
+assert.equal(setAside.length, 1, 'the overwritten version is kept for review')
+assert.equal(setAside[0].discarded.note, 'other tab')
+assert.equal(store!.conflictCount, 1)
+// Restoring the set-aside version swaps it back and keeps the replaced version (reversible).
+let restored = false
+await act(async () => { restored = store!.resolveSyncConflict(setAside[0].id, 'restore') })
+await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+assert.ok(restored)
+assert.equal(JSON.parse(localStorage.getItem('geocorp.records.v1')!).companies.find((c: { id: string }) => c.id === first.id).note, 'other tab')
+const afterRestore = JSON.parse(localStorage.getItem('geocorp.syncConflicts.v1')!)
+assert.equal(afterRestore.length, 1)
+assert.equal(afterRestore[0].discarded.note, 'newest edit')
+
+// Changes saved by another tab arrive live (storage event) when there are no local edits.
+const live = JSON.parse(localStorage.getItem('geocorp.records.v1')!)
+live.companies.find((c: { id: string }) => c.id === second.id).note = 'arrived live'
+localStorage.setItem('geocorp.records.v1', JSON.stringify(live))
+await act(async () => { window.dispatchEvent(new dom.window.StorageEvent('storage', { key: 'geocorp.records.v1' })) })
+assert.equal(store!.companies.find((c) => c.id === second.id)!.note, 'arrived live')
+assert.equal(store!.registrySaveStatus, 'saved')
+
+// Unreadable stored records are never overwritten and never retried as an overwrite.
+localStorage.setItem('geocorp.records.v1', '{"companies":')
 await act(async () => store!.updateCompany(first.id, { note: 'stale attempt' }))
 assert.equal(store!.registrySaveStatus, 'conflict')
-assert.equal(JSON.parse(localStorage.getItem('geocorp.records.v1')!).companies[0].note, 'other tab')
+assert.equal(localStorage.getItem('geocorp.records.v1'), '{"companies":')
 assert.ok(document.querySelector('.registry-save-warning')?.textContent?.includes('changed elsewhere'))
 assert.equal(document.querySelector('.registry-save-warning button'), null, 'stale state is never retried as an overwrite')
 await act(async () => root.unmount())
-console.log('Automatic registry save failure, safe retry and stale conflict warnings passed.')
+console.log('Automatic registry save failure, safe retry, concurrent-edit merge, set-aside restore, live adoption and unreadable-store refusal passed.')

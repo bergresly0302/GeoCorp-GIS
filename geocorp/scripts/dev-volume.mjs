@@ -17,6 +17,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,6 +26,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const viteArgs = process.argv.slice(2)
 const pinnedPort = Number(process.env.GEOCORP_DEV_VOLUME_PORT || '') || 0
 const JOIN_PORT = 43122
+
+/** Same per-volume access key the host uses, so open pages survive restarts. */
+function volumeToken() {
+  const file = path.join(root, 'volume', 'host-token')
+  try {
+    const value = readFileSync(file, 'ascii').trim()
+    if (/^[A-Za-z0-9_-]{20,512}$/.test(value)) return value
+  } catch { /* first run */ }
+  const value = randomBytes(32).toString('base64url')
+  try { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, value, { mode: 0o600 }) } catch { /* read-only: still works for this run */ }
+  return value
+}
 
 let host = null
 let vite = null
@@ -106,7 +119,7 @@ if (python === null) {
 }
 
 if (python !== null && !token) {
-  token = randomBytes(24).toString('base64url')
+  token = volumeToken()
   const firstPort = pinnedPort || 43123
   const lastPort = pinnedPort || firstPort + 9
   for (let port = firstPort; port <= lastPort; port += 1) {

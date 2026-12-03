@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Badge, Button, Card, EmptyState, IconButton, PageHeader, Segmented, Skeleton, Stat, ToggleRow, useToast } from '../components/ui/primitives'
+import { Badge, Button, Card, EmptyState, IconButton, PageHeader, Segmented, Skeleton, Stat, useToast } from '../components/ui/primitives'
 import { BarRow, HealthRing, Sparkline } from '../components/ui/charts'
 import { Icon } from '../components/ui/Icon'
 import { lazy, Suspense } from 'react'
@@ -16,6 +16,7 @@ import { useGuardedAction } from '../components/ui/PermissionGate'
 import { useT } from '../lib/i18n'
 import { categoryLabel } from '../lib/categoryLabels'
 import { downloadBlob } from '../lib/dataExchange'
+import { SyncSummary } from '../components/SyncSummary'
 
 const HUE_FALLBACK = ['#94a3b8', '#f472b6', '#38bdf8', '#fbbf24', '#34d399']
 const hashHue = (s: string) => {
@@ -32,7 +33,7 @@ export function Dashboard() {
   const navigate = useNavigate()
   const toast = useToast()
   const guard = useGuardedAction()
-  const { companies, categories, online, setOnline, pendingCount, conflictCount, lastSyncAt, syncNow, syncing, can } = useStore()
+  const { companies, categories, online, pendingCount, conflictCount, lastSyncAt, syncNow, syncing, can } = useStore()
   const { events: auditEvents, error: auditError } = useLocalAudit()
   const [range, setRange] = useState<'30d' | '90d' | '12m'>('90d')
   const [selected, setSelected] = useState<string | null>(null)
@@ -149,7 +150,7 @@ export function Dashboard() {
             {online ? t('dash.deviceOnline') : t('dash.deviceOffline')}
             {lastSyncAt && <span className="t-subtle"> {t('dash.lastSync', { when: relative(lastSyncAt) })}</span>}
           </div>
-          <Button size="sm" variant="secondary" icon="sync" loading={syncing} onClick={syncNow}>{t('header.syncNow')}</Button>
+          <Button size="sm" variant="secondary" icon="sync" loading={syncing} onClick={() => { void syncNow() }}>{t('header.syncNow')}</Button>
         </div>
       )}
 
@@ -395,11 +396,8 @@ export function Dashboard() {
         </Card>
       </div>
 
-      <Card title={t('dash.quickSettings')} actions={<Button size="sm" variant="ghost" iconRight="arrowRight" onClick={() => navigate('/settings')}>{t('dash.allSettings')}</Button>}>
-        <div className="stack-2">
-          <ToggleRow title={t('dash.offlineMode')} description={t('settings.syncUnavailableHint', 'This local demo has no remote sync, Wi-Fi scheduling or background synchronization. The offline switch only changes the app’s local mode.')} checked={!online} onChange={(value) => setOnline(!value)} />
-          <p className="t-xs t-muted">{t('dash.quickSettingsUnavailable', 'Automatic synchronization, marker-clustering preferences and email digests are not available in this local demo.')}</p>
-        </div>
+      <Card title={t('syncx.statusTitle')} actions={<Button size="sm" variant="ghost" iconRight="arrowRight" onClick={() => navigate('/sync')}>{t('syncx.openCentre')}</Button>}>
+        <SyncSummary compact />
       </Card>
 
       {active.length === 0 && (

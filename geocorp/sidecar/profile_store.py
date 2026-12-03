@@ -23,6 +23,11 @@ MAX_MEDIA_TOTAL_BYTES = 16 * 1024 * 1024 * 1024
 MEDIA_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
 MEDIA_MIME_RE = re.compile(r'^image/[a-z0-9.+-]{1,40}$')
 MEDIA_SCHEMA = 'CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL)'
+# Synchronization: the profile revision at which each key last changed. Rows
+# are kept after a key is deleted (tombstones) so every connected tab or device
+# can learn about deletions from the change feed. Profiles created by older
+# versions start without this table; keys it does not list have revision 0.
+KEY_REVISIONS_SCHEMA = 'CREATE TABLE IF NOT EXISTS key_revisions (key TEXT PRIMARY KEY, revision INTEGER NOT NULL)'
 
 
 class ProfileError(Exception):
@@ -31,6 +36,20 @@ class ProfileError(Exception):
 
 class ProfileConflict(ProfileError):
     """The profile was changed by another writer; reload before retrying."""
+
+
+class KeyConflict(ProfileConflict):
+    """One key was changed by another writer since the caller last read it.
+
+    Carries the current value and key revision so the caller can merge its own
+    change with the newer value and retry, instead of reloading everything.
+    """
+    def __init__(self, key, value, key_revision, revision):
+        super().__init__('Entry changed elsewhere; no write was made')
+        self.key = key
+        self.value = value
+        self.key_revision = key_revision
+        self.revision = revision
 
 
 def _valid_entry(key, value):
@@ -104,6 +123,15 @@ class ProfileStore:
             raise ProfileError('Unrecognized or damaged profile')
         return row[1]
 
+    @staticmethod
+    def _has_key_revisions(db):
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'key_revisions'").fetchone() is not None
+
+    @staticmethod
+    def _key_revision(db, key):
+        row = db.execute('SELECT revision FROM key_revisions WHERE key = ?', (key,)).fetchone()
+        return row[0] if row else 0
+
     def identity(self):
         """Stable identifier for independent browser mirrors; never regenerate a bad identity."""
         db = self._connect()
@@ -168,8 +196,13 @@ class ProfileStore:
             _checked_entries(dict(db.execute('SELECT key, value FROM entries').fetchall()))
             if revision >= 2**53 - 1:
                 raise ProfileError('Profile revision limit reached')
+            old_entries = dict(db.execute('SELECT key, value FROM entries').fetchall())
             db.execute('DELETE FROM entries')
             db.executemany('INSERT INTO entries (key, value) VALUES (?, ?)', sorted(entries.items()))
+            db.execute(KEY_REVISIONS_SCHEMA)
+            changed = [key for key in set(old_entries) | set(entries) if old_entries.get(key) != entries.get(key)]
+            db.executemany('INSERT INTO key_revisions (key, revision) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET revision = excluded.revision',
+                           [(key, revision + 1) for key in sorted(changed)])
             db.execute('UPDATE profile SET revision = ? WHERE id = 1', (revision + 1,))
             db.commit()
             return revision + 1
@@ -177,6 +210,30 @@ class ProfileStore:
             raise ProfileError('Could not save profile; no change was committed') from exc
         finally:
             db.close()  # closing rolls back any uncommitted transaction
+
+    @staticmethod
+    def _apply_change(db, revision, key, value):
+        """Write one entry inside an open IMMEDIATE transaction; returns the new revision."""
+        if revision >= 2**53 - 1:
+            raise ProfileError('Profile revision limit reached')
+        count, size = db.execute('SELECT COUNT(*), COALESCE(SUM(length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))), 0) FROM entries').fetchone()
+        old = db.execute('SELECT value FROM entries WHERE key = ?', (key,)).fetchone()
+        if old is not None:
+            size -= len(key.encode('utf-8')) + len(old[0].encode('utf-8'))
+        elif value is not None:
+            count += 1
+        if value is not None:
+            size += len(key.encode('utf-8')) + len(value.encode('utf-8'))
+        if count > MAX_ENTRIES or size > MAX_PROFILE_BYTES:
+            raise ProfileError('Profile is too large')
+        if value is None:
+            db.execute('DELETE FROM entries WHERE key = ?', (key,))
+        else:
+            db.execute('INSERT INTO entries (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', (key, value))
+        db.execute(KEY_REVISIONS_SCHEMA)
+        db.execute('INSERT INTO key_revisions (key, revision) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET revision = excluded.revision', (key, revision + 1))
+        db.execute('UPDATE profile SET revision = ? WHERE id = 1', (revision + 1,))
+        return revision + 1
 
     def change(self, expected_revision, key, value):
         """Atomically change one entry. None deletes it; stale revisions fail."""
@@ -189,27 +246,91 @@ class ProfileStore:
             revision = self._revision(db)
             if revision != expected_revision:
                 raise ProfileConflict('Profile changed elsewhere; no write was made')
-            if revision >= 2**53 - 1:
-                raise ProfileError('Profile revision limit reached')
-            count, size = db.execute('SELECT COUNT(*), COALESCE(SUM(length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))), 0) FROM entries').fetchone()
-            old = db.execute('SELECT value FROM entries WHERE key = ?', (key,)).fetchone()
-            if old is not None:
-                size -= len(key.encode('utf-8')) + len(old[0].encode('utf-8'))
-            elif value is not None:
-                count += 1
-            if value is not None:
-                size += len(key.encode('utf-8')) + len(value.encode('utf-8'))
-            if count > MAX_ENTRIES or size > MAX_PROFILE_BYTES:
-                raise ProfileError('Profile is too large')
-            if value is None:
-                db.execute('DELETE FROM entries WHERE key = ?', (key,))
-            else:
-                db.execute('INSERT INTO entries (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', (key, value))
-            db.execute('UPDATE profile SET revision = ? WHERE id = 1', (revision + 1,))
+            new_revision = self._apply_change(db, revision, key, value)
             db.commit()
-            return revision + 1
+            return new_revision
         except (sqlite3.Error, UnicodeError) as exc:
             raise ProfileError('Could not save profile; no change was committed') from exc
+        finally:
+            db.close()
+
+    def change_key(self, key, base_key_revision, value):
+        """Change one entry only if nobody else changed *that key* since base.
+
+        Unlike change(), writes to other keys by other tabs or devices do not
+        cause a conflict. On a real conflict the current value is returned in
+        KeyConflict so the caller can merge and retry. Returns
+        (profile_revision, key_revision); both equal the new profile revision.
+        """
+        if isinstance(base_key_revision, bool) or not isinstance(base_key_revision, int) or base_key_revision < 0:
+            raise ProfileError('Invalid base revision')
+        _checked_entries({key: '' if value is None else value})
+        db = self._connect()
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            revision = self._revision(db)
+            current = self._key_revision(db, key) if self._has_key_revisions(db) else 0
+            if current != base_key_revision:
+                old = db.execute('SELECT value FROM entries WHERE key = ?', (key,)).fetchone()
+                raise KeyConflict(key, None if old is None else old[0], current, revision)
+            new_revision = self._apply_change(db, revision, key, value)
+            db.commit()
+            return new_revision, new_revision
+        except (sqlite3.Error, UnicodeError) as exc:
+            raise ProfileError('Could not save profile; no change was committed') from exc
+        finally:
+            db.close()
+
+    def read_with_revisions(self):
+        """(revision, entries, key_revisions) in one consistent read."""
+        db = self._connect()
+        try:
+            db.execute('BEGIN')
+            revision = self._revision(db)
+            entries = dict(db.execute('SELECT key, value FROM entries ORDER BY key').fetchall())
+            _checked_entries(entries)
+            key_revisions = {key: 0 for key in entries}
+            if self._has_key_revisions(db):
+                for key, rev in db.execute('SELECT key, revision FROM key_revisions'):
+                    if key in entries:
+                        key_revisions[key] = rev
+            db.commit()
+            return revision, entries, key_revisions
+        except (sqlite3.Error, UnicodeError) as exc:
+            raise ProfileError('Could not read profile') from exc
+        finally:
+            db.close()
+
+    def changes_since(self, since):
+        """Entries changed after profile revision `since`, including deletions.
+
+        Returns (revision, changes, key_revisions) where changes maps each key to
+        its current value or None when it was deleted. If `since` is ahead of the
+        profile (the caller saw a different volume), every entry is returned.
+        """
+        if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+            raise ProfileError('Invalid revision')
+        db = self._connect()
+        try:
+            db.execute('BEGIN')
+            revision = self._revision(db)
+            changes, key_revisions = {}, {}
+            if since > revision:
+                for key, value in db.execute('SELECT key, value FROM entries'):
+                    changes[key] = value
+                    key_revisions[key] = 0
+                if self._has_key_revisions(db):
+                    for key, rev in db.execute('SELECT key, revision FROM key_revisions'):
+                        if key in changes: key_revisions[key] = rev
+            elif since < revision and self._has_key_revisions(db):
+                rows = db.execute('SELECT k.key, k.revision, e.value FROM key_revisions k LEFT JOIN entries e ON e.key = k.key WHERE k.revision > ? ORDER BY k.revision', (since,))
+                for key, rev, value in rows:
+                    changes[key] = value
+                    key_revisions[key] = rev
+            db.commit()
+            return revision, changes, key_revisions
+        except (sqlite3.Error, UnicodeError) as exc:
+            raise ProfileError('Could not read profile changes') from exc
         finally:
             db.close()
 

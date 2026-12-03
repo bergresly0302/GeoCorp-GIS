@@ -6,6 +6,6 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-py -3 sidecar\geocorp_profile_host.py --open
+py -3 sidecar\geocorp_profile_host.py --open %*
 if errorlevel 1 echo GeoCorp could not start. Read the error above.
 pause

@@ -1,41 +1,62 @@
-import { useState } from 'react'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, PageHeader, Tabs, useToast } from '../components/ui/primitives'
+import { useMemo, useState } from 'react'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, PageHeader, useToast } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { useStore } from '../lib/store'
 import { dateTime, relative } from '../lib/format'
-import { syncQueue } from '../lib/seed'
-import type { SyncOperation } from '../lib/types'
 import { useGuardedAction } from '../components/ui/PermissionGate'
 import { useT } from '../lib/i18n'
+import { SyncSummary } from '../components/SyncSummary'
+import { useSyncStatus } from '../lib/syncEngine'
+import { dismissAllSyncConflicts, useSyncConflicts, type SyncConflict } from '../lib/syncConflicts'
+import type { Company } from '../lib/types'
 
-const stateTone: Record<string, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = {
-  synced: 'success', pending: 'warning', conflict: 'danger', syncing: 'info',
+/** Fields compared when showing what differs between two versions of a record. */
+const COMPARED: (keyof Company)[] = ['name', 'categoryId', 'statusId', 'country', 'region', 'city', 'address', 'lat', 'lng', 'phone', 'email', 'website',
+  'employees', 'revenue', 'description', 'summary', 'governorate', 'port', 'ipAddress', 'username', 'importance', 'type', 'note', 'number', 'serialNumber', 'registerCode', 'archived']
+
+function display(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—'
+  if (Array.isArray(value)) return value.join(', ')
+  return String(value)
+}
+
+function differences(current: Company | undefined, other: Company): { key: string; current: string; other: string }[] {
+  const rows: { key: string; current: string; other: string }[] = []
+  for (const key of COMPARED) {
+    const a = display(current?.[key]), b = display(other[key])
+    if (a !== b) rows.push({ key, current: a, other: b })
+  }
+  const customKeys = new Set([...Object.keys(current?.customFields ?? {}), ...Object.keys(other.customFields ?? {})])
+  for (const key of customKeys) {
+    const a = display(current?.customFields?.[key]), b = display(other.customFields?.[key])
+    if (a !== b) rows.push({ key, current: a, other: b })
+  }
+  const photosA = current?.photos?.length ?? 0, photosB = other.photos?.length ?? 0
+  if (photosA !== photosB) rows.push({ key: 'photos', current: String(photosA), other: String(photosB) })
+  return rows
 }
 
 export function Sync() {
   const t = useT()
   const toast = useToast()
   const guard = useGuardedAction()
-  const { online, setOnline, syncing, lastSyncAt, pendingCount, conflictCount, syncNow } = useStore()
-  const [tab, setTab] = useState<'queue' | 'conflicts' | 'history'>('queue')
-  const [ops, setOps] = useState<SyncOperation[]>(syncQueue)
-  const [confirmClear, setConfirmClear] = useState(false)
-  const [discardOne, setDiscardOne] = useState<SyncOperation | null>(null)
-  const [resolving, setResolving] = useState<string | null>(null)
+  const { companies, resolveSyncConflict, syncNow, syncing } = useStore()
+  const status = useSyncStatus()
+  const conflicts = useSyncConflicts()
+  const [open, setOpen] = useState<string | null>(null)
+  const [confirmAll, setConfirmAll] = useState(false)
+  const [restoring, setRestoring] = useState<SyncConflict | null>(null)
+  const byId = useMemo(() => new Map(companies.map((company) => [company.id, company])), [companies])
+  const ordered = useMemo(() => [...conflicts].reverse(), [conflicts])
 
-  const queued = ops.filter((o) => o.state === 'pending' || o.state === 'syncing')
-  const conflicts = ops.filter((o) => o.state === 'conflict')
-  const history = ops.filter((o) => o.state === 'synced')
-
-  const resolveKeepLocal = (id: string) => {
-    setOps((prev) => prev.map((o) => (o.id === id ? { ...o, state: 'pending' } : o)))
-    setResolving(null)
-    toast(t('sync.keptLocal'))
+  const restore = (conflict: SyncConflict) => {
+    if (resolveSyncConflict(conflict.id, 'restore')) toast(t('syncx.restored', { name: conflict.name }))
+    else toast(t('syncx.restoreFailed'), 'error')
+    setRestoring(null)
   }
-  const resolveKeepServer = (id: string) => {
-    setOps((prev) => prev.map((o) => (o.id === id ? { ...o, state: 'synced' } : o)))
-    setResolving(null)
-    toast(t('sync.keptServer'), 'info')
+  const dismiss = (conflict: SyncConflict) => {
+    if (resolveSyncConflict(conflict.id, 'dismiss')) toast(t('syncx.dismissed'), 'info')
+    else toast(t('syncx.dismissFailed'), 'error')
   }
 
   return (
@@ -43,180 +64,131 @@ export function Sync() {
       <PageHeader
         eyebrow={t('nav.operations')}
         title={t('nav.sync')}
-        description={t('sync.description')}
-        actions={
-          <>
-            <Button
-              variant={online ? 'secondary' : 'primary'}
-              icon={online ? 'cloudOff' : 'wifi'}
-              onClick={() => setOnline(!online)}
-            >
-              {online ? t('sync.simulateOffline') : t('sync.goOnline')}
-            </Button>
-            <Button variant="primary" icon="sync" loading={syncing} onClick={() => guard('sync.manage', syncNow)}>{t('sync.syncNow')}</Button>
-          </>
-        }
+        description={t('syncx.pageDescription')}
+        actions={<Button variant="primary" icon="sync" loading={syncing} onClick={() => { void syncNow() }}>{t('sync.syncNow')}</Button>}
       />
 
-      <div className="banner" data-tone="warning" role="status">{t('sync.demoNotice', 'Local demo: the queue and conflicts below are examples. There is no remote server and these controls do not synchronize data.')}</div>
-      <div className="grid-4">
-        <Card><div className="row-between"><span className="t-xs t-subtle">{t('sync.connection')}</span><Badge tone={online ? 'success' : 'warning'} dot>{online ? t('sync.online') : t('sync.offline')}</Badge></div></Card>
-        <Card><div className="row-between"><span className="t-xs t-subtle">{t('sync.queuedChanges')}</span><span className="t-sm t-num" style={{ fontWeight: 640 }}>{pendingCount}</span></div></Card>
-        <Card><div className="row-between"><span className="t-xs t-subtle">{t('sync.conflicts')}</span><Badge tone={conflictCount > 0 ? 'danger' : 'neutral'}>{conflictCount}</Badge></div></Card>
-        <Card><div className="row-between"><span className="t-xs t-subtle">{t('sync.lastSync')}</span><span className="t-xs">{lastSyncAt ? relative(lastSyncAt) : t('sync.never')}</span></div></Card>
-      </div>
+      <div className="stack-4">
+      <Card title={t('syncx.statusTitle')}><SyncSummary /></Card>
 
-      {!online && (
-        <div className="banner" data-tone="info">
-          <Icon name="cloudOff" size={15} />
-          <div style={{ flex: 1 }}>
-            <strong>{t('sync.workingOffline')}</strong> {t('sync.offlineBody', { n: queued.length })}
-          </div>
-          <Button size="sm" variant="secondary" icon="wifi" onClick={() => setOnline(true)}>{t('sync.goOnline')}</Button>
-        </div>
-      )}
-
-      <Card flush>
-        <div style={{ padding: 'var(--sp-4) var(--sp-5) 0' }}>
-          <Tabs
-            value={tab}
-            onChange={setTab}
-            items={[
-              { value: 'queue', label: t('sync.queue'), count: queued.length },
-              { value: 'conflicts', label: t('sync.conflicts'), count: conflicts.length },
-              { value: 'history', label: t('sync.history'), count: history.length },
-            ]}
-          />
-        </div>
-
-        {tab === 'queue' && (queued.length === 0 ? (
-          <EmptyState
-            icon="check"
-            title={t('sync.allSynced')}
-            text={t('sync.allSyncedText')}
-          />
-        ) : (
-          <>
+      <div className="grid-2">
+        <Card title={t('syncx.devicesTitle')} flush>
+          {status.clients.length === 0 ? (
+            <EmptyState icon="wifi" title={t('syncx.noDevicesTitle')} text={t('syncx.noDevicesText')} />
+          ) : (
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>{t('archive.record')}</th><th>{t('sync.operation')}</th><th>{t('users.devices')}</th><th>{t('sync.queuedCol')}</th><th>{t('common.status')}</th><th style={{ width: 80 }} /></tr></thead>
+                <thead><tr><th>{t('syncx.device')}</th><th>{t('syncx.lastSeen')}</th></tr></thead>
                 <tbody>
-                  {queued.map((o) => (
-                    <tr key={o.id}>
+                  {status.clients.map((client) => (
+                    <tr key={client.id}>
                       <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                          <span style={{ fontWeight: 550 }}>{o.entityName}</span>
-                          <span className="t-xs t-subtle">
-                            {t(`sync.op.${o.entity}`, o.entity)} {o.attachment ? `· ${t(`sync.op.${o.attachment}`, o.attachment)}` : ''}
-                          </span>
-                        </div>
+                        <span className="row" style={{ gap: 'var(--sp-2)' }}>
+                          <Icon name={client.label.includes('Android') || client.label.includes('iOS') ? 'smartphone' : 'monitor'} size={14} />
+                          <span style={{ fontWeight: 550 }}>{client.label || t('syncx.unknownDevice')}</span>
+                          {client.self && <Badge tone="accent">{t('sync.thisDevice')}</Badge>}
+                        </span>
                       </td>
-                      <td><Badge tone="neutral">{t(`sync.op.${o.op}`, o.op)}</Badge></td>
-                      <td className="t-xs t-muted">{o.device}</td>
-                      <td className="t-xs t-muted">{relative(o.queuedAt)}</td>
-                      <td>
-                        <Badge tone={stateTone[o.state]} dot>{t(`sync.state.${o.state}`, o.state)}</Badge>
-                      </td>
-                      <td>
-                        <IconButton
-                          name="trash"
-                          label={t('sync.discardOne', { name: o.entityName })}
-                          size={14}
-                          onClick={() => guard('sync.manage', () => setDiscardOne(o))}
-                        />
-                      </td>
+                      <td className="t-xs t-muted">{client.self ? t('syncx.now') : relative(new Date(client.lastSeen).toISOString())}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <div className="card__foot">
-              <div className="row" style={{ gap: 'var(--sp-3)' }}>
-                <Button variant="primary" icon="upload" loading={syncing} onClick={() => guard('sync.manage', syncNow)}>{t('sync.uploadChanges', { n: queued.length })}</Button>
-                <Button variant="ghost" onClick={() => setConfirmClear(true)}>{t('sync.discardAll')}</Button>
-              </div>
-            </div>
-          </>
-        ))}
+          )}
+        </Card>
 
-        {tab === 'conflicts' && (
-          <div style={{ padding: 'var(--sp-5)' }}>
-            <div className="conflict-card">
-              <div className="row-between" style={{ marginBottom: 'var(--sp-4)' }}>
-                <div className="row" style={{ gap: 'var(--sp-3)' }}>
-                  <span className="action-row__icon" data-tone="danger" style={{ width: 34, height: 34 }}><Icon name="warning" size={15} /></span>
-                  <div>
-                    <div className="t-sm" style={{ fontWeight: 600 }}>MediCore Labs</div>
-                    <div className="t-xs t-subtle">{t('sync.conflictLine', { when: dateTime('2026-11-22T09:10:00Z') })}</div>
-                  </div>
-                </div>
-                <Badge tone="danger" dot>{t('sync.unresolved')}</Badge>
-              </div>
-              <div className="conflict-grid">
-                {[
-                  { field: t('sync.annualRevenue'), local: '€7,600,000', server: '€8,100,000', device: 'Surface · Zurich' },
-                  { field: t('field.employees', 'Employees'), local: '95', server: '104', device: 'Surface · Zurich' },
-                ].map((c) => (
-                  <div key={c.field} className="conflict-row">
-                    <div className="t-xs t-subtle" style={{ marginBottom: 6 }}>{c.field}</div>
-                    <div className="conflict-compare">
-                      <button className="conflict-choice" data-active={resolving === c.field} onClick={() => setResolving(c.field)}>
-                        <span className="t-2xs t-subtle">{t('sync.thisDevice')}</span>
-                        <span className="t-sm t-num" style={{ fontWeight: 600 }}>{c.local}</span>
-                      </button>
-                      <Icon name="chevronLeft" size={13} style={{ color: 'var(--fg-subtle)' }} />
-                      <Icon name="chevronRight" size={13} style={{ color: 'var(--fg-subtle)', marginLeft: -8 }} />
-                      <button className="conflict-choice" onClick={() => { resolveKeepServer('s3'); }}>
-                        <span className="t-2xs t-subtle">{t('sync.server')}</span>
-                        <span className="t-sm t-num" style={{ fontWeight: 600 }}>{c.server}</span>
-                      </button>
-                    </div>
-                    <div className="t-2xs t-subtle" style={{ marginTop: 6 }}>{t('sync.serverEditFrom', { device: c.device })}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="row" style={{ gap: 'var(--sp-3)', marginTop: 'var(--sp-4)', flexWrap: 'wrap' }}>
-                <Button variant="primary" icon="check" onClick={() => guard('sync.manage', () => resolveKeepLocal('s3'))}>{t('sync.keepLocal')}</Button>
-                <Button variant="secondary" onClick={() => guard('sync.manage', () => resolveKeepServer('s3'))}>{t('sync.acceptServer')}</Button>
-                <Button variant="ghost" onClick={() => toast(t('sync.mergeOpened'), 'info')}>{t('sync.merge')}</Button>
-              </div>
-            </div>
+        <Card title={t('syncx.howTitle')}>
+          <div className="stack-2 t-sm">
+            {status.mode === 'browser' ? (
+              <>
+                <p style={{ margin: 0 }}>{t('syncx.howBrowser1')}</p>
+                <p style={{ margin: 0 }}>{t('syncx.howBrowser2')}</p>
+              </>
+            ) : (
+              <>
+                <p style={{ margin: 0 }}>{t('syncx.howVolume1')}</p>
+                <p style={{ margin: 0 }}>{t('syncx.howVolume2')}</p>
+              </>
+            )}
+            <p className="t-xs t-muted" style={{ margin: 0 }}>{t('syncx.howLimits')}</p>
           </div>
-        )}
+        </Card>
+      </div>
 
-        {tab === 'history' && (history.length === 0 ? (
-          <EmptyState icon="history" title={t('sync.noHistory')} text={t('sync.noHistoryText')} />
+      <Card
+        title={t('syncx.conflictsTitle')}
+        actions={conflicts.length > 0 ? <Button size="sm" variant="ghost" onClick={() => guard('sync.manage', () => setConfirmAll(true))}>{t('syncx.dismissAll')}</Button> : undefined}
+        flush
+      >
+        {ordered.length === 0 ? (
+          <EmptyState icon="check" title={t('syncx.noConflictsTitle')} text={t('syncx.noConflictsText')} />
         ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>{t('archive.record')}</th><th>{t('sync.operation')}</th><th>{t('users.devices')}</th><th>{t('sync.synchronized')}</th><th>{t('sync.result')}</th></tr></thead>
-              <tbody>
-                {history.map((o) => (
-                  <tr key={o.id}>
-                    <td style={{ fontWeight: 540 }}>{o.entityName}</td>
-                    <td><Badge tone="neutral">{t(`sync.op.${o.op}`, o.op)}</Badge></td>
-                    <td className="t-xs t-muted">{o.device}</td>
-                    <td className="t-xs t-muted">{relative(o.queuedAt)}</td>
-                    <td><span className="row t-xs" style={{ color: 'var(--success)' }}><Icon name="check" size={12} />{t('sync.applied')}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ))}
+          <ul className="sync-conflicts">
+            {ordered.map((conflict) => {
+              const current = byId.get(conflict.recordId)
+              const rows = differences(current, conflict.discarded)
+              const expanded = open === conflict.id
+              return (
+                <li key={conflict.id} className="sync-conflict">
+                  <div className="row-between" style={{ gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                    <div className="stack-1" style={{ minWidth: 0 }}>
+                      <span style={{ fontWeight: 600 }}>{conflict.name}</span>
+                      <span className="t-xs t-subtle">
+                        {t('syncx.conflictLine', { when: dateTime(conflict.at), kept: conflict.keptUpdatedAt ? dateTime(conflict.keptUpdatedAt) : '—', other: conflict.discardedUpdatedAt ? dateTime(conflict.discardedUpdatedAt) : '—' })}
+                      </span>
+                      {!current && <span className="t-xs" style={{ color: 'var(--warning)' }}>{t('syncx.recordGone')}</span>}
+                    </div>
+                    <div className="row" style={{ gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                      <Button size="sm" variant="ghost" icon={expanded ? 'chevronUp' : 'chevronDown'} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : conflict.id)}>
+                        {expanded ? t('syncx.hideDifferences') : t('syncx.showDifferences', { n: rows.length })}
+                      </Button>
+                      <Button size="sm" variant="secondary" icon="history" onClick={() => guard('companies.edit', () => setRestoring(conflict))}>{t('syncx.restoreVersion')}</Button>
+                      <Button size="sm" variant="ghost" icon="check" onClick={() => guard('sync.manage', () => dismiss(conflict))}>{t('syncx.keepCurrent')}</Button>
+                    </div>
+                  </div>
+                  {expanded && (
+                    rows.length === 0 ? <p className="t-xs t-muted" style={{ margin: 'var(--sp-3) 0 0' }}>{t('syncx.noDifferences')}</p> : (
+                      <div className="table-wrap" style={{ marginTop: 'var(--sp-3)' }}>
+                        <table className="table">
+                          <thead><tr><th>{t('syncx.field')}</th><th>{t('syncx.currentVersion')}</th><th>{t('syncx.setAsideVersion')}</th></tr></thead>
+                          <tbody>
+                            {rows.map((row) => (
+                              <tr key={row.key}>
+                                <td className="t-xs">{t(`field.${row.key}`, row.key)}</td>
+                                <td className="t-xs">{row.current}</td>
+                                <td className="t-xs" style={{ color: 'var(--warning)' }}>{row.other}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </Card>
+      </div>
 
-      <ConfirmDialog open={Boolean(discardOne)} title={t('sync.discardOneTitle', 'Discard this queued item?')}
-        body={t('sync.discardOneBody', 'Remove the example queue item for {name}?').replace('{name}', discardOne?.entityName ?? '')}
-        confirmLabel={t('sync.discardChanges')} tone="danger" onCancel={() => setDiscardOne(null)}
-        onConfirm={() => guard('sync.manage', () => { setOps((prev) => prev.filter((item) => item.id !== discardOne?.id)); setDiscardOne(null); toast(t('sync.discarded'), 'warning') })} />
       <ConfirmDialog
-        open={confirmClear}
-        title={t('sync.discardTitle')}
-        body={t('sync.discardBody')}
-        confirmLabel={t('sync.discardChanges')}
-        onConfirm={() => { setOps((p) => p.filter((o) => o.state === 'synced')); setConfirmClear(false); toast(t('sync.queueCleared'), 'warning') }}
-        onCancel={() => setConfirmClear(false)}
+        open={Boolean(restoring)}
+        title={t('syncx.restoreTitle')}
+        body={t('syncx.restoreBody', { name: restoring?.name ?? '' })}
+        confirmLabel={t('syncx.restoreVersion')}
+        tone="primary"
+        onCancel={() => setRestoring(null)}
+        onConfirm={() => { if (restoring) restore(restoring) }}
+      />
+      <ConfirmDialog
+        open={confirmAll}
+        title={t('syncx.dismissAllTitle')}
+        body={t('syncx.dismissAllBody')}
+        confirmLabel={t('syncx.dismissAll')}
+        onCancel={() => setConfirmAll(false)}
+        onConfirm={() => { setConfirmAll(false); if (dismissAllSyncConflicts()) toast(t('syncx.dismissed'), 'info'); else toast(t('syncx.dismissFailed'), 'error') }}
       />
     </main>
   )

@@ -75,8 +75,9 @@ localStorage.setItem(key, JSON.stringify(external))
 await act(async () => { result = store.publishForm(store.form) })
 assert.deepEqual(result!, { ok: false, reason: 'stale' })
 await act(async () => { store.createCompany({ name: 'unsaved' }, { silent: true }) })
+// Company saves merge with the other tab's change instead of overwriting or dropping either.
 assert.equal(JSON.parse(localStorage.getItem(key)!).form.name, 'Changed in other tab')
-assert.equal(JSON.parse(localStorage.getItem(key)!).companies.length, 0)
+assert.deepEqual(JSON.parse(localStorage.getItem(key)!).companies.map((c: { name: string }) => c.name), ['unsaved'])
 await remount()
 // Malformed history is retained; publishing is refused.
 const badHistory = JSON.parse(localStorage.getItem(key)!)

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CompanyFormDesigner } from '../components/CompanyFormDesigner'
 import { InterfaceStudio } from '../components/InterfaceStudio'
+import { SyncSummary } from '../components/SyncSummary'
+import { getSyncStatus } from '../lib/syncEngine'
 import { Button, Card, ConfirmDialog, Field, PageHeader, Segmented, ToggleRow, useToast } from '../components/ui/primitives'
 import { Icon } from '../components/ui/Icon'
 import { useStore, DEFAULT_APPEARANCE, DEFAULT_FORM_LAYOUT } from '../lib/store'
@@ -44,7 +46,7 @@ export function Settings() {
   const toast = useToast()
   const guard = useGuardedAction()
   const {
-    theme, setTheme, density, setDensity, online, setOnline, companies, categories, form,
+    theme, setTheme, density, setDensity, online, companies, categories, form,
     formLayout, setFormLayout, appearance, setAppearance, registrySaveStatus, retryRegistrySave,
   } = useStore()
   const { t, lang, setLang, dir } = useI18n()
@@ -104,7 +106,7 @@ export function Settings() {
     finally { setCacheBusy(false) }
   }
   const downloadDiagnostics = () => {
-    const data = { generatedAt: new Date().toISOString(), browserOnlineHint: navigator.onLine, demoOnlineMode: online,
+    const data = { generatedAt: new Date().toISOString(), browserOnlineHint: navigator.onLine, storageMode: getSyncStatus().mode, syncState: getSyncStatus().state, connectedClients: getSyncStatus().clients.length,
       siteStorageEstimate: storage, serviceWorkerSupported: 'serviceWorker' in navigator, cacheStorageSupported: 'caches' in window,
       registryRecordCount: companies.length, note: 'Local diagnostic only; no record contents, credentials, map data or personal information included. Browser estimates and online hints are not guarantees.' }
     downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `geocorp-diagnostics-${new Date().toISOString().slice(0, 10)}.json`)
@@ -461,13 +463,8 @@ export function Settings() {
             <>
               <Card title={t('settings.connectivity')}>
                 <div className="stack-2">
-                  <ToggleRow
-                    title={t('settings.offlineMode')}
-                    description={t('settings.offlineModeDesc')}
-                    checked={!online}
-                    onChange={(v) => setOnline(!v)}
-                  />
-                  <p className="t-xs t-muted">{t('settings.syncUnavailableHint', 'This local demo has no remote sync, Wi-Fi scheduling or background synchronization. The offline switch only changes the app’s local mode.')}</p>
+                  <SyncSummary />
+                  <p className="t-xs t-muted">{online ? t('syncx.networkOnline') : t('syncx.networkOffline')}</p>
                 </div>
               </Card>
               <Card title={t('settings.autoSaveTitle', 'Automatic saving')}>
@@ -475,7 +472,7 @@ export function Settings() {
                   <p className="t-sm">{t('settings.autoSaveScope', 'Changes to saved company records are written automatically to the active local store. A new or edited company form is committed only when you select Create company or Save changes; unfinished drafts are not automatically recovered.')}</p>
                   <p className="t-xs" role="status">{registrySaveStatus === 'saved' ? t('settings.registrySaved', 'Company registry: saved to the active local store.') : registrySaveStatus === 'failed' ? t('settings.registrySaveFailed', 'Company changes could not be saved. They may be lost on reload. Check storage space, then retry.') : t('settings.registryConflict', 'Company records changed elsewhere or could not be read. Do not reload until you have copied unsaved work; the app did not overwrite the stored records.')}</p>
                   {registrySaveStatus === 'failed' && <div><Button variant="secondary" size="sm" icon="refresh" onClick={retryRegistrySave}>{t('settings.retryRegistry', 'Retry saving')}</Button></div>}
-                  <p className="t-xs t-muted">{t('settings.autoSaveLimits', 'Automatic saving is not a backup or synchronization. Other data and settings have separate save paths; failures may be reported separately. Keep independent backups.')}</p>
+                  <p className="t-xs t-muted">{t('settings.autoSaveLimitsSync')}</p>
                 </div>
               </Card>
               <Card title={t('settings.storage')}>
